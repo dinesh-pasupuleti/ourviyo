@@ -30,9 +30,6 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
-.env*.local
-
 # typescript
 *.tsbuildinfo
 
@@ -42,10 +39,15 @@ example
 /ios
 /android
 
-# Environment variables and secrets
+# Environment variables and secrets (only .env.example is tracked; placeholders only)
 .env
 .env.*
 !.env.example
+supabase/.env
+supabase/.env.*
+!supabase/.env.example
+*.keystore
+service-account*.json
 
 # Claude local settings
 .claude/settings.local.json
