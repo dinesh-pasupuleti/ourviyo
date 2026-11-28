@@ -26,6 +26,7 @@ Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touchin
 - Photo visibility and circle membership are enforced by the backend (RLS + Storage policies + Edge Functions), including direct Storage API access. Never rely on client checks or client-supplied time/user/circle IDs.
 - Private storage bucket only; signed URLs are short-lived, issued after an authorization check, never stored or logged.
 - RLS on every table. Invite codes stored hashed, expiring, revocable.
+- `security definer` functions: fixed empty `search_path`, schema-qualified names, explicit execute grants, authenticated caller validated, and never a caller-supplied user or viewer ID (see `docs/ARCHITECTURE.md` section 6).
 - No PII, photo URLs or tokens in logs.
 - Consider DST/time zones, photo deletion, and former-member access in every backend change (see `docs/ARCHITECTURE.md`).
 

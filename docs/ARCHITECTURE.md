@@ -30,8 +30,8 @@ Four separate concepts. Never conflate them.
 |---|---|
 | **Current membership** | An open membership period (`left_at is null`) in a circle that is not deleted. |
 | **Contribution eligibility** | Current membership, plus a frozen window for that story date, plus `now() >= opens_at and now() < closes_at` (server clock), plus remaining capacity in that circle. Evaluated per circle. |
-| **Viewing eligibility** (`is_story_viewable`) | Current membership, plus story date >= the **current** period's `first_eligible_date`, plus the story is `finalized` with a non-empty current revision, plus the viewer has a reveal row with `reveal_at <= now()`. The one predicate used for manifests, photos, thumbnails, captions, signed URLs and contributor profiles. |
-| **Ownership-based management** | An author may list and delete their own contributions at any time, including after leaving the circle. This grants no access to others' content. A circle's creator manages the limit, invitations, removal, ownership transfer and circle deletion. |
+| **Viewing eligibility** (`is_story_viewable(story_id)`, which reads the caller from `auth.uid()` and never accepts a viewer ID) | Current membership, plus story date >= the **current** period's `first_eligible_date`, plus the story is `finalized` with a non-empty current revision, plus the viewer has a reveal row with `reveal_at <= now()`. The one predicate used for manifests, photos, thumbnails, captions, signed URLs and contributor profiles. |
+| **Ownership-based management** | An author may list and delete their own contributions at any time, including after leaving the circle. This grants no access to others' content, and it **ends immediately when the circle is deleted or the author's account deletion is requested** (it never bypasses either workflow). A circle's creator manages the limit, invitations, removal, ownership transfer and circle deletion. |
 
 Rejoining creates a new membership period with a new `first_eligible_date`. Only the current period counts, so neither earlier periods nor absence gaps are restored (a conservative reading of D17: **[Delegated]**).
 
@@ -53,10 +53,12 @@ Rejoining creates a new membership period with a new `first_eligible_date`. Only
 - Maximum reveal delay is the morning of D+2 (the approved extra day for far-east members). A member's 8 AM can coincide with F exactly (for example London and Los Angeles); reveal is then gated on finalization, not on a fixed time.
 
 ### Time zones, DST and travel [Delegated]
-- Zones are validated IANA names (checked against `pg_timezone_names`). The device zone is auto-detected (Expo localization API or `Intl`; verify against SDK 58 docs before use) and saved with safeguards: a change cooldown, an audit row (`timezone_changes`), and effect only from the next unfrozen date.
-- Frozen windows never change. A member's next window opens at `max(local midnight in the new zone, previous closes_at)`, so windows never overlap or repeat. A long eastward-then-westward jump can leave a rare gap; accepted for MVP.
-- A spoofed far-west zone could delay a circle's story. Accepted at this scale and mitigated by the cooldown and audit row.
-- Required tests: spring-forward and fall-back dates, midnight-gap zones, UTC+14 and UTC-12, the London/Los Angeles coincidence, travel.
+- Zones are validated IANA names (checked against `pg_timezone_names`). The device zone comes from `expo-localization`: `getCalendars()[0].timeZone` (verified against SDK 58 docs; the package is installed in Phase 2 with approval). **The value can be a non-IANA string such as `GMT+1`, or `null` on web, and on Android it can change without an app restart** (re-read it when the app returns to the foreground).
+- **Validation and fallback [Delegated]:** the server rejects any value not in `pg_timezone_names`. When detection returns an invalid or null value, the client keeps the last valid zone and asks the user to pick one from a list; an invalid zone is never saved. A change is saved with safeguards: a cooldown, an audit row (`timezone_changes`), and effect only from each circle's next unfrozen date.
+- Frozen windows never change. A member's next window opens at `max(local midnight in the new zone, previous closes_at)` and closes at the local midnight that ends that date, so windows never overlap or repeat.
+- **Shortened and nonexistent windows [Delegated].** Travel or DST can shorten a window or make it empty (`opens_at >= closes_at`, for example after a long eastward jump). An empty window is stored with `has_window = false`: the member cannot submit for that date, it contributes nothing to F (F is computed from real windows only), and it creates no reminder rows. The member still gets a reveal row, so viewing eligibility is unaffected, and the date is neither retried nor extended. A nonexistent local midnight or 06:00 (DST at those hours) resolves to the next valid instant via the tz database. A long eastward-then-westward jump can leave a rare gap; accepted for MVP.
+- **Reminders in shortened windows [Delegated].** Reminder instants come from the normal 06:00-24:00 section math in the frozen zone. A reminder whose `send_at` falls before `opens_at` or at or after `closes_at` is dropped, not rescheduled. The "fewer than k photos" rule is unchanged.
+- **Cross-circle zone differences [Approved].** Each circle freezes its own windows and zone snapshots independently, and a zone change applies from each circle's next unfrozen date. After a change, a user's deadlines for the same story date can therefore differ across circles. This is accepted: updates are never delayed to synchronize circles, and there is no per-user zone timeline. The app shows the applicable deadline and remaining capacity per destination circle (`get_submission_options`), and each circle's submission is validated independently. Reminders already use each circle's own frozen instants, and consolidation works on instants, so it is unaffected.
 
 ### Finalization [Delegated]
 - At `now() >= finalize_after`, a worker claims the story with a lease (`open -> finalizing`) and builds the manifest. No photos: status `empty`, nothing generated. Otherwise revision 1 is committed and status becomes `finalized`.
@@ -67,13 +69,17 @@ Rejoining creates a new membership period with a new `first_eligible_date`. Only
 ### Client [Delegated]
 - Camera (D4) or gallery. Compress **once on the device**: a `display` image (about 1080 px long edge, WebP, target about 120-200 KB subject to testing) and a `thumb` (about 320 px). Re-encoding must drop EXIF and GPS (**verify on real devices; fail the test if metadata remains**). The original is never uploaded.
 - Optional caption, at most 100 characters **[Default]**.
-- The user selects destination circles. The client submits to each circle independently (one RPC sequence per circle, no cross-circle transaction), reuses the compressed output, and reports partial success clearly.
+- The user selects destination circles. The client submits to each circle independently (one RPC sequence per circle, no cross-circle transaction), reuses the compressed output, and reports partial success clearly. The picker shows each circle's applicable deadline (in the user's local time) and remaining capacity from the read-only `get_submission_options` RPC, because deadlines can differ across circles after a zone change.
 
 ### Server: pending and atomic commit [Delegated]
-1. `begin_submission(circle_id, request_id, replaces_post_id?)` locks the member-day row, runs `ensure_frozen`, derives the story date and window **server-side**, checks capacity (`ready` posts plus unexpired `pending` posts against the frozen limit), and inserts a `pending` post with a new `post_id`, slot and expiry. It returns the object paths. `request_id` is unique per user, so retries are idempotent.
+1. `begin_submission(circle_id, request_id, replaces_post_id?)` takes the locks in section 9, runs `ensure_frozen`, derives the story date and window **server-side**, and first marks any expired `pending` posts of this member-day `expired` (**request-time, not only by the sweeper, so an expired pending can never hold a slot**). Then:
+   - **New submission:** capacity is checked against the frozen limit as `ready` posts plus unexpired `pending` *new* posts. A `pending` post is inserted with a new `post_id`, slot and expiry.
+   - **Replacement:** the target must be the caller's own `ready` post in the same circle and open window. **A replacement needs no free slot**, so it succeeds even when the member is at the daily limit: it inherits the target's slot at commit, and the net count never changes. Only **one unexpired `pending` replacement per target** may exist (unique index); a second concurrent request is refused with a clear "replacement in progress" error unless it repeats the same `request_id`.
+   - **Idempotency:** `request_id` is unique per user and **must be unique per destination-circle submission** (the client generates one UUID per circle). A retry with the same `request_id`, circle and target returns the existing row. The same `request_id` with a different circle or target is refused (`idempotency_conflict`), never silently mapped to another circle's record.
+   - It returns the object paths.
 2. The client uploads `display` and `thumb` to the unique path `{circle_id}/{local_date}/{user_id}/{post_id}/{display|thumb}.webp`. Overwrite is allowed only while the post is `pending` (upload retry). The Storage INSERT policy requires a matching pending row, an open window and current membership.
-3. `commit_submission(post_id, width, height, captured_at, caption)` verifies both objects exist and `now() < closes_at`, then in one transaction marks the post `ready`. For a replacement it marks the old post `deleted` (replaced) and gives the new post the old slot. Late commits are rejected with a friendly error. There is no grace period.
-- A failed or abandoned replacement leaves the previous photo untouched. Expired `pending` posts and their objects are cleaned up (section 10).
+3. `commit_submission(post_id, width, height, captured_at, caption)` takes the section 9 locks and then **rechecks everything under them** (never trusting state read at `begin`): the caller owns the post and it is still `pending` and unexpired; the caller is a **current member**; the circle is **not deleted** and the caller's account is not being deleted; the frozen window exists (`has_window`), the story is still `open`, and `clock_timestamp() < closes_at` evaluated *after* the locks are held; both objects exist. Only then, in one transaction, it marks the post `ready`. For a replacement it also re-verifies the target is still `ready`, marks it `deleted` (replaced) and gives the new post the old slot; if the target is gone the commit is refused (`replacement_target_gone`) instead of silently adding a photo. Late commits are rejected with a friendly error. There is no grace period. A repeated commit of an already `ready` post with the same parameters succeeds as a no-op.
+- A failed, expired or abandoned replacement leaves the previous photo untouched. Expired `pending` posts are marked at request time (above) and their objects are removed by the sweeper (section 10).
 - Paths are immutable after commit, so cache keys are stable and there is no overwrite race.
 
 ### Capture metadata [Delegated]
@@ -87,16 +93,24 @@ Rejoining creates a new membership period with a new `first_eligible_date`. Only
 |---|---|
 | INSERT | Author is the path user; a matching `pending` post exists for the path; window open; current membership. Size and MIME limits at the bucket. |
 | UPDATE (overwrite) | Same as INSERT, only while the post is `pending`. |
-| SELECT (list, download, createSignedUrl) | Author, for their own non-deleted posts, at any time (including former members). Anyone else: `is_story_viewable` for the post's story and the post is `ready`. Covers `display` and `thumb`. |
+| SELECT (list, download, createSignedUrl) | Author, for their own non-deleted posts while the author-access conditions hold (circle not deleted, account deletion not requested), including former members. Anyone else: `is_story_viewable` for the post's story and the post is `ready`. Covers `display` and `thumb`. |
 | DELETE | Service role only (cleanup jobs). Users delete through RPCs, so an object can never vanish under a `ready` row. |
 
 ### Tables, manifests and D6 [Approved + Delegated]
-- `daily_posts` (caption included): author sees their own rows at any time; others only if `is_story_viewable`. There is no client DML; RPCs only.
-- `story_manifests`: readable only if `is_story_viewable` and the row is the current revision.
+- `daily_posts` (caption included): the author sees their own non-deleted rows while the **author-access conditions** hold (circle not deleted, author's account deletion not requested); others only if `is_story_viewable`. There is no client DML; RPCs only.
+- `story_manifests`: readable only if `is_story_viewable`, the row is the current revision, **and the story is not stale** (`daily_stories.manifest_stale_at is null`). A post deletion sets `manifest_stale_at` in the same transaction, so an outdated manifest is never served while regeneration is pending (fail closed); clients fall back to the collage built from the remaining `ready` posts.
 - **Who has contributed (D6):** members read `daily_contributions`, which holds only (circle, user, date) and no counts, times, captions or paths. Readable by current members for dates >= their `first_eligible_date`. Maintained by commit and delete.
 - **Contributor attribution (D15):** the limited profile view (name and avatar only) is readable for the viewer themself, and for any user who contributed to a story the viewer can currently view, including former members. Nothing else from a profile is exposed. An avatar bucket, if built, follows the same rule (Phase 2/3 detail).
 - Signed URLs: issued by the client with its own JWT (`createSignedUrls`), so Storage RLS is the single enforcement point. Short-lived, **TTL 300 s [Default]**, requested per scene window rather than all at once, re-signed on expiry, never logged. The TTL only has to cover starting the fetch.
-- Required tests: another member calling Storage REST (list, download, createSignedUrl) before reveal; a late joiner; a rejoiner during the gap; a former member; a removed member after revocation.
+- Required tests: another member calling Storage REST (list, download, createSignedUrl) before reveal; a late joiner; a rejoiner during the gap; a former member; a removed member after revocation; an author after the circle is deleted; an author after account deletion is requested; a deleted post's manifest while regeneration is pending.
+
+### Function and grant hardening [Delegated; Phase 1B requirement]
+- Every `security definer` function sets a **fixed empty `search_path`** and uses schema-qualified names, so a shadowing object cannot hijack it.
+- Execute grants are explicit: `revoke ... from public, anon, authenticated`, then grant only to the roles that need each function. Default function privileges are checked and revoked in the local stack (Supabase grants broadly by default; verify).
+- Internal helpers live in a non-exposed `private` schema (to be confirmed against Supabase guidance in Phase 1A); only the client RPCs are exposed in `public`.
+- Client-callable RPCs verify `auth.uid() is not null` and take the acting user **only from `auth.uid()`**. No function trusts a caller-supplied user, viewer, circle-owner or time value. Policy helpers (`is_story_viewable`, `can_see_contributor`) take no viewer parameter; the viewer-parameterized variants used by service-role jobs (such as the notification recheck) are not executable by clients.
+- Views use `security_invoker`. RPCs set `lock_timeout` and `statement_timeout` so a stuck lock fails fast.
+- **Author-access conditions** (single definition, shared by RLS, Storage and RPCs): the post is not `deleted`, its circle has `deleted_at is null`, and the author's profile has `deletion_requested_at is null`.
 
 ## 7. Story manifest and layouts
 
@@ -113,7 +127,7 @@ Rejoining creates a new membership period with a new `first_eligible_date`. Only
 - Capacity: `max_story_photos() = max_circle_members x max(photo_limit options)`, currently 20 x 6 = **120**. If either configuration rises, revalidate the playback budget.
 
 ### Deletion and regeneration [Approved + Delegated]
-- A deletion marks the post `deleted` (access revoked immediately) and queues storage cleanup and regeneration. The generator builds a new revision. Each chapter's layout depends only on that chapter's photos, so only the affected chapter changes. The new revision becomes current atomically and **superseded revisions are purged**, so no outdated manifest can serve a deleted photo. Authorization applies to every revision row regardless.
+- A deletion marks the post `deleted` (access revoked immediately) and, **in the same transaction**, sets the story's `manifest_stale_at`, then queues storage cleanup and regeneration. While stale, no manifest is served (fail closed) and clients show the collage from the remaining `ready` posts. The generator builds a new revision. Each chapter's layout depends only on that chapter's photos, so only the affected chapter changes. The new revision becomes current atomically and **superseded revisions are purged**, so no outdated manifest can serve a deleted photo. Authorization applies to every revision row regardless.
 - If no photos remain, the story becomes `empty`: not playable, not listed. A highlight-ready notification already sent is not recalled.
 
 ## 8. Playback, performance and accessibility [Delegated]
@@ -126,26 +140,28 @@ Rejoining creates a new membership period with a new `first_eligible_date`. Only
 
 ## 9. Membership operations and concurrency [Approved + Delegated]
 - Limits live in `app_config` (20 members, 5 circles, photo limits 1/4/6, default 4), read through a function; they apply to future operations.
-- **Lock order: user (profile row), then circle row, then member-day row.** This prevents deadlock.
+- **Total lock order, never reversed: user (profile row) -> circle row -> story row -> member-day rows.** An operation may skip levels but must never acquire an earlier level while holding a later one. In particular, **never take a circle lock after a member-day lock**. Multiple rows at one level are locked in ascending id order.
+- Lock modes: circle **exclusive** for create, join, leave, removal, transfer, limit changes, circle deletion and a due `ensure_frozen`; circle **share** (`for share`) for submission operations, so they run concurrently with each other but not with the exclusive operations. The mode is chosen with an unlocked "is a freeze due" check; if a freeze becomes due after a share lock was taken, the RPC aborts and retries with the exclusive lock (**never upgrades in place**).
+- **Finalization barrier:** finalization and regeneration take circle share, the story row, then all member-day rows of the story (ascending user id) before reading posts. Any in-flight commit finishes first; a commit that waited past the deadline fails its post-lock `clock_timestamp() < closes_at` check. No committed photo is missed and none lands after finalization.
 - `create_circle` and `redeem_invite`: lock the user, then the circle, `ensure_frozen`, count current memberships (user < 5, circle < 20), insert the period, set `first_eligible_date`. Invite use is one conditional update (`used_count < max_uses`, not revoked, not expired). Rate-limited attempts are recorded.
 - `set_photo_limit`: locks the circle, `ensure_frozen`, upserts the pending limit for the next unfrozen date. A pending change can be cancelled or replaced **[Default]**.
 - `leave_circle` and `remove_member`: close the period (`left_at`). The creator cannot leave without `transfer_ownership` (immediate, to a current member **[Delegated]**) or confirmed `delete_circle`.
-- Submission operations lock the member-day row. Notification and finalization workers use leases and `for update skip locked`.
-- Concurrency tests: joins at 19 to 20 members, a user's sixth circle, a limit change racing a freeze, concurrent replace and remove, double redemption.
+- Submission operations take the circle share lock and then the member-day row (see the order above). Notification workers use leases and `for update skip locked`.
+- Concurrency tests: joins at 19 to 20 members, a user's sixth circle, a limit change racing a freeze, concurrent replace and remove, double redemption, concurrent replacements of one photo, commit racing finalization at the deadline, commit racing circle deletion, and a lock-order check (no deadlock under interleavings).
 
 ## 10. Deletion and cleanup [Approved + Delegated]
 All deletion paths are idempotent, retryable, queue-driven and run by service-role jobs. Buckets are private, so an orphan is never publicly reachable.
 - **Post:** RPC sets `deleted` (access revoked), enqueues object cleanup and regeneration. Other circles' records and objects are independent and untouched.
 - **Failed uploads and orphans:** expired `pending` posts, unreferenced objects and half-uploaded variants are swept regularly.
-- **Account:** `request_account_deletion` is refused until the user has transferred or deleted every circle they own (the flow offers both; solo-owned circles can be deleted with confirmation). Workflow states: requested, sessions revoked, contributions deleted in every circle, objects cleaned, manifests regenerated, profile and auth user removed. Legal retention details are D13.
-- **Circle:** needs explicit confirmation. The circle is marked deleted (access ends at once), then content, memberships, invitations, manifests, reminders and objects are removed in a retryable workflow.
+- **Account:** `request_account_deletion` is refused until the user has transferred or deleted every circle they own (the flow offers both; solo-owned circles can be deleted with confirmation). On request, `deletion_requested_at` is set, which **immediately ends every author-access exception**. Workflow states: requested, sessions revoked, contributions deleted in every circle, objects cleaned, manifests regenerated, profile and auth user removed. Legal retention details are D13.
+- **Circle:** needs explicit confirmation. The circle is marked deleted (access ends at once for everyone, including authors), then content, memberships, invitations, manifests, reminders and objects are removed in a retryable workflow.
 - If the owner cannot complete account deletion in-app, an operator-run procedure is the beta fallback.
 
 ## 11. Scheduler and notifications
 
 ### Scheduler [Delegated, subject to verification]
-- Preferred: one-minute `pg_cron` SQL tick **[Unverified]** (fall back to 5 minutes if unsupported or too costly). The tick runs under an advisory lock so ticks cannot overlap and performs indexed "what is due" queries. It calls an Edge Function (through `pg_net`) **only when there is work**, to avoid unnecessary invocations.
-- Work: freeze due dates; finalize due stories; send due notifications; sweep pending uploads and deletion queues; write a heartbeat (`job_runs`) with an alert if ticks stop.
+- Preferred: a one-minute `pg_cron` SQL tick. **Verified:** the official docs show an every-minute schedule (`'* * * * *'`) invoking an Edge Function through `pg_net`, sub-minute schedules on Postgres 15.1.1.61 or later, and a recommendation of at most 8 concurrent jobs, each under 10 minutes. **Not confirmed:** whether `pg_cron` is restricted on the Free plan (none found); confirm when the extension is enabled. Fall back to 5 minutes only if the interval is unsupported. The tick runs under an advisory lock so ticks cannot overlap and performs indexed "what is due" queries. It calls an Edge Function (through `pg_net`, with secrets in Vault) **only when there is work**, to avoid unnecessary invocations.
+- Work: freeze due dates; finalize due stories; send due notifications; sweep pending uploads and deletion queues; write a heartbeat (`job_runs`) with an alert if ticks stop; and a daily **job-history cleanup** that deletes `cron.job_run_details` rows older than 7 days **[Delegated]**. Every run is recorded there (1,440 rows a day at one-minute scheduling); the default retention is unverified, so the cleanup is mandatory.
 - Idempotency: unique keys, status transitions, leases (`locked_until`), bounded retries with backoff. Reveal access never depends on the scheduler, but finalization does, so an outage delays reveal (fail closed).
 
 ### Capture reminders (D11) [Approved + Delegated]
@@ -153,10 +169,11 @@ All deletion paths are idempotent, retryable, queue-driven and run by service-ro
 - At send time, re-check: current membership, frozen eligibility, notification permission and preferences, quiet hours, and **photos submitted in that circle < k**. Otherwise skip. Reaching the limit therefore stops all later reminders.
 - Consolidation: due reminders for the same user within a 15-minute bucket become one notification listing the circles **[Delegated]**.
 - A new limit changes reminders only through the next freeze, so no mid-day recalculation is needed.
+- Reminder rows exist only for real windows (`has_window`), and reminders outside `[opens_at, closes_at)` are dropped (section 4).
 
 ### Highlight-ready [Approved + Delegated]
-- Sent separately, when the story is `finalized` and `now() >= reveal_at`, and only if the viewer is still eligible. Skipped for empty stories. Suppressed if more than 12 hours late **[Default]**.
-- Delivery is at-least-once: claim (`notify_claimed_at`), send, mark `notified_at` after the provider accepts, retry with an attempt cap. The client de-duplicates by `story_id` or reminder id. Invalid tokens are removed after provider receipts. No PII or tokens in logs. Verify push provider options (such as collapse or dedupe fields) in Phase 6.
+- Sent separately, when the story is `finalized` and `now() >= reveal_at`, and only if the viewer is still eligible. Skipped for empty stories. Suppressed if more than 12 hours late **[Default]**; the Expo push `ttl` is set to the same window so the provider also drops undelivered messages.
+- Delivery is at-least-once: claim (`notify_claimed_at`), send, mark `notified_at` after the provider accepts, retry with an attempt cap. The client de-duplicates by `story_id` or reminder id. Invalid tokens are removed after provider receipts. No PII or tokens in logs. Expo push facts (verified): 600 notifications per second per project, up to 100 messages per request, receipts best checked about 15 minutes after sending, no SLA, a `ttl` field, and `DeviceNotRegistered` errors that mean the token must be removed. I did not see a collapse or dedupe field in the part of the message format reviewed; confirm in Phase 6.
 
 ## 12. Privacy limits (documented, not fully preventable)
 - Content already downloaded or screenshotted cannot be recalled.
@@ -165,21 +182,53 @@ All deletion paths are idempotent, retryable, queue-driven and run by service-ro
 - Manifests are not persisted on the device.
 - The server stops issuing new URLs and access immediately on leave, removal, circle deletion or deletion of the content.
 
-## 13. Infrastructure capacity (assumptions, not measurements)
-**[Unverified]** until checked against current Supabase documentation: free-tier storage (believed about 1 GB), egress (believed about 5 GB per month), `pg_cron` and `pg_net` availability and minimum interval, Edge Function invocation quotas, project pausing after inactivity, backup availability on the free tier (relevant to permanent retention), built-in email OTP rate limits (the default sender is likely too limited and a custom SMTP provider may be required even for the beta), and EAS build limits. Apple Developer Program and Google Play registration are distribution costs for D12.
+## 13. Infrastructure: verified facts and remaining uncertainties
+**Hosting decision [Approved]:** Supabase Free is used for development. No hosted project, region or paid service exists. Hosting, backups and operating cost are evaluated before real beta users are invited.
 
-Assumptions: two variants per submission; **standard** about 220 KB (200 display + 20 thumb), **lean** about 135 KB (120 + 15); each member downloads every photo of each story once (replays come from the cache); figures are per circle with every member contributing at the stated rate.
+### Verified (official docs, checked 2026-11-28)
+| Topic | Finding |
+|---|---|
+| Free-plan quotas | 500 MB database, 1 GB file storage, 5 GB uncached egress and **a separate 5 GB cached egress**, 50 MB maximum upload, 50,000 monthly active users, 500,000 Edge Function invocations |
+| Egress accounting | Cached egress is CDN cache hits. Uncached and cached quotas are independent. Egress counts Database, Auth, Storage and Functions together. |
+| Exceeding the free quota | Notification and a grace period, then Fair Use restrictions, which can include pausing |
+| Inactivity | **Free projects are paused after 1 week of inactivity** |
+| Backups | **None on the free plan.** Pro has daily backups kept 7 days, with point-in-time recovery as an add-on. The docs advise free projects to export with `supabase db dump`. **Database backups never include Storage objects**, so the database and Storage need separate backups. |
+| Scheduler | See section 11 (every-minute schedule is documented; one uncertainty remains) |
+| Edge Functions | 256 MB memory, 2 s CPU time, 150 s wall clock on free. Manifest generation is far below these. |
+| Email OTP | The built-in sender **delivers only to project team addresses, at 2 messages per hour, and is not for production, so a custom SMTP provider is required even for the beta.** The free plan includes custom SMTP. After custom SMTP is configured the starting limit is 30 messages per hour (adjustable), and an OTP resend has a 60 second per-user window. |
+| Storage | Private buckets with RLS-based access control are included on free. `createSignedUrls(paths[], expiresIn)` signs a batch. **Image Transformations are not on free**, which is why derivatives are made on the device. |
+| Local development | Needs a Docker-compatible runtime. OrbStack is recommended on macOS. `supabase test db` runs pgTAP. |
+| Expo | `expo-localization` time zone caveats (section 4) and push service limits (section 11) |
 
-| Daily submissions (12 members) | Standard storage/mo | Standard egress/mo | Lean storage/mo | Lean egress/mo |
+### Remaining uncertainties [Unverified]
+- Whether `pg_cron` is restricted on the Free plan (no restriction found).
+- Whether signed-URL downloads count as cached (CDN) egress. The estimates below assume uncached.
+- The default retention of `cron.job_run_details`.
+- Whether the Expo push message format has a collapse or dedupe field.
+- Local container memory and disk behavior on the development Mac (measured during Phase 1A).
+- EAS build limits, and Apple Developer and Google Play fees (D12).
+- Pro-plan storage quota (only its egress and backup features were verified).
+
+### Backup and retention requirements [Delegated]
+- Retention is permanent (D5) and the free plan has no backups, so before real beta data exists there must be (1) a scheduled off-site database export (`supabase db dump`) and (2) a **separate** off-site export of Storage objects. The mechanism is chosen in Phase 7 at the latest, and earlier if real users arrive sooner. The alternative is a paid plan with backups, which still needs the separate Storage export.
+- The 1-week pause must be considered for the beta: a paused project stops serving and scheduling.
+
+### Capacity estimate (assumptions, not measurements)
+At most 12 beta users. `S` is stored submission sets per day (users x photos per day x circles each photo is shared to). Each set is two objects, about 220 KB (**standard**: 200 KB display plus 20 KB thumb) or about 135 KB (**lean**). Every other circle member downloads each photo once; replays come from the device cache. Egress is assumed uncached.
+
+| Scenario | S/day | Storage/mo (std / lean) | Egress/mo (std / lean) | Months to 1 GB (std / lean) |
 |---|---|---|---|---|
-| 24 (12 x 2) | about 160 MB | about 1.9 GB | about 100 MB | about 1.2 GB |
-| 48 (12 x 4) | about 320 MB | about 3.8 GB | about 190 MB | about 2.3 GB |
-| 72 (12 x 6) | about 475 MB | about 5.7 GB | about 290 MB | about 3.5 GB |
+| A: 2 photos/day, 1 circle of 12 | 24 | 158 / 97 MB | 1.7 / 1.1 GB | 6.3 / 10 |
+| B: 3 photos/day, shared to 2 circles of 6 | 72 | 475 / 292 MB | 2.4 / 1.5 GB | 2.1 / 3.4 |
+| C: 4 photos/day (default limit), 3 circles of 12 | 144 | 950 / 583 MB | 10.5 / 6.4 GB | 1.1 / 1.7 |
+| D: approved ceiling (6 photos, 5 circles) | 360 | 2.4 / 1.5 GB | 26 / 16 GB | 0.4 / 0.7 |
 
-- Retention is permanent (D5), so storage only grows: a 1 GB quota (unverified) fills in roughly 2-6 months at standard sizes and 3-10 months at lean sizes, depending on the row.
-- Because MVP stores an independent object set per selected circle, storage and upload volume scale with the number of circles a photo is shared to, and egress scales with the number of circles a user belongs to.
-- Paid infrastructure becomes necessary when storage or egress approaches about 80% of the verified quota, when email OTP volume exceeds the free sender, or when scheduler, Edge Function or database limits bind. Approved limits (20 members, 5 circles, 120 photos), permanent retention and product behavior are **not** reduced to fit the free tier.
-- Database size is negligible (a manifest is about 30 KB at 120 photos).
+- **Permanent retention:** storage only grows. At light to moderate use (A, B) the 1 GB quota fills in roughly 2 to 10 months.
+- **Multi-circle sharing:** MVP stores an independent object set per selected circle (no deduplication), so storage and upload volume scale with the number of circles a photo is shared to, and egress scales with circle sizes.
+- **Heavy sharing (C, D)** exceeds the 5 GB egress quota.
+- **Database and Edge Functions** stay far below quota (a manifest is about 30 KB at 120 photos). Scheduler invocations are mostly SQL-only.
+- **When paid infrastructure becomes necessary:** when storage or egress approaches about 80% of the verified quota; before real beta users if the pause or missing backups are unacceptable (Pro adds daily backups, no pausing, and a much larger egress quota; the billing example shows a $25 base price); or when email, scheduler, function or database limits bind.
+- Approved limits (20 members, 5 circles, 120 photos), permanent retention and product behavior are **not** reduced to fit the free tier. Cheaper levers that change no approved behavior are lean derivatives and warning users who share to many circles.
 
 ## 14. Project agents and enforcement
 Defined in `.claude/agents/`. Only `system-architect` and `security-reviewer` have a hard boundary (a `tools` allowlist of Read, Grep, Glob). The others have Edit/Write and/or Bash; their limits are prompt guidance, **not** a security boundary. Command-level limits belong in permission settings (suggested deny rules are in `CLAUDE.md`).
@@ -187,4 +236,5 @@ Defined in `.claude/agents/`. Only `system-architect` and `security-reviewer` ha
 ## 15. Known issues
 - `npm audit`: 3 moderate findings, one root cause: `minimatch` 7.0.0-11.0.0 DoS (GHSA-g3hv-75wg-m249) via `expo` -> `@expo/fingerprint`. Build and CLI tooling, not shipped in the app bundle. `npm audit fix --force` would downgrade Expo to SDK 52 and must not be used. Revisit with a normal SDK 58 patch bump (`npx expo install --fix`) after owner approval.
 - `app.json` still contains `web.output: "server"` although web is outside the MVP (D12). Cleanup is a follow-up, not part of the documentation change.
+- Two web-only template files (`app-tabs.web.tsx`, `use-color-scheme.web.ts`) fail typecheck and lint; web is outside the MVP, and their removal plus an ESLint setup are approved for the Phase 1A baseline cleanup.
 - No test runner is installed yet.

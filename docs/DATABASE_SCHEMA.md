@@ -1,6 +1,6 @@
 # Ourviyo: Database Schema (PROPOSED, NOT APPLIED)
 
-No Supabase project or migration exists yet. This is a design for Phase 1, derived from the approved decisions in `docs/PRD.md` and the architecture in `docs/ARCHITECTURE.md`. Everything is **[Delegated]** unless it restates an approved decision. Table names and columns may be refined during Phase 1 without product approval, provided approved behavior is preserved.
+No Supabase project or migration exists yet. This is a design for Phase 1B (implementation), derived from the approved decisions in `docs/PRD.md` and the architecture in `docs/ARCHITECTURE.md`. Everything is **[Delegated]** unless it restates an approved decision. Table names and columns may be refined during Phase 1 without product approval, provided approved behavior is preserved.
 
 ## Tables
 
@@ -8,7 +8,7 @@ No Supabase project or migration exists yet. This is a design for Phase 1, deriv
 | Table | Key columns | Notes |
 |---|---|---|
 | `app_config` (single row) | `max_circle_members` (20), `max_circles_per_user` (5), `photo_limit_options` ({1,4,6}), `default_photo_limit` (4), `reveal_local_time` (08:00), reminder window (06:00-24:00) and lead (30 min), `pending_upload_ttl_minutes` (30), plus **Defaults**: `caption_max_chars` (100), `signed_url_ttl_seconds` (300, D14 unresolved), `stale_notification_hours` (12) | Read through a function. `max_story_photos()` is derived: `max_circle_members x max(photo_limit_options)` (120). |
-| `profiles` | `id` (= auth.users.id), `display_name`, `avatar_path`, `timezone` (validated IANA), `timezone_changed_at`, `created_at` | Created on sign-up. Reads through the limited contributor view (below). |
+| `profiles` | `id` (= auth.users.id), `display_name`, `avatar_path`, `timezone` (validated IANA), `timezone_changed_at`, `deletion_requested_at`, `created_at` | Created on sign-up. `deletion_requested_at` ends all author-access exceptions. Reads through the limited contributor view (below). |
 | `timezone_changes` | `user_id`, `old_tz`, `new_tz`, `changed_at` | Audit and cooldown. |
 | `notification_prefs` | `user_id`, `capture_reminders_enabled`, `highlight_ready_enabled`, quiet-hours columns (semantics unresolved, Phase 6) | Owner only. |
 | `push_tokens` | `user_id`, `token`, `platform`, `updated_at` | Owner only. Never logged. |
@@ -25,8 +25,8 @@ No Supabase project or migration exists yet. This is a design for Phase 1, deriv
 ### Story cycle
 | Table | Key columns | Notes |
 |---|---|---|
-| `daily_stories` | `id`, `circle_id`, `local_date`, `status` (`open`, `finalizing`, `finalized`, `empty`), `photo_limit` (frozen), `freeze_at`, `finalize_after` (F), `locked_until`, `attempts`, `finalized_at`, `current_revision` | Unique (circle_id, local_date). |
-| `member_day_windows` | `story_id`, `user_id`, `tz` (snapshot), `opens_at`, `closes_at` | PK (story_id, user_id). Frozen; created at freeze for every eligible member. Lock target for submission operations. |
+| `daily_stories` | `id`, `circle_id`, `local_date`, `status` (`open`, `finalizing`, `finalized`, `empty`), `photo_limit` (frozen), `freeze_at`, `finalize_after` (F), `locked_until`, `attempts`, `finalized_at`, `current_revision`, `manifest_stale_at` (set in the same transaction as any post deletion; cleared by the regeneration swap) | Unique (circle_id, local_date). |
+| `member_day_windows` | `story_id`, `user_id`, `tz` (snapshot), `has_window`, `opens_at`, `closes_at` | PK (story_id, user_id). Frozen; created at freeze for every eligible member. Check: `has_window` implies `closes_at > opens_at`. A travel-shortened or empty window is stored with `has_window = false` (no submissions, excluded from F, no reminder rows) while the member keeps a reveal row. Snapshots are **per circle**: after a zone change, a user's windows for the same date may differ across circles (approved). Lock target for submission operations. |
 | `story_member_reveals` | `story_id`, `user_id`, `reveal_at`, `notify_claimed_at`, `notified_at`, `attempts` | PK (story_id, user_id). `reveal_at` = first local 08:00 at or after F. |
 | `capture_reminders` | `story_id`, `user_id`, `k`, `send_at`, `status`, `claimed_at`, `sent_at`, `attempts` | PK (story_id, user_id, k). N rows per member and date for limit N, created at freeze. |
 | `story_manifests` | `story_id`, `revision`, `manifest_version`, `generator_version`, `manifest` (jsonb), `created_at` | Only the current revision is kept. Superseded revisions are purged after the swap. References IDs only. |
@@ -34,7 +34,7 @@ No Supabase project or migration exists yet. This is a design for Phase 1, deriv
 ### Submissions
 | Table | Key columns | Notes |
 |---|---|---|
-| `daily_posts` | `id`, `circle_id`, `user_id`, `story_id`, `local_date`, `slot`, `status` (`pending`, `ready`, `deleted`), `request_id`, `replaces_post_id`, `caption`, `captured_at`, `captured_at_source` (`client`, `server`), `width`, `height`, `display_path`, `thumb_path`, `created_at`, `committed_at`, `expires_at` (pending), `deleted_at` | **One independent record per circle** per shared photo. Unique (user_id, request_id). Partial unique (circle_id, user_id, local_date, slot) where `status in ('pending','ready') and slot is not null`. A replacement is a new `pending` row with `slot` null that takes the old slot atomically at commit. |
+| `daily_posts` | `id`, `circle_id`, `user_id`, `story_id`, `local_date`, `slot`, `status` (`pending`, `ready`, `deleted`, `expired`), `request_id`, `replaces_post_id`, `caption`, `captured_at`, `captured_at_source` (`client`, `server`), `width`, `height`, `display_path`, `thumb_path`, `created_at`, `committed_at`, `expires_at` (pending), `deleted_at` | **One independent record per circle** per shared photo. Unique (user_id, request_id): the client uses one request ID **per destination circle**, and a retry must match circle and target (otherwise `idempotency_conflict`). Partial unique (circle_id, user_id, local_date, slot) where `status in ('pending','ready') and slot is not null`. A replacement is a new `pending` row with `slot` null that takes the old slot atomically at commit, so it needs no free slot. Partial unique (`replaces_post_id`) where `status = 'pending'`: at most one pending replacement per target. Expired pending rows are set to `expired` **at request time inside the member-day lock** (not only by the sweeper), which releases both indexes. Capacity for new submissions = `ready` + unexpired `pending` new posts; replacements are not counted. |
 | `daily_contributions` | `circle_id`, `user_id`, `local_date` | Presence means at least one `ready` post. Maintained at commit and delete. Holds no counts, times or captions (D6). |
 
 ### Deletion and operations
@@ -53,15 +53,24 @@ Types: generate `database.types.ts` from the schema.
 | `local_date_for(tz, instant)`, `window_for(tz, date)`, `reveal_instant(tz, F)` | DST-safe time helpers using the tz database and the DB clock. |
 | `ensure_frozen(circle_id)` | Freezes due dates under the circle lock. Called by the scheduler **and** by every join, limit, submission and window RPC. |
 | `photo_limit_for(circle, date)`, `max_story_photos()` | Limit lookup and derived capacity. |
-| `is_story_viewable(viewer, story_id)` | The single viewing predicate: current membership, date >= current period's `first_eligible_date`, story `finalized` and non-empty, reveal row with `reveal_at <= now()`. Used by RLS and Storage policies. |
-| `can_see_contributor(viewer, user)` | Contributor profile visibility (self, or a contributor to a viewable story). |
+| `is_story_viewable(story_id)` | The single viewing predicate, caller taken from `auth.uid()`: current membership, circle not deleted, date >= current period's `first_eligible_date`, story `finalized` and non-empty, reveal row with `reveal_at <= now()`. Used by RLS and Storage policies. A viewer-parameterized variant exists only in `private` for service-role jobs and is not executable by clients. |
+| `can_see_contributor(user)` | Contributor profile visibility for the caller (`auth.uid()`): self, or a contributor to a story the caller can view. No viewer parameter. |
+| `is_author_accessible(post)` | The author-access conditions: post not `deleted`, circle `deleted_at is null`, author `deletion_requested_at is null`. Shared by RLS, Storage and the management RPCs. |
 
-RPCs (no client DML on core tables): `create_circle`, `redeem_invite`, `leave_circle`, `remove_member`, `transfer_ownership`, `set_photo_limit`, `cancel_pending_limit`, `begin_submission`, `commit_submission`, `remove_submission` (before the deadline), `delete_contribution` (any time), `delete_circle`, `request_account_deletion`, `set_timezone`.
+RPCs (no client DML on core tables): `create_circle`, `redeem_invite`, `leave_circle`, `remove_member`, `transfer_ownership`, `set_photo_limit`, `cancel_pending_limit`, `begin_submission`, `commit_submission`, `remove_submission` (before the deadline), `delete_contribution` (any time), `delete_circle`, `request_account_deletion`, `set_timezone`, `get_submission_options` (read-only: for each of the caller's circles, the applicable deadline, remaining capacity and `has_window`).
+
+## Function hardening (Phase 1B requirement)
+- Every `security definer` function: fixed empty `search_path`, schema-qualified names, owned by a restricted role.
+- `revoke all on function ... from public, anon, authenticated`, then explicit grants. Check and revoke default privileges (verify in the local stack).
+- Helpers and service-role-only functions in a non-exposed `private` schema; only client RPCs in `public`.
+- Client RPCs require `auth.uid() is not null`, derive the actor only from `auth.uid()`, and never accept a user, viewer or time parameter for authorization. Views use `security_invoker`.
+- `lock_timeout` and `statement_timeout` set inside RPCs.
 
 ## Locking and concurrency
-Lock order is **user (profile row) -> circle row -> member-day window row**.
+Total lock order, never reversed: **user (profile row) -> circle row -> story row -> member-day window rows** (ascending id within a level). Never take a circle lock after a member-day lock. Circle locks are exclusive for joins, leaves, removals, transfers, limit changes, circle deletion and a due freeze, and shared for submission operations; the mode is chosen up front and never upgraded in place (abort and retry instead). Details and the finalization barrier are in `docs/ARCHITECTURE.md` section 9.
 - Membership caps (20 and 5): lock user then circle, `ensure_frozen`, count current periods, insert.
-- Submissions, replacements and removals: lock the member-day row; capacity counts `ready` plus unexpired `pending` rows.
+- Submissions, replacements and removals: circle share lock, then the member-day row. Capacity for new submissions counts `ready` plus unexpired `pending` new posts. A replacement is exempt from the capacity check. Commit rechecks membership, circle and account status, window and ownership under the locks.
+- Finalization and regeneration lock all member-day rows of the story before reading posts.
 - Limit changes: lock the circle, `ensure_frozen`, write the pending row for the next unfrozen date.
 - Invite use: single conditional `update ... returning`.
 - Workers claim with leases and `for update skip locked`.
@@ -76,9 +85,9 @@ Lock order is **user (profile row) -> circle row -> member-day window row**.
 | `circle_photo_limits` | current members | RPCs only (creator) |
 | `circle_invites`, `invite_attempts` | circle creator | RPCs only |
 | `daily_stories`, `member_day_windows`, `story_member_reveals`, `capture_reminders` | a member sees their own window and reveal rows; story rows only through `is_story_viewable` | service role and RPCs only |
-| `daily_posts` | author: own non-deleted rows, at any time, even after leaving; others: `ready` rows where `is_story_viewable` | RPCs only |
+| `daily_posts` | author: own rows where `is_author_accessible`, even after leaving; others: `ready` rows where `is_story_viewable` | RPCs only |
 | `daily_contributions` | current members, for dates >= their current `first_eligible_date` | triggers and RPCs only |
-| `story_manifests` | `is_story_viewable` and the current revision | service role only |
+| `story_manifests` | `is_story_viewable`, the current revision, and `manifest_stale_at is null` | service role only |
 | `notification_prefs`, `push_tokens` | owner | owner |
 | queues, `deletion_jobs`, `job_runs` | none | service role only |
 
@@ -88,12 +97,12 @@ Path: `{circle_id}/{local_date}/{user_id}/{post_id}/{display|thumb}.webp`. The p
 |---|---|
 | INSERT | Path user is the caller; matching `pending` post; window open (server clock); current membership; bucket size and MIME limits |
 | UPDATE | Same as INSERT, only while the post is `pending` |
-| SELECT (list, download, createSignedUrl) | Author for own non-deleted posts at any time; others when the post is `ready` and `is_story_viewable` |
+| SELECT (list, download, createSignedUrl) | Author when `is_author_accessible`; others when the post is `ready` and `is_story_viewable` |
 | DELETE | Service role only |
 Required tests: direct Storage REST calls (list, download, createSignedUrl) by another member before reveal, by a late joiner, by a rejoiner for gap dates, by a former or removed member, and after the post is deleted.
 
 ## Lifecycle
-- **Post deletion:** `deleted` (access ends), cleanup queued, new manifest revision generated, superseded revision purged. Other circles' records and objects are untouched.
+- **Post deletion:** `deleted` (access ends) and the story marked stale in the same transaction (no manifest is served), cleanup queued, new manifest revision generated, stale flag cleared on the swap, superseded revision purged. Other circles' records and objects are untouched.
 - **Leaving or removal:** close the period (`left_at`). Photos stay. New access stops at once; the former member can still list and delete their own contributions.
 - **Account deletion:** refused while the user owns circles; then contributions deleted in every circle, objects cleaned, manifests regenerated, sessions revoked, profile and auth user removed. Retryable (`deletion_jobs`). Legal retention is D13.
 - **Circle deletion:** requires confirmation; marked deleted (access ends), then content, memberships, invitations, manifests, reminders and objects purged by a retryable workflow.

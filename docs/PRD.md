@@ -12,7 +12,7 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 ## Scope [Approved]
 - Initial beta: at most **12 users**. Circle limits stay at 20 members per circle and 5 circles per user.
 - Platforms: Android and iOS. Web is outside the MVP.
-- Low-cost infrastructure. Start on the Supabase free tier **only if verified suitable** (see `docs/ARCHITECTURE.md` section 13).
+- Low-cost infrastructure. Supabase Free is used for development; hosting, backups and cost are evaluated before real beta users are invited (see `docs/ARCHITECTURE.md` section 13).
 - Stack: React Native, Expo SDK 58, TypeScript, Expo Router, Supabase (Auth, Postgres, private Storage, Edge Functions), Expo Notifications, Reanimated.
 - Stories are rendered on-device from a server-produced manifest. No server-side video or MP4.
 - Photo visibility, circle membership, history eligibility and reveal authorization are enforced by the backend, including direct Storage API access.
@@ -48,6 +48,7 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 - No duplicate or overlapping submission windows during travel or DST transitions.
 - Story-date eligibility, time zone snapshots, windows, photo limit and reveal schedule are **frozen when the first eligible member's local story date begins**.
 - Time zone changes apply to the next unfrozen story date. A completed window is never reopened or duplicated.
+- Each circle freezes its own member windows and time zone snapshots **independently**. After a zone change, a user's frozen zones, and therefore their deadlines, can **temporarily differ across circles** for the same story date. Zone updates are never delayed to synchronize circles.
 - A member joining after the freeze begins contributing on the next unfrozen date.
 - Members who never submit still count toward the frozen finalization deadline. A removed member's frozen window may stay in the schedule; access is revoked immediately for new requests.
 
@@ -139,6 +140,7 @@ Adaptive collage and partial participation:
 - A user captures or selects a photo once and chooses one or more destination circles before submitting. They may share different photos with different circles. A photo is never auto-shared to an unselected circle.
 - Each circle keeps independent limits, eligibility, deadlines, permissions and manifests. A shared photo counts as **one submission toward each selected circle's daily limit**, validated independently per circle.
 - Each circle can succeed or fail independently. Partial success is communicated clearly.
+- The app shows the **applicable submission deadline and remaining capacity for each destination circle**, and validates each circle's submission independently.
 - MVP uses independent per-circle submission records and storage objects. The image is compressed once on the device and reused. There is no cross-circle deduplication or reference counting.
 
 ### Deletion and ownership [Approved, part of D5/D8/D15]

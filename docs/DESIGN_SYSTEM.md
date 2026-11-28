@@ -15,7 +15,7 @@
 Button, TextField (including a 100-character caption field with a counter **[Default]**), Avatar, CircleCard, PhotoTile, ContributorChip, StoryProgressBar, ChapterCard, DestinationCirclePicker, ReminderSettings, EmptyState, Toast. Each defines variants, sizes and states (default, pressed, disabled, loading, error).
 
 - **PhotoTile:** states for pending upload, committed, per-circle failure, and "locked until reveal". Another member's photo is never shown before the reveal time, and a locked state shows only who has contributed (D6).
-- **DestinationCirclePicker:** multi-select of circles before submitting. Shows each circle's remaining capacity. After submitting, shows per-circle success or failure so partial success is clear, with retry for failed circles. Late-deadline rejections use a friendly message.
+- **DestinationCirclePicker:** multi-select of circles before submitting. Shows, for each circle, the **applicable submission deadline (in the user's local time) and the remaining capacity**; these can differ per circle after a zone change. After submitting, shows per-circle success or failure so partial success is clear, with retry for failed circles. Late-deadline rejections use a friendly message.
 - **ReminderSettings:** capture reminders on/off, highlight-ready on/off, quiet hours (definition unresolved, Phase 6).
 
 ## Story and collage
@@ -31,7 +31,7 @@ Browse all photos in a finalized highlight, open one full-screen with contributo
 - Scale density, image size, transitions and duration with content, from 1 to 120 photos. A single photo must look intentional, not sparse. Target about 60 seconds **[Default]**.
 - Layout choice is deterministic and comes from the manifest. The client does no randomization.
 - A layout registry keyed by `layout_id`; layouts are added over time, never removed. A missing or unknown layout falls back to the collage.
-- A deleted photo triggers regeneration of only its chapter. The player must tolerate the manifest changing between sessions.
+- A deleted photo triggers regeneration of only its chapter. The player must tolerate the manifest changing between sessions. While regeneration is pending the server returns **no manifest** (fail closed); the player shows the interactive collage of the remaining photos with an "updating" note instead of replaying a stale story.
 
 ## Motion
 Reanimated, UI-thread animations, transform and opacity only. One shared progress clock per story. No blur or glass effects inside the story. Keep it cheap on low-end Android: mount only the current and next scene, cap visible images (about 4-6), and test the Android `decodeFormat: 'rgb'` fallback. Motion token values to be added.
