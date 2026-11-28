@@ -12,7 +12,7 @@ React Native + Expo SDK 58 + TypeScript (strict), Expo Router, Supabase (Auth, P
 Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touching any Expo/RN API, and install packages only with `npx expo install`.
 
 ## Docs
-`docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/DESIGN_SYSTEM.md`, `docs/DATABASE_SCHEMA.md`, `docs/ROADMAP.md`. Keep them in sync with code. Distinguish confirmed requirements from proposals.
+`docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/DESIGN_SYSTEM.md`, `docs/DATABASE_SCHEMA.md`, `docs/ROADMAP.md`, `docs/DEV_ENVIRONMENT.md`. Keep them in sync with code. Distinguish confirmed requirements from proposals.
 
 ## Coding standards
 - Strict TypeScript: no `any`, no unchecked casts; validate external data (API, deep links, push payloads) at the boundary.
@@ -33,6 +33,7 @@ Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touchin
 ## Workflow
 1. Plan, get approval, then implement.
 2. Do not install dependencies, create cloud resources, deploy, commit or push without explicit approval.
+   Development is **cloud-first** (`docs/DEV_ENVIRONMENT.md`): a Supabase Free project `ourviyo-dev` with synthetic data only, schema changes only through reviewed CLI migrations (never the dashboard), and a separate production project later. Never put the database password, an access token or a secret/service-role key in Git, logs, prompts or the agent's environment; the owner runs commands that need them. Never run `supabase db reset`, `projects`, `config push`, `secrets` or `link` against any remote without explicit approval, and never run tests against anything but the allow-listed dev project.
 3. Before declaring a task done run `npx expo lint` and `npm run typecheck`, plus relevant tests once a test setup exists (none yet).
 4. Known issue: `npm audit` reports 3 moderate findings (minimatch via expo -> @expo/fingerprint). Do NOT run `npm audit fix --force` (it downgrades Expo to SDK 52).
 
@@ -40,4 +41,4 @@ Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touchin
 Work in the main session by default. Invoke a specialized agent only when a task needs isolated deep work or independent review (Pro usage is limited). Only `system-architect` and `security-reviewer` have an enforced read-only `tools` allowlist. The other four have Write/Edit and/or Bash; their scope limits are guidance, not a boundary. Command-level limits belong in permission rules.
 
 Recommended permission deny rules (for the user to add to `.claude/settings.local.json`; not applied automatically):
-`Bash(git push:*)`, `Bash(git commit:*)`, `Bash(npm install:*)`, `Bash(npm audit fix:*)`, `Read(./.env*)` (re-allow `.env.example` as needed).
+`Bash(git push:*)`, `Bash(git commit:*)`, `Bash(npm install:*)`, `Bash(npm audit fix:*)`, `Read(./.env*)` (re-allow `.env.example` as needed), plus the Supabase CLI allow, ask and deny lists in `docs/DEV_ENVIRONMENT.md` section 4.

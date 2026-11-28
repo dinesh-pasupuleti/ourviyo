@@ -1,6 +1,6 @@
 # Ourviyo: Database Schema (PROPOSED, NOT APPLIED)
 
-No Supabase project or migration exists yet. This is a design for Phase 1B (implementation), derived from the approved decisions in `docs/PRD.md` and the architecture in `docs/ARCHITECTURE.md`. Everything is **[Delegated]** unless it restates an approved decision. Table names and columns may be refined during Phase 1 without product approval, provided approved behavior is preserved.
+No Supabase project or migration exists yet. This is a design for Phase 1C (implementation, after the cloud environment is set up in Phase 1B), derived from the approved decisions in `docs/PRD.md` and the architecture in `docs/ARCHITECTURE.md`. Everything is **[Delegated]** unless it restates an approved decision. Table names and columns may be refined during Phase 1 without product approval, provided approved behavior is preserved.
 
 ## Tables
 
@@ -59,9 +59,9 @@ Types: generate `database.types.ts` from the schema.
 
 RPCs (no client DML on core tables): `create_circle`, `redeem_invite`, `leave_circle`, `remove_member`, `transfer_ownership`, `set_photo_limit`, `cancel_pending_limit`, `begin_submission`, `commit_submission`, `remove_submission` (before the deadline), `delete_contribution` (any time), `delete_circle`, `request_account_deletion`, `set_timezone`, `get_submission_options` (read-only: for each of the caller's circles, the applicable deadline, remaining capacity and `has_window`).
 
-## Function hardening (Phase 1B requirement)
+## Function hardening (Phase 1C requirement)
 - Every `security definer` function: fixed empty `search_path`, schema-qualified names, owned by a restricted role.
-- `revoke all on function ... from public, anon, authenticated`, then explicit grants. Check and revoke default privileges (verify in the local stack).
+- `revoke all on function ... from public, anon, authenticated`, then explicit grants. Check and revoke default privileges (verify in the dev project).
 - Helpers and service-role-only functions in a non-exposed `private` schema; only client RPCs in `public`.
 - Client RPCs require `auth.uid() is not null`, derive the actor only from `auth.uid()`, and never accept a user, viewer or time parameter for authorization. Views use `security_invoker`.
 - `lock_timeout` and `statement_timeout` set inside RPCs.
@@ -100,6 +100,12 @@ Path: `{circle_id}/{local_date}/{user_id}/{post_id}/{display|thumb}.webp`. The p
 | SELECT (list, download, createSignedUrl) | Author when `is_author_accessible`; others when the post is `ready` and `is_story_viewable` |
 | DELETE | Service role only |
 Required tests: direct Storage REST calls (list, download, createSignedUrl) by another member before reveal, by a late joiner, by a rejoiner for gap dates, by a former or removed member, and after the post is deleted.
+
+## Migrations and testability (Phase 1C requirement)
+- All schema, policies, grants, buckets and extensions are **forward-only SQL migrations** in `supabase/migrations`, created with `supabase migration new` and applied to `ourviyo-dev` with `supabase db push`. No dashboard schema changes. Auth and project settings live in `supabase/config.jsonc`.
+- Every time-dependent function has a **private variant that takes an explicit instant** (`as_of`); the public function passes `clock_timestamp()`. Tests then cover DST, UTC+14, UTC-12, freeze and finalization timelines without waiting.
+- No test-only objects are created in migrations that reach production. Synthetic test data is cleaned up through the account-deletion path and a documented cleanup script.
+- How each test type runs is in `docs/DEV_ENVIRONMENT.md` section 5.
 
 ## Lifecycle
 - **Post deletion:** `deleted` (access ends) and the story marked stale in the same transaction (no manifest is served), cleanup queued, new manifest revision generated, stale flag cleared on the swap, superseded revision purged. Other circles' records and objects are untouched.

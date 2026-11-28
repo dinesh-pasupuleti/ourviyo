@@ -104,10 +104,10 @@ Rejoining creates a new membership period with a new `first_eligible_date`. Only
 - Signed URLs: issued by the client with its own JWT (`createSignedUrls`), so Storage RLS is the single enforcement point. Short-lived, **TTL 300 s [Default]**, requested per scene window rather than all at once, re-signed on expiry, never logged. The TTL only has to cover starting the fetch.
 - Required tests: another member calling Storage REST (list, download, createSignedUrl) before reveal; a late joiner; a rejoiner during the gap; a former member; a removed member after revocation; an author after the circle is deleted; an author after account deletion is requested; a deleted post's manifest while regeneration is pending.
 
-### Function and grant hardening [Delegated; Phase 1B requirement]
+### Function and grant hardening [Delegated; Phase 1C requirement]
 - Every `security definer` function sets a **fixed empty `search_path`** and uses schema-qualified names, so a shadowing object cannot hijack it.
-- Execute grants are explicit: `revoke ... from public, anon, authenticated`, then grant only to the roles that need each function. Default function privileges are checked and revoked in the local stack (Supabase grants broadly by default; verify).
-- Internal helpers live in a non-exposed `private` schema (to be confirmed against Supabase guidance in Phase 1A); only the client RPCs are exposed in `public`.
+- Execute grants are explicit: `revoke ... from public, anon, authenticated`, then grant only to the roles that need each function. Default function privileges are checked and revoked in the dev project (Supabase grants broadly by default; verify).
+- Internal helpers live in a non-exposed `private` schema (to be confirmed against Supabase guidance in Phase 1B); only the client RPCs are exposed in `public`.
 - Client-callable RPCs verify `auth.uid() is not null` and take the acting user **only from `auth.uid()`**. No function trusts a caller-supplied user, viewer, circle-owner or time value. Policy helpers (`is_story_viewable`, `can_see_contributor`) take no viewer parameter; the viewer-parameterized variants used by service-role jobs (such as the notification recheck) are not executable by clients.
 - Views use `security_invoker`. RPCs set `lock_timeout` and `statement_timeout` so a stuck lock fails fast.
 - **Author-access conditions** (single definition, shared by RLS, Storage and RPCs): the post is not `deleted`, its circle has `deleted_at is null`, and the author's profile has `deletion_requested_at is null`.
@@ -183,7 +183,7 @@ All deletion paths are idempotent, retryable, queue-driven and run by service-ro
 - The server stops issuing new URLs and access immediately on leave, removal, circle deletion or deletion of the content.
 
 ## 13. Infrastructure: verified facts and remaining uncertainties
-**Hosting decision [Approved]:** Supabase Free is used for development. No hosted project, region or paid service exists. Hosting, backups and operating cost are evaluated before real beta users are invited.
+**Environment decision [Approved, cloud-first]:** development uses a dedicated Supabase Free project named `ourviyo-dev` with **synthetic data only**. Migrations, code and tests live in GitHub. A separate production project is created before real beta users are invited, subject to plan allowances and explicit approval; production is never used for experiments. No project or paid resource exists yet. Hosting, backups and operating cost are evaluated before real beta users. Setup, workflow and agent restrictions are in `docs/DEV_ENVIRONMENT.md`.
 
 ### Verified (official docs, checked 2026-11-28)
 | Topic | Finding |
@@ -197,7 +197,9 @@ All deletion paths are idempotent, retryable, queue-driven and run by service-ro
 | Edge Functions | 256 MB memory, 2 s CPU time, 150 s wall clock on free. Manifest generation is far below these. |
 | Email OTP | The built-in sender **delivers only to project team addresses, at 2 messages per hour, and is not for production, so a custom SMTP provider is required even for the beta.** The free plan includes custom SMTP. After custom SMTP is configured the starting limit is 30 messages per hour (adjustable), and an OTP resend has a 60 second per-user window. |
 | Storage | Private buckets with RLS-based access control are included on free. `createSignedUrls(paths[], expiresIn)` signs a batch. **Image Transformations are not on free**, which is why derivatives are made on the device. |
-| Local development | Needs a Docker-compatible runtime. OrbStack is recommended on macOS. `supabase test db` runs pgTAP. |
+| Connections | **Free-plan direct database connections are IPv6-only**; the shared pooler (session and transaction modes) is IPv4. The development Mac has no IPv6, so the CLI uses the session pooler. |
+| Roles and keys | Project-scoped roles exist only on Team and Enterprise, so on Free any member or access token reaches every project in the organization (use a dedicated organization). New **publishable** (`sb_publishable_...`) and **secret** (`sb_secret_...`) API keys replace the legacy `anon` and `service_role` keys, which are being deprecated in early 2027. Two active free projects are allowed per owner or admin. |
+| Local stack | Optional and on demand. It needs a Docker-compatible runtime (OrbStack recommended on macOS). Evaluated in Phase 1A, then uninstalled; not currently installed (`docs/DEV_ENVIRONMENT.md` section 6). |
 | Expo | `expo-localization` time zone caveats (section 4) and push service limits (section 11) |
 
 ### Remaining uncertainties [Unverified]
@@ -205,7 +207,8 @@ All deletion paths are idempotent, retryable, queue-driven and run by service-ro
 - Whether signed-URL downloads count as cached (CDN) egress. The estimates below assume uncached.
 - The default retention of `cron.job_run_details`.
 - Whether the Expo push message format has a collapse or dedupe field.
-- Local container memory and disk behavior on the development Mac (measured during Phase 1A).
+- Whether `supabase test db --remote` and `supabase db diff --remote` need a local container runtime (the local runs were verified in Phase 1A; the remote runs are checked in Phase 1B).
+- Free-plan pooler connection limits.
 - EAS build limits, and Apple Developer and Google Play fees (D12).
 - Pro-plan storage quota (only its egress and backup features were verified).
 
@@ -236,5 +239,12 @@ Defined in `.claude/agents/`. Only `system-architect` and `security-reviewer` ha
 ## 15. Known issues
 - `npm audit`: 3 moderate findings, one root cause: `minimatch` 7.0.0-11.0.0 DoS (GHSA-g3hv-75wg-m249) via `expo` -> `@expo/fingerprint`. Build and CLI tooling, not shipped in the app bundle. `npm audit fix --force` would downgrade Expo to SDK 52 and must not be used. Revisit with a normal SDK 58 patch bump (`npx expo install --fix`) after owner approval.
 - `app.json` still contains `web.output: "server"` although web is outside the MVP (D12). Cleanup is a follow-up, not part of the documentation change.
-- Two web-only template files (`app-tabs.web.tsx`, `use-color-scheme.web.ts`) fail typecheck and lint; web is outside the MVP, and their removal plus an ESLint setup are approved for the Phase 1A baseline cleanup.
+- Typecheck and lint are clean: the web-only template files were removed and ESLint was configured in the Phase 1A baseline commit (`4b2e329`).
 - No test runner is installed yet.
+
+## 16. Environments and test strategy [Approved + Delegated]
+- **Cloud-first.** `ourviyo-dev` (Supabase Free, synthetic data) is where migrations, policies, the scheduler and tests run. Production is a separate project created later with explicit approval. See `docs/DEV_ENVIRONMENT.md` for setup, the migration workflow and agent restrictions.
+- **Schema changes only through reviewed migrations** in `supabase/migrations`, applied with the Supabase CLI. No dashboard schema edits; Auth and project settings are kept in `supabase/config.jsonc`.
+- **Secrets:** the database password, access tokens and secret keys never enter Git, logs or the agent's environment. The client holds only the project URL and the publishable key.
+- **Tests keep every acceptance criterion** (database, RLS, Storage, concurrency, DST, hardening) and run as mapped in `docs/DEV_ENVIRONMENT.md` section 5: pgTAP in rolled-back transactions through `supabase test db --remote`; Storage and outcome-race tests through the public APIs with Node's built-in `fetch` and `node:test`; time logic through private explicit-instant function variants; every remote test guarded by an allow-listed project reference and synthetic data.
+- **Limits stated, not skipped:** controlled lock-interleaving tests need a multi-connection database client (a driver or `psql`, owner approval in Phase 1C), and empty-database migration replay and drift detection need a throwaway database, which is the local stack on demand or CI.

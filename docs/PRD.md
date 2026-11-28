@@ -12,7 +12,7 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 ## Scope [Approved]
 - Initial beta: at most **12 users**. Circle limits stay at 20 members per circle and 5 circles per user.
 - Platforms: Android and iOS. Web is outside the MVP.
-- Low-cost infrastructure. Supabase Free is used for development; hosting, backups and cost are evaluated before real beta users are invited (see `docs/ARCHITECTURE.md` section 13).
+- Low-cost infrastructure, developed **cloud-first** on a dedicated Supabase Free project (`ourviyo-dev`, synthetic data only). A separate production project is created before real beta users are invited, subject to plan allowances and explicit approval. Hosting, backups and cost are evaluated first (see `docs/DEV_ENVIRONMENT.md` and `docs/ARCHITECTURE.md` section 13).
 - Stack: React Native, Expo SDK 58, TypeScript, Expo Router, Supabase (Auth, Postgres, private Storage, Edge Functions), Expo Notifications, Reanimated.
 - Stories are rendered on-device from a server-produced manifest. No server-side video or MP4.
 - Photo visibility, circle membership, history eligibility and reveal authorization are enforced by the backend, including direct Storage API access.
