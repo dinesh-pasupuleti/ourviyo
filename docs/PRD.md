@@ -1,49 +1,192 @@
-# Ourviyo: Product Requirements (draft)
+# Ourviyo: Product Requirements
 
-Legend: **[Confirmed]** stated by the owner. **[Proposed]** suggestion awaiting approval. **TBD** undecided; do not implement or assume.
+Status legend (used across all docs):
+- **[Approved]** owner-approved product decision.
+- **[Default]** proposed product default. Recommended, **not approved**.
+- **[Delegated]** engineering decision delegated to the team. Specified in `docs/ARCHITECTURE.md` and `docs/DATABASE_SCHEMA.md`; it may change without product approval unless it alters an approved decision.
+- **[Unresolved]** open. Do not implement or assume.
 
-## Vision [Confirmed]
-Ourviyo is a private social networking app that helps close friends stay connected through everyday moments.
+## Vision [Approved]
+Ourviyo is a private social memories app. Friends capture moments throughout their day and receive a shared animated highlight of their circle's activity.
 
-## Confirmed requirements
-- Users create private friend circles and invite friends.
-- Members capture and submit a daily photo.
-- Photos stay hidden from other members until the next morning.
-- Every morning, members receive a shared animated highlight story of the previous day.
-- Members can revisit previous daily memories.
-- Daily reminders encourage participation.
-- Platforms: Android and iOS. Low-cost MVP for 10-20 initial beta users.
-- Stack: React Native, Expo, TypeScript, Expo Router, Supabase (Auth, Postgres, Storage, Edge Functions), Expo Notifications, Reanimated.
-- Photo visibility and circle membership are enforced on the backend.
-
-## User stories [Proposed, wording only]
-- As a user, I create a circle and invite friends.
-- As a member, I submit my photo for the day.
-- As a member, I see the previous day's story each morning.
-- As a member, I browse past memories of my circles.
-- As a member, I get a reminder to post.
-
-## Non-goals
-TBD (owner to confirm). Candidates: public feed, comments/likes, direct messages, web app, server-side video export.
+## Scope [Approved]
+- Initial beta: at most **12 users**. Circle limits stay at 20 members per circle and 5 circles per user.
+- Platforms: Android and iOS. Web is outside the MVP.
+- Low-cost infrastructure. Start on the Supabase free tier **only if verified suitable** (see `docs/ARCHITECTURE.md` section 13).
+- Stack: React Native, Expo SDK 58, TypeScript, Expo Router, Supabase (Auth, Postgres, private Storage, Edge Functions), Expo Notifications, Reanimated.
+- Stories are rendered on-device from a server-produced manifest. No server-side video or MP4.
+- Photo visibility, circle membership, history eligibility and reveal authorization are enforced by the backend, including direct Storage API access.
 
 ## Decisions Register
-All entries are **TBD (needs owner decision)**. "Options" are non-binding.
 
-| ID | Question | Options considered | Status |
-|---|---|---|---|
-| D1 | Time zone model | Per-user zone; one zone per circle | TBD |
-| D2 | Submission deadline, late posts, retake/replace | Cutoff at day end; rolling until reveal; late goes to next day | TBD |
-| D3 | Morning reveal time | Fixed for all; configurable per circle; behavior for empty/partial days | TBD |
-| D4 | Photo source and metadata | Camera only; camera + gallery; captions; EXIF/location stripping | TBD |
-| D5 | Retention and deletion | Keep forever; expiry; effect of deleting a photo on past stories; backups | TBD |
-| D6 | Pre-reveal visibility | Author sees own photo; others see who has posted (not the photo) | TBD |
-| D7 | Highlight content | Ordering, captions, music, overlays; shareable export (not in scope for server video) | TBD |
-| D8 | Circle rules | Max members, circles per user, admin powers | TBD |
-| D9 | Invite mechanism | Link, code, QR; who may invite | TBD |
-| D10 | Auth method and age | Email OTP/magic link, Apple/Google, phone; minimum age | TBD |
-| D11 | Reminders | Time, frequency, quiet hours, skip if already posted | TBD |
-| D12 | Distribution and web | TestFlight + Play internal testing; whether web is in scope (`app.json` currently has `web.output: "server"`) | TBD |
-| D13 | Compliance | Privacy policy, terms, report/block, account deletion | TBD |
-| D14 | Signed-URL TTL | A short value in seconds/minutes | TBD |
-| D15 | Former members | Keep own photos? Past photos stay in circle history? | TBD |
-| D16 | Brand and visual identity | Palette, typography, tone | TBD |
+| ID | Topic | Status |
+|---|---|---|
+| D1 | Time zone model | Approved |
+| D2 | Daily submissions | Approved |
+| D3 | Morning reveal | Approved |
+| D4 | Photo sources and captions | Approved (caption length is a Default) |
+| D5 | Retention and deletion | Approved |
+| D6 | Pre-reveal visibility | Approved |
+| D7 | Highlight viewing experience and adaptive collage | Approved (detailed layouts delegated to Phase 5) |
+| D8 | Circle rules | Approved |
+| D9 | Invitations | Approved (hardening details are Defaults) |
+| D10 | Authentication | Approved (age gate is a Default) |
+| D11 | Dynamic daily reminders | Approved |
+| D12 | Distribution | Approved, subject to distribution requirements and owner approval |
+| D13 | Compliance | **Unresolved** |
+| D14 | Signed-URL TTL | **Unresolved** (300 s is a Default) |
+| D15 | Former members | Approved |
+| D16 | Brand and visual identity | **Unresolved** |
+| D17 | New-member history access | Approved (Option B) |
+
+## 1. Approved decisions
+
+### D1 Time zone model [Approved]
+- Strict hybrid model. Members submit according to their **local calendar day**.
+- A shared story date is finalized after **all eligible members' submission windows close**.
+- Each eligible member receives the finalized story at their **next eligible 8 AM local time**. An extra day of delay for international members is acceptable.
+- No duplicate or overlapping submission windows during travel or DST transitions.
+- Story-date eligibility, time zone snapshots, windows, photo limit and reveal schedule are **frozen when the first eligible member's local story date begins**.
+- Time zone changes apply to the next unfrozen story date. A completed window is never reopened or duplicated.
+- A member joining after the freeze begins contributing on the next unfrozen date.
+- Members who never submit still count toward the frozen finalization deadline. A removed member's frozen window may stay in the schedule; access is revoked immediately for new requests.
+
+### D2 Daily submissions [Approved]
+- Local midnight is the deadline. A submission must be **committed before local midnight**. Late submissions are rejected with a clear, friendly message. There is no post-midnight grace period for MVP.
+- Photo limit per member per day is configurable to **1, 4 or 6** (default **4**). All members share the same limit for a given story date.
+- All submissions are optional. Capture times are flexible throughout the local day. Unused slots do not carry forward.
+- Members can retake, replace or remove photos before their deadline. (Deleting a contribution later is a privacy deletion under D5.)
+
+### D3 Morning reveal [Approved]
+- Reveal at the next eligible **8 AM local time**. The 8 AM reveal time is fixed for MVP and is not configurable per circle (a core part of the strict hybrid model).
+- Partial participation never blocks generation. No photos means no story.
+- All eligible members receive the same finalized content and ordering, subject to later privacy deletions.
+
+### D4 Photo sources and captions [Approved]
+- Camera capture and gallery selection are both supported. Optional short captions.
+- Client timestamps are never trusted for authorization or deadlines.
+- Strip sensitive EXIF and GPS metadata before storage. Original full-resolution images are not retained.
+
+### D5 Retention and deletion [Approved]
+- Memories are kept until manually deleted. **No automatic expiry**, including to save infrastructure cost.
+- Users can delete their own contributions. Remaining story content is preserved when one photo is deleted.
+- Deletion rules are in D15 and in "Deletion and ownership" below.
+
+### D6 Pre-reveal visibility [Approved]
+Before the viewer's eligible reveal time:
+- Authors can view their own submitted photos.
+- Members can see **which friends have contributed**.
+- Other members' photos, captions, thumbnails and story content are inaccessible. Enforced on the backend, not only in the UI.
+
+### D7 Highlight viewing experience [Approved]
+Primary: full-screen cinematic animated story, rendered on-device with React Native and Reanimated.
+- Auto-play with pause, resume, previous, skip and replay.
+- Morning, afternoon, evening and night chapters. Contributor names shown.
+- Respects accessibility and reduced-motion preferences.
+
+Secondary: interactive daily collage. Browse all photos, open one full-screen, see contributor info and optional captions, replay the story. Past highlights are reachable through a memories archive.
+
+Adaptive collage and partial participation:
+- Layouts are generated only from available photos. **Never** render blank, black or placeholder images for missing submissions. Skip empty chapters.
+- Layout density, image sizes, transitions and playback duration adapt to the content, from **1 to 120 photos** under current limits. Single-photo highlights are supported.
+- Affected chapter layouts are regenerated after a photo deletion; unaffected chapters are preserved where practical. Layouts are deterministic across eligible members.
+- If no photos remain, no playable highlight is generated or shown.
+- Historical manifest versions stay compatible. Unsupported layouts fall back to the interactive collage.
+- Detailed visual layouts and animations are delegated to the UI/UX designer and mobile engineer in Phase 5.
+- Backend: one deterministic, versioned manifest per shared story date (photo references, ordering, chapters, layout instructions). Access requires successful finalization, membership eligibility and viewer-specific reveal authorization. No server-side MP4.
+
+### D8 Circle rules [Approved]
+- Maximum **20 members** per circle (including the creator) and **5 circles per user**. Both enforced on the backend, including concurrent operations, and centrally configurable.
+- Creator-only administration for MVP. Ownership transfer is supported. Multiple admins are out of scope.
+- The creator sets the daily photo limit (1, 4 or 6). A change applies to the next shared story date not started for any eligible member. Existing submissions and history are unaffected.
+- Members can leave. The creator must transfer ownership or confirm circle deletion before leaving.
+
+### D9 Invitations [Approved]
+- Private invitation **links and codes**. Membership requires a valid invitation. Concurrent acceptance cannot exceed capacity.
+
+### D10 Authentication [Approved]
+- Email OTP. No phone OTP or social authentication for MVP.
+
+### D11 Dynamic daily reminders [Approved]
+- The local period **06:00 to 24:00** is divided into **N equal sections**, where N is the circle's photo limit for that story date. Each reminder is sent **30 minutes before its section ends**.
+- At reminder k, notify the member only if they have submitted **fewer than k** photos in that circle. Reminders stop when the member reaches the limit.
+- Sections are reminder intervals only. They never restrict when a member may capture or submit.
+- Respect notification permissions, preferences, quiet hours, and the frozen story-day configuration (time zone, DST, travel). A new limit takes effect with the story date it applies to.
+- Reminders across multiple circles are consolidated where practical. The 8 AM highlight-ready notification is separate.
+
+| Limit N | Reminder times (local) |
+|---|---|
+| 1 | 23:30 |
+| 4 | 10:00, 14:30, 19:00, 23:30 |
+| 6 | 08:30, 11:30, 14:30, 17:30, 20:30, 23:30 |
+
+### D12 Distribution [Approved, subject to distribution requirements and owner approval]
+- Android and iOS only. TestFlight and Google Play internal testing for the beta. Web is outside the MVP.
+
+### D15 Former members [Approved]
+- A member who leaves or is removed keeps their existing photos in historical stories unless they delete them.
+- Leaving or removal immediately revokes access to other members' private circle content for new requests.
+- Former members can still manage and delete their own contributions, without regaining access to others' content.
+- Contributor attribution stays consistent: names and avatars are preserved where available and authorized, exposing only the limited contributor information needed for accessible stories. No unrelated profile data is exposed.
+
+### D17 New-member history access [Approved, Option B]
+(Supersedes the earlier joining-calendar-date wording.)
+- History access begins from the **first story date on which the member is eligible to participate**. Joining after a freeze does not grant access to that date's highlight.
+- Members cannot access memories from before their first eligible participation date.
+- Rejoining never restores access to historical periods, including periods of absence. Enforced with membership periods and story-date eligibility for manifests, photos, thumbnails, captions and signed-URL issuance.
+
+### Multi-circle sharing [Approved, part of D2/D8]
+- A user captures or selects a photo once and chooses one or more destination circles before submitting. They may share different photos with different circles. A photo is never auto-shared to an unselected circle.
+- Each circle keeps independent limits, eligibility, deadlines, permissions and manifests. A shared photo counts as **one submission toward each selected circle's daily limit**, validated independently per circle.
+- Each circle can succeed or fail independently. Partial success is communicated clearly.
+- MVP uses independent per-circle submission records and storage objects. The image is compressed once on the device and reused. There is no cross-circle deduplication or reference counting.
+
+### Deletion and ownership [Approved, part of D5/D8/D15]
+- **Photo deletion:** removes that circle's contribution, revokes new access, deletes storage objects through reliable cleanup, regenerates affected manifests and layouts, and preserves unrelated photos. It never deletes independent submissions to other circles.
+- **Leaving or removal:** previously shared photos stay unless the author deletes them. Access to others' private content is revoked.
+- **Account deletion:** deletes all of the user's photo contributions and captions in every circle, their storage objects and personal account information (subject to legal requirements, D13), regenerates affected manifests, and revokes sessions. It must be reliable, retryable and leave no accessible orphan content. It stays possible when the user owns circles (the flow requires transfer or circle deletion).
+- **Circle deletion:** needs explicit confirmation. It revokes access immediately and permanently deletes circle content, memberships, invitations, manifests and storage objects through a reliable workflow. Contributions to other circles are unaffected.
+- Limits of revocation (downloaded content, caches, issued signed URLs) are in `docs/ARCHITECTURE.md` section 12.
+
+## 2. Proposed product defaults [Default, NOT approved]
+| Default | Notes |
+|---|---|
+| No highlight-ready notification for empty days | |
+| Captions limited to 100 characters | D4 approves captions |
+| Beta restricted to users 18 or older | Mechanism is part of D13 |
+| Creator-only invitation creation | |
+| Invitations revocable, expiring and brute-force protected | |
+| Pending photo-limit changes can be cancelled or replaced before taking effect | |
+| Target story duration about 60 seconds, adapting to photo count and device performance | |
+| Suppress highlight-ready notifications more than 12 hours after the reveal time | |
+| Signed-URL TTL of 300 seconds | Final value is D14 |
+| Users can disable capture reminders | D11 requires respecting preferences |
+
+## 3. Delegated engineering decisions
+Specified in `docs/ARCHITECTURE.md`; summary: request-time freeze enforcement, per-circle submission RPCs with pending and commit steps, unique immutable storage paths, row-lock concurrency, one-minute SQL scheduler (subject to verification), deterministic manifest generator and layout registry, wrap-around night chapter ordering, gallery timestamp fallback, time zone auto-detection safeguards, reminder bucketing, deletion and cleanup workflows, caching and low-end device budgets, the contributor-profile visibility rule, and the proposed Phase 5a/5b split.
+
+## 4. Unresolved
+| Item | Status | Needed by |
+|---|---|---|
+| D13 compliance: privacy policy, terms, report/block, account-deletion UX and legal retention, age-gate mechanism, app-store requirements (verify before submission) | Unresolved | Phase 7 (age gate before Phase 2 sign-up) |
+| D14 final signed-URL TTL | Unresolved (300 s default) | Phase 4 |
+| D16 brand: palette, typography, tone | Unresolved | Phase 2 onward |
+| Quiet-hours definition and whether they also apply to highlight-ready notifications | Unresolved | Phase 6 |
+| Cap on daily notification volume | Unresolved | Phase 6 |
+| Ownership-transfer consent and notification UX | Unresolved (immediate transfer to a current member is the Delegated assumption) | Phase 3 |
+| Whether removal of members by the creator is limited to this basic power (D15 references removal) | Unresolved beyond basic removal | Phase 3 |
+| Distribution costs and accounts (Apple Developer, Google Play), owner approval | Unresolved | Phase 7 |
+
+## 5. Non-goals [Approved]
+Public social feed, direct messaging, multiple-admin management, web app, server-side video rendering, MP4 export, background music, external social sharing, weekly/monthly/yearly recaps, social authentication, large-scale distributed infrastructure.
+
+## 6. User stories
+- As a user, I create a circle and invite friends with a link or code.
+- As a member, I capture or pick a photo once, choose which circles get it, and add an optional caption.
+- As a member, I see which friends have posted, but not their photos, until my reveal time.
+- As a member, I get capture reminders, and a separate notification when the highlight is ready.
+- As a member, I watch the animated highlight, browse its collage, and revisit past memories.
+- As a member, I delete my contributions, leave a circle, or delete my account.
+
+## 7. Traceability
+The earlier open-question lists (Q1–Q36, K1–K7) are consolidated into the decisions above: eligibility, travel, time zones, deadlines and freeze into D1/D2; reveal and empty days into D3; capture metadata into D4; deletion into D5/D15; visibility into D6/D17; chapters, ordering, collage and manifests into D7 and `docs/ARCHITECTURE.md`; ownership into D8; reminders into D11. No separate open-question list is kept.
