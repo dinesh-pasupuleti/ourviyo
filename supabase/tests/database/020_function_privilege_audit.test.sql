@@ -1,0 +1,79 @@
+-- Standing guard: authorization audit of every application function (PREPARED, NOT YET RUN).
+-- Applies to schemas `public` and `private`; extension-owned and Supabase-managed functions are
+-- excluded. Run with: supabase test db --remote=<ref>   (ourviyo-dev only). Rolled back.
+--
+-- To intentionally expose a function to a role, add it to the allow-list below in a reviewed change,
+-- in the same pull request as the migration that grants it.
+begin;
+
+set local role postgres;
+create extension if not exists pgtap with schema extensions;
+set local search_path = extensions, public, pg_catalog;
+
+create temp table zz_allowed_execute (fn regprocedure not null, role_name text not null) on commit drop;
+-- insert into zz_allowed_execute values ('public.example_rpc(uuid)'::regprocedure, 'authenticated');
+
+select plan(4);
+
+select is_empty(
+  $q$
+  select p.oid::regprocedure::text as function_executable_by_public
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private')
+     and not exists (select 1 from pg_depend d
+                      where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+     and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                  where a.privilege_type = 'EXECUTE' and a.grantee = 0)
+  $q$,
+  'no application function is executable by PUBLIC'
+);
+
+select is_empty(
+  $q$
+  select p.oid::regprocedure::text || ' -> ' || a.grantee::regrole::text as unlisted_execute_grant
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+   where n.nspname in ('public', 'private')
+     and a.privilege_type = 'EXECUTE'
+     and a.grantee in ('anon'::regrole, 'authenticated'::regrole, 'service_role'::regrole)
+     and not exists (select 1 from pg_depend d
+                      where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+     and not exists (select 1 from zz_allowed_execute z
+                      where z.fn = p.oid::regprocedure and z.role_name = a.grantee::regrole::text)
+  $q$,
+  'Data API roles can execute only allow-listed application functions'
+);
+
+select is_empty(
+  $q$
+  select p.oid::regprocedure::text as unsafe_security_definer
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+   where p.prosecdef
+     and n.nspname in ('public', 'private')
+     and not exists (select 1 from pg_depend d
+                      where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+     and (pg_get_userbyid(p.proowner)::text <> 'postgres'
+          or not exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) c
+                          where c in ('search_path=""', 'search_path=')))
+  $q$,
+  'every security definer function is owned by postgres and has an empty search_path'
+);
+
+select is_empty(
+  $q$
+  select p.oid::regprocedure::text as security_definer_in_exposed_schema
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+   where p.prosecdef
+     and n.nspname = 'public'
+     and not exists (select 1 from pg_depend d
+                      where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+  $q$,
+  'no security definer function lives in the exposed public schema'
+);
+
+select * from finish();
+rollback;

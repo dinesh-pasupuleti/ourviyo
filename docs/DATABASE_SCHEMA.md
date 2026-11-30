@@ -59,12 +59,13 @@ Types: generate `database.types.ts` from the schema.
 
 RPCs (no client DML on core tables): `create_circle`, `redeem_invite`, `leave_circle`, `remove_member`, `transfer_ownership`, `set_photo_limit`, `cancel_pending_limit`, `begin_submission`, `commit_submission`, `remove_submission` (before the deadline), `delete_contribution` (any time), `delete_circle`, `request_account_deletion`, `set_timezone`, `get_submission_options` (read-only: for each of the caller's circles, the applicable deadline, remaining capacity and `has_window`).
 
-## Function hardening (Phase 1C requirement)
-- Every `security definer` function: fixed empty `search_path`, schema-qualified names, owned by a restricted role.
-- `revoke all on function ... from public, anon, authenticated`, then explicit grants. Check and revoke default privileges (verify in the dev project).
-- Helpers and service-role-only functions in a non-exposed `private` schema; only client RPCs in `public`.
+## Function hardening (Phase 1C requirement; mandatory for every application function)
+- Revoke from **PUBLIC** as well as `anon`, `authenticated` and `service_role` in the creating migration, then grant execute only to the intended roles. PostgreSQL grants EXECUTE to PUBLIC by default and a schema-scoped default cannot remove it.
+- `ensure_function_default_deny` (event trigger, `private.functions_default_deny()`) enforces default-deny in `public` and `private` at creation, including `CREATE OR REPLACE`, and skips extension-owned and managed objects. Migrations still re-grant explicitly.
+- Every `security definer` function: owned by `postgres`, fixed empty `search_path`, schema-qualified names, never in `public`. Helpers and service-role-only functions live in the non-exposed `private` schema.
 - Client RPCs require `auth.uid() is not null`, derive the actor only from `auth.uid()`, and never accept a user, viewer or time parameter for authorization. Views use `security_invoker`.
 - `lock_timeout` and `statement_timeout` set inside RPCs.
+- Audited by `supabase/tests/database/020_function_privilege_audit.test.sql` (functions) and `030_table_rls_audit.test.sql` (tables, grants, policies, views); `010_security_baseline.test.sql` proves the event triggers.
 
 ## Locking and concurrency
 Total lock order, never reversed: **user (profile row) -> circle row -> story row -> member-day window rows** (ascending id within a level). Never take a circle lock after a member-day lock. Circle locks are exclusive for joins, leaves, removals, transfers, limit changes, circle deletion and a due freeze, and shared for submission operations; the mode is chosen up front and never upgraded in place (abort and retry instead). Details and the finalization barrier are in `docs/ARCHITECTURE.md` section 9.
