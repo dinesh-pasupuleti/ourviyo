@@ -1,0 +1,1047 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[]
+
+export type Database = {
+  // Allows to automatically instantiate createClient with right options
+  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
+  __InternalSupabase: {
+    PostgrestVersion: "17.1"
+  }
+  public: {
+    Tables: {
+      app_config: {
+        Row: {
+          caption_max_chars: number
+          default_photo_limit: number
+          id: boolean
+          max_circle_members: number
+          max_circles_per_user: number
+          pending_upload_ttl_minutes: number
+          photo_limit_options: number[]
+          reminder_lead_minutes: number
+          reminder_window_end: string
+          reminder_window_start: string
+          reveal_local_time: string
+          signed_url_ttl_seconds: number
+          stale_notification_hours: number
+        }
+        Insert: {
+          caption_max_chars?: number
+          default_photo_limit?: number
+          id?: boolean
+          max_circle_members?: number
+          max_circles_per_user?: number
+          pending_upload_ttl_minutes?: number
+          photo_limit_options?: number[]
+          reminder_lead_minutes?: number
+          reminder_window_end?: string
+          reminder_window_start?: string
+          reveal_local_time?: string
+          signed_url_ttl_seconds?: number
+          stale_notification_hours?: number
+        }
+        Update: {
+          caption_max_chars?: number
+          default_photo_limit?: number
+          id?: boolean
+          max_circle_members?: number
+          max_circles_per_user?: number
+          pending_upload_ttl_minutes?: number
+          photo_limit_options?: number[]
+          reminder_lead_minutes?: number
+          reminder_window_end?: string
+          reminder_window_start?: string
+          reveal_local_time?: string
+          signed_url_ttl_seconds?: number
+          stale_notification_hours?: number
+        }
+        Relationships: []
+      }
+      capture_reminders: {
+        Row: {
+          attempts: number
+          claimed_at: string | null
+          k: number
+          send_at: string
+          sent_at: string | null
+          status: string
+          story_id: string
+          user_id: string
+        }
+        Insert: {
+          attempts?: number
+          claimed_at?: string | null
+          k: number
+          send_at: string
+          sent_at?: string | null
+          status?: string
+          story_id: string
+          user_id: string
+        }
+        Update: {
+          attempts?: number
+          claimed_at?: string | null
+          k?: number
+          send_at?: string
+          sent_at?: string | null
+          status?: string
+          story_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "capture_reminders_story_id_fkey"
+            columns: ["story_id"]
+            isOneToOne: false
+            referencedRelation: "daily_stories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "capture_reminders_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      circle_invites: {
+        Row: {
+          circle_id: string
+          created_at: string
+          created_by: string | null
+          expires_at: string
+          id: string
+          max_uses: number
+          revoked_at: string | null
+          secret_hash: string
+          used_count: number
+        }
+        Insert: {
+          circle_id: string
+          created_at?: string
+          created_by?: string | null
+          expires_at: string
+          id?: string
+          max_uses: number
+          revoked_at?: string | null
+          secret_hash: string
+          used_count?: number
+        }
+        Update: {
+          circle_id?: string
+          created_at?: string
+          created_by?: string | null
+          expires_at?: string
+          id?: string
+          max_uses?: number
+          revoked_at?: string | null
+          secret_hash?: string
+          used_count?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "circle_invites_circle_id_fkey"
+            columns: ["circle_id"]
+            isOneToOne: false
+            referencedRelation: "circles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "circle_invites_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      circle_memberships: {
+        Row: {
+          circle_id: string
+          first_eligible_date: string
+          id: number
+          joined_at: string
+          left_at: string | null
+          left_reason: string | null
+          role: string
+          user_id: string
+        }
+        Insert: {
+          circle_id: string
+          first_eligible_date: string
+          id?: never
+          joined_at?: string
+          left_at?: string | null
+          left_reason?: string | null
+          role: string
+          user_id: string
+        }
+        Update: {
+          circle_id?: string
+          first_eligible_date?: string
+          id?: never
+          joined_at?: string
+          left_at?: string | null
+          left_reason?: string | null
+          role?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "circle_memberships_circle_id_fkey"
+            columns: ["circle_id"]
+            isOneToOne: false
+            referencedRelation: "circles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "circle_memberships_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      circle_photo_limits: {
+        Row: {
+          circle_id: string
+          created_at: string
+          effective_from_date: string
+          photo_limit: number
+          set_by: string | null
+        }
+        Insert: {
+          circle_id: string
+          created_at?: string
+          effective_from_date: string
+          photo_limit: number
+          set_by?: string | null
+        }
+        Update: {
+          circle_id?: string
+          created_at?: string
+          effective_from_date?: string
+          photo_limit?: number
+          set_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "circle_photo_limits_circle_id_fkey"
+            columns: ["circle_id"]
+            isOneToOne: false
+            referencedRelation: "circles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "circle_photo_limits_set_by_fkey"
+            columns: ["set_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      circles: {
+        Row: {
+          created_at: string
+          current_photo_limit: number
+          deleted_at: string | null
+          frozen_through_date: string | null
+          id: string
+          name: string
+          owner_id: string
+        }
+        Insert: {
+          created_at?: string
+          current_photo_limit: number
+          deleted_at?: string | null
+          frozen_through_date?: string | null
+          id?: string
+          name: string
+          owner_id: string
+        }
+        Update: {
+          created_at?: string
+          current_photo_limit?: number
+          deleted_at?: string | null
+          frozen_through_date?: string | null
+          id?: string
+          name?: string
+          owner_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "circles_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      daily_contributions: {
+        Row: {
+          circle_id: string
+          local_date: string
+          user_id: string
+        }
+        Insert: {
+          circle_id: string
+          local_date: string
+          user_id: string
+        }
+        Update: {
+          circle_id?: string
+          local_date?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_contributions_circle_id_fkey"
+            columns: ["circle_id"]
+            isOneToOne: false
+            referencedRelation: "circles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "daily_contributions_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      daily_posts: {
+        Row: {
+          caption: string | null
+          captured_at: string | null
+          captured_at_source: string | null
+          circle_id: string
+          committed_at: string | null
+          created_at: string
+          deleted_at: string | null
+          display_path: string
+          expires_at: string | null
+          height: number | null
+          id: string
+          local_date: string
+          replaces_post_id: string | null
+          request_id: string
+          slot: number | null
+          status: string
+          story_id: string
+          thumb_path: string
+          user_id: string
+          width: number | null
+        }
+        Insert: {
+          caption?: string | null
+          captured_at?: string | null
+          captured_at_source?: string | null
+          circle_id: string
+          committed_at?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          display_path: string
+          expires_at?: string | null
+          height?: number | null
+          id?: string
+          local_date: string
+          replaces_post_id?: string | null
+          request_id: string
+          slot?: number | null
+          status: string
+          story_id: string
+          thumb_path: string
+          user_id: string
+          width?: number | null
+        }
+        Update: {
+          caption?: string | null
+          captured_at?: string | null
+          captured_at_source?: string | null
+          circle_id?: string
+          committed_at?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          display_path?: string
+          expires_at?: string | null
+          height?: number | null
+          id?: string
+          local_date?: string
+          replaces_post_id?: string | null
+          request_id?: string
+          slot?: number | null
+          status?: string
+          story_id?: string
+          thumb_path?: string
+          user_id?: string
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_posts_circle_id_fkey"
+            columns: ["circle_id"]
+            isOneToOne: false
+            referencedRelation: "circles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "daily_posts_replaces_post_id_fkey"
+            columns: ["replaces_post_id"]
+            isOneToOne: false
+            referencedRelation: "daily_posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "daily_posts_story_id_fkey"
+            columns: ["story_id"]
+            isOneToOne: false
+            referencedRelation: "daily_stories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "daily_posts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      daily_stories: {
+        Row: {
+          attempts: number
+          circle_id: string
+          current_revision: number
+          finalize_after: string
+          finalized_at: string | null
+          freeze_at: string
+          id: string
+          local_date: string
+          locked_until: string | null
+          manifest_stale_at: string | null
+          photo_limit: number
+          status: string
+        }
+        Insert: {
+          attempts?: number
+          circle_id: string
+          current_revision?: number
+          finalize_after: string
+          finalized_at?: string | null
+          freeze_at: string
+          id?: string
+          local_date: string
+          locked_until?: string | null
+          manifest_stale_at?: string | null
+          photo_limit: number
+          status?: string
+        }
+        Update: {
+          attempts?: number
+          circle_id?: string
+          current_revision?: number
+          finalize_after?: string
+          finalized_at?: string | null
+          freeze_at?: string
+          id?: string
+          local_date?: string
+          locked_until?: string | null
+          manifest_stale_at?: string | null
+          photo_limit?: number
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_stories_circle_id_fkey"
+            columns: ["circle_id"]
+            isOneToOne: false
+            referencedRelation: "circles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      deletion_jobs: {
+        Row: {
+          attempts: number
+          created_at: string
+          finished_at: string | null
+          id: string
+          kind: string
+          last_error_code: string | null
+          next_attempt_at: string
+          status: string
+          subject_id: string
+        }
+        Insert: {
+          attempts?: number
+          created_at?: string
+          finished_at?: string | null
+          id?: string
+          kind: string
+          last_error_code?: string | null
+          next_attempt_at?: string
+          status?: string
+          subject_id: string
+        }
+        Update: {
+          attempts?: number
+          created_at?: string
+          finished_at?: string | null
+          id?: string
+          kind?: string
+          last_error_code?: string | null
+          next_attempt_at?: string
+          status?: string
+          subject_id?: string
+        }
+        Relationships: []
+      }
+      invite_attempts: {
+        Row: {
+          attempted_at: string
+          id: number
+          succeeded: boolean
+          user_id: string
+        }
+        Insert: {
+          attempted_at?: string
+          id?: never
+          succeeded: boolean
+          user_id: string
+        }
+        Update: {
+          attempted_at?: string
+          id?: never
+          succeeded?: boolean
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "invite_attempts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      job_runs: {
+        Row: {
+          finished_at: string | null
+          id: number
+          job: string
+          ok: boolean | null
+          started_at: string
+        }
+        Insert: {
+          finished_at?: string | null
+          id?: never
+          job: string
+          ok?: boolean | null
+          started_at: string
+        }
+        Update: {
+          finished_at?: string | null
+          id?: never
+          job?: string
+          ok?: boolean | null
+          started_at?: string
+        }
+        Relationships: []
+      }
+      member_day_windows: {
+        Row: {
+          closes_at: string
+          has_window: boolean
+          opens_at: string
+          story_id: string
+          tz: string
+          user_id: string
+        }
+        Insert: {
+          closes_at: string
+          has_window: boolean
+          opens_at: string
+          story_id: string
+          tz: string
+          user_id: string
+        }
+        Update: {
+          closes_at?: string
+          has_window?: boolean
+          opens_at?: string
+          story_id?: string
+          tz?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_day_windows_story_id_fkey"
+            columns: ["story_id"]
+            isOneToOne: false
+            referencedRelation: "daily_stories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_day_windows_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notification_prefs: {
+        Row: {
+          capture_reminders_enabled: boolean
+          highlight_ready_enabled: boolean
+          quiet_hours_end: string | null
+          quiet_hours_start: string | null
+          user_id: string
+        }
+        Insert: {
+          capture_reminders_enabled?: boolean
+          highlight_ready_enabled?: boolean
+          quiet_hours_end?: string | null
+          quiet_hours_start?: string | null
+          user_id: string
+        }
+        Update: {
+          capture_reminders_enabled?: boolean
+          highlight_ready_enabled?: boolean
+          quiet_hours_end?: string | null
+          quiet_hours_start?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_prefs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      profiles: {
+        Row: {
+          avatar_path: string | null
+          created_at: string
+          deletion_requested_at: string | null
+          display_name: string
+          id: string
+          timezone: string
+          timezone_changed_at: string | null
+        }
+        Insert: {
+          avatar_path?: string | null
+          created_at?: string
+          deletion_requested_at?: string | null
+          display_name?: string
+          id: string
+          timezone?: string
+          timezone_changed_at?: string | null
+        }
+        Update: {
+          avatar_path?: string | null
+          created_at?: string
+          deletion_requested_at?: string | null
+          display_name?: string
+          id?: string
+          timezone?: string
+          timezone_changed_at?: string | null
+        }
+        Relationships: []
+      }
+      push_tokens: {
+        Row: {
+          platform: string
+          token: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          platform: string
+          token: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          platform?: string
+          token?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_tokens_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storage_cleanup_queue: {
+        Row: {
+          attempts: number
+          bucket: string
+          created_at: string
+          id: number
+          next_attempt_at: string
+          path: string
+        }
+        Insert: {
+          attempts?: number
+          bucket?: string
+          created_at?: string
+          id?: never
+          next_attempt_at?: string
+          path: string
+        }
+        Update: {
+          attempts?: number
+          bucket?: string
+          created_at?: string
+          id?: never
+          next_attempt_at?: string
+          path?: string
+        }
+        Relationships: []
+      }
+      story_manifests: {
+        Row: {
+          created_at: string
+          generator_version: string
+          manifest: Json
+          manifest_version: number
+          revision: number
+          story_id: string
+        }
+        Insert: {
+          created_at?: string
+          generator_version: string
+          manifest: Json
+          manifest_version: number
+          revision: number
+          story_id: string
+        }
+        Update: {
+          created_at?: string
+          generator_version?: string
+          manifest?: Json
+          manifest_version?: number
+          revision?: number
+          story_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "story_manifests_story_id_fkey"
+            columns: ["story_id"]
+            isOneToOne: false
+            referencedRelation: "daily_stories"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      story_member_reveals: {
+        Row: {
+          attempts: number
+          notified_at: string | null
+          notify_claimed_at: string | null
+          reveal_at: string
+          story_id: string
+          user_id: string
+        }
+        Insert: {
+          attempts?: number
+          notified_at?: string | null
+          notify_claimed_at?: string | null
+          reveal_at: string
+          story_id: string
+          user_id: string
+        }
+        Update: {
+          attempts?: number
+          notified_at?: string | null
+          notify_claimed_at?: string | null
+          reveal_at?: string
+          story_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "story_member_reveals_story_id_fkey"
+            columns: ["story_id"]
+            isOneToOne: false
+            referencedRelation: "daily_stories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "story_member_reveals_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      timezone_changes: {
+        Row: {
+          changed_at: string
+          id: number
+          new_tz: string
+          old_tz: string
+          user_id: string
+        }
+        Insert: {
+          changed_at?: string
+          id?: never
+          new_tz: string
+          old_tz: string
+          user_id: string
+        }
+        Update: {
+          changed_at?: string
+          id?: never
+          new_tz?: string
+          old_tz?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "timezone_changes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      begin_submission: {
+        Args: { p_circle: string; p_replaces?: string; p_request: string }
+        Returns: {
+          display_path: string
+          expires_at: string
+          local_date: string
+          post_id: string
+          status: string
+          thumb_path: string
+        }[]
+      }
+      cancel_pending_limit: { Args: { p_circle: string }; Returns: number }
+      commit_submission: {
+        Args: {
+          p_caption?: string
+          p_captured_at?: string
+          p_height: number
+          p_post: string
+          p_width: number
+        }
+        Returns: string
+      }
+      create_circle: {
+        Args: { p_name: string; p_photo_limit?: number }
+        Returns: string
+      }
+      create_invite: {
+        Args: { p_circle: string; p_max_uses?: number; p_ttl_hours?: number }
+        Returns: string
+      }
+      delete_circle: {
+        Args: { p_circle: string; p_confirm_name: string }
+        Returns: undefined
+      }
+      delete_contribution: { Args: { p_post: string }; Returns: undefined }
+      get_contributor_profiles: {
+        Args: never
+        Returns: {
+          avatar_path: string
+          display_name: string
+          id: string
+        }[]
+      }
+      get_submission_options: {
+        Args: never
+        Returns: {
+          circle_id: string
+          closes_at: string
+          has_window: boolean
+          local_date: string
+          opens_at: string
+          photo_limit: number
+          remaining: number
+          used: number
+        }[]
+      }
+      leave_circle: { Args: { p_circle: string }; Returns: undefined }
+      max_story_photos: { Args: never; Returns: number }
+      redeem_invite: {
+        Args: { p_code: string }
+        Returns: {
+          circle_id: string
+          status: string
+        }[]
+      }
+      remove_member: {
+        Args: { p_circle: string; p_user: string }
+        Returns: undefined
+      }
+      remove_submission: { Args: { p_post: string }; Returns: undefined }
+      request_account_deletion: { Args: never; Returns: undefined }
+      revoke_invite: { Args: { p_invite: string }; Returns: undefined }
+      set_photo_limit: {
+        Args: { p_circle: string; p_limit: number }
+        Returns: string
+      }
+      transfer_ownership: {
+        Args: { p_circle: string; p_new_owner: string }
+        Returns: undefined
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
+}
+
+type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])
+    ? (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R
+      }
+      ? R
+      : never
+    : never
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Insert: infer I
+      }
+      ? I
+      : never
+    : never
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Update: infer U
+      }
+      ? U
+      : never
+    : never
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    | keyof DefaultSchema["Enums"]
+    | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    : never) = never,
+> = DefaultSchemaEnumNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
+    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+    : never
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never) = never,
+> = PublicCompositeTypeNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+    : never
+
+export const Constants = {
+  public: {
+    Enums: {},
+  },
+} as const

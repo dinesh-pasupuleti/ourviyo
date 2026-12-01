@@ -50,6 +50,23 @@ insert into zz_allowed_execute values ('private.api_remove_submission(uuid)'::re
 insert into zz_allowed_execute values ('private.api_delete_contribution(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_submission_options()'::regprocedure, 'authenticated');
 
+-- Migration 6 (access_predicates_and_policies)
+insert into zz_allowed_execute values ('public.get_contributor_profiles()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.is_story_viewable(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.is_author_accessible(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.can_see_contributor(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.member_first_eligible(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.is_manifest_servable(uuid,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.can_read_photo(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.can_write_photo(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_contributor_profiles()'::regprocedure, 'authenticated');
+
+-- Migration 7 (deletion_and_jobs)
+insert into zz_allowed_execute values ('public.delete_circle(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.request_account_deletion()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_delete_circle(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_request_account_deletion()'::regprocedure, 'authenticated');
+
 select plan(4);
 
 select is_empty(

@@ -142,8 +142,8 @@ select is((select string_agg(x, ',' order by x collate "C") from (
             select pg_temp.zs_as(4, 'select count(*)::text from public.daily_stories') x
             union all select pg_temp.zs_as(4, 'select count(*)::text from public.capture_reminders')
             union all select pg_temp.zs_as(4, 'delete from public.member_day_windows')) s),
-          'ERR 42501 permission denied for table capture_reminders,ERR 42501 permission denied for table daily_stories,ERR 42501 permission denied for table member_day_windows',
-          '38 no client access to stories or reminders, no client DML on windows');
+          '0,ERR 42501 permission denied for table capture_reminders,ERR 42501 permission denied for table member_day_windows',
+          '38 stories are policy-filtered (0 visible; viewing predicate from migration 6), no client access to reminders, no client DML on windows');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'private' and p.proname in ('freeze_date', 'ensure_frozen', 'ensure_frozen_as_of', 'freeze_due_circles')
               and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute'))),

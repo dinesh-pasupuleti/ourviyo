@@ -184,9 +184,10 @@ select is(pg_temp.zp_as(4, $$select (select count(*) from public.get_submission_
 select is(has_function_privilege('anon', 'public.begin_submission(uuid,uuid,uuid)', 'execute')::text || ':'
           || (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
                where n.nspname = 'public' and c.relname in ('daily_posts', 'daily_contributions')
-                 and (not c.relrowsecurity or has_table_privilege('anon', c.oid, 'select') or has_table_privilege('authenticated', c.oid, 'select')
-                      or has_table_privilege('service_role', c.oid, 'select')))::text,
-          'false:0', '51 anon cannot call the RPCs; the post tables have RLS and no client privileges');
+                 and (not c.relrowsecurity or has_table_privilege('anon', c.oid, 'select, insert, update, delete')
+                      or has_table_privilege('authenticated', c.oid, 'insert, update, delete')
+                      or has_table_privilege('service_role', c.oid, 'select, insert, update, delete')))::text,
+          'false:0', '51 anon cannot call the RPCs; the post tables have RLS, no client writes, and nothing for anon or service_role');
 
 select * from finish();
 rollback;

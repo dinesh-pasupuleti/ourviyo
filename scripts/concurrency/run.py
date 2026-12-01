@@ -102,6 +102,8 @@ def cleanup(saved_cfg):
       perform set_config('storage.allow_delete_query', 'true', true);
       delete from storage.objects where bucket_id = 'photos' and split_part(name, '/', 1) in
         (select c.id::text from public.circles c where c.owner_id in (select id from auth.users where email like '{EMAIL_LIKE}'));
+      delete from public.storage_cleanup_queue where split_part(path, '/', 1) in
+        (select c.id::text from public.circles c where c.owner_id in (select id from auth.users where email like '{EMAIL_LIKE}'));
       delete from public.circles where owner_id in (select id from auth.users where email like '{EMAIL_LIKE}');
       delete from auth.users where email like '{EMAIL_LIKE}';
       update public.app_config set max_circle_members = {saved_cfg['max_circle_members']},
@@ -285,12 +287,17 @@ def main():
         for rep in range(1, a.repeat + 1):
             for name in names:
                 t = time.time()
-                try:
-                    ok, detail = SCENARIOS[name]()
-                except Exception as e:  # noqa: BLE001 - report and continue to cleanup
-                    ok, detail = False, f"exception: {e}"
-                finally:
-                    cleanup(saved)
+                for attempt in (1, 2):
+                    try:
+                        ok, detail = SCENARIOS[name]()
+                    except Exception as e:  # noqa: BLE001 - report and continue to cleanup
+                        ok, detail = False, f"exception: {e}"
+                    finally:
+                        cleanup(saved)
+                    # a racer that got a platform 5xx from the query API never reached Postgres: it tested nothing, retry once
+                    if ok or "unexpected status 5" not in detail or attempt == 2:
+                        break
+                    print(f"      (platform 5xx on a racer in {name}; retrying the scenario once)")
                 print(f"{'PASS' if ok else 'FAIL'}  run {rep}  {name}  ({time.time() - t:.0f}s)  {detail}")
                 failed += 0 if ok else 1
     finally:

@@ -81,7 +81,8 @@ select is((select coalesce(string_agg(x, ',' order by x), '') from (
           '30 authenticated holds exactly the reviewed privileges on this migration''s tables');
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace,
                   lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
-            where n.nspname = 'public' and c.relkind in ('r','S') and coalesce(r.rolname, 'PUBLIC') in ('anon', 'service_role', 'PUBLIC')),
+            where n.nspname = 'public' and c.relkind in ('r','S') and coalesce(r.rolname, 'PUBLIC') in ('anon', 'service_role', 'PUBLIC')
+              and c.relname not in ('storage_cleanup_queue', 'deletion_jobs', 'job_runs', 'storage_cleanup_queue_id_seq', 'job_runs_id_seq')),   -- worker tables: pinned in 160
           0::bigint, '31 anon, service_role and PUBLIC hold nothing on the new tables');
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity), 0::bigint, '32 every table has RLS enabled');
