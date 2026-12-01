@@ -59,3 +59,7 @@ supabase/.branches/
 
 # Testing
 coverage/
+
+# Python bytecode
+__pycache__/
+*.pyc
