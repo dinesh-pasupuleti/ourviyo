@@ -16,7 +16,7 @@ msg = msg.replace("\\n", " ")
 m = re.search(r"TAP planned=(\S+) ran=(\S+) failed=(.*?)(?: CONTEXT:|\"\}|$)", msg)
 if m:
     planned, ran, failed = m.group(1), m.group(2), m.group(3).strip()
-    ok = planned == ran and failed == "0"
+    ok = planned == ran and failed.split()[0] == "0"
     print(f"{'PASS' if ok else 'FAIL'}: planned={planned} ran={ran} failed={failed}")
     sys.exit(0 if ok else 1)
 print("ERROR (no TAP report; a SQL error stopped the request):")

@@ -11,7 +11,10 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 create temp table zz_allowed_private_usage (role_name text not null) on commit drop;
--- insert into zz_allowed_private_usage values ('authenticated');   -- when RLS helpers in `private` are added
+-- Migration 3: `authenticated` may USE schema private (never anon), because public RPC wrappers (invoker) and RLS
+-- helper predicates call private definer functions. private is not exposed by the Data API; the executable
+-- functions are pinned by the allow-list in 020 and no table in private is granted (test below).
+insert into zz_allowed_private_usage values ('authenticated');
 
 select plan(6);
 

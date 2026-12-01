@@ -16,6 +16,28 @@ create temp table zz_allowed_execute (fn regprocedure not null, role_name text n
 -- Migration 1 (app_config_and_identity)
 insert into zz_allowed_execute values ('public.max_story_photos()'::regprocedure, 'authenticated');
 
+-- Migration 3 (circles_and_membership): public RPC wrappers (invoker) and the private definer functions they call
+insert into zz_allowed_execute values ('public.create_circle(text,smallint)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.create_invite(uuid,integer,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.revoke_invite(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.redeem_invite(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.leave_circle(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.remove_member(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.transfer_ownership(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.set_photo_limit(uuid,smallint)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.is_circle_member(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.is_circle_owner(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_create_circle(text,smallint)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_create_invite(uuid,integer,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_revoke_invite(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_redeem_invite(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_leave_circle(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_remove_member(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_transfer_ownership(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_photo_limit(uuid,smallint)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
+
 select plan(4);
 
 select is_empty(

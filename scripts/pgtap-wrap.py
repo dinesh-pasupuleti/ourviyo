@@ -26,8 +26,15 @@ end
 $rep$;
 """
 
+REPORT_TRACE = REPORT.replace(
+    "raise exception 'TAP planned=% ran=% failed=%', planned, coalesce(ran, '0'), coalesce(failed, '0');",
+    "raise exception 'TAP planned=% ran=% failed=% :: %', planned, coalesce(ran, '0'), coalesce(failed, '0'),"
+    " left((select coalesce(string_agg(r, ' | ' order by n), 'none') from zz_trace where r like 'not ok%'), 1000);")
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--migration", action="append", default=[], help="migration file applied first (rehearsal)")
+ap.add_argument("--trace", action="store_true",
+                help="record every assertion's TAP line and report the failing ones (statement-per-assertion files)")
 ap.add_argument("tests", nargs="+")
 a = ap.parse_args()
 
@@ -47,11 +54,16 @@ for t in a.tests:
                 r"^create extension if not exists pgtap with schema extensions;[ \t]*$",
                 r"^set local search_path = extensions, public, pg_catalog;[ \t]*$"):
         s = re.sub(pat, "", s, flags=re.M)
+    if a.trace:
+        s = re.sub(r"^(select (?:is|isnt|matches|alike|throws_ok|lives_ok|is_empty|ok|has_table|cmp_ok|bag_eq|set_eq)\(.*?\);)[ \t]*$",
+                   lambda m: "insert into zz_trace(r) " + m.group(1), s, flags=re.M | re.S)
     bodies.append(f"-- ===== test {t}\n" + s)
 
 out.append("set local role postgres;\ncreate extension if not exists pgtap with schema extensions;\n"
            "set local search_path = extensions, public, pg_catalog;")
+if a.trace:
+    out.append("create temp table zz_trace (n serial, r text);")
 out.append(f"select plan({plan_total});")
 out.extend(bodies)
-out.append(REPORT)
+out.append(REPORT_TRACE if a.trace else REPORT)
 sys.stdout.write("\n".join(out))

@@ -70,7 +70,9 @@ select is(
 );
 
 select ok(not has_schema_privilege('anon', 'private', 'usage'), '8 anon cannot use the private schema');
-select ok(not has_schema_privilege('authenticated', 'private', 'usage'), '9 authenticated cannot use the private schema');
+-- Migration 3 decision: authenticated may USE private (public RPC wrappers and RLS helpers call private definer
+-- functions) but never CREATE in it; the executable functions are pinned by 020, the schema usage by 030.
+select ok(has_schema_privilege('authenticated', 'private', 'usage') and not has_schema_privilege('authenticated', 'private', 'create'), '9 authenticated may use but not create in the private schema');
 
 -- ---- Automatic RLS: behaviour --------------------------------------------------------------
 create table public.zz_baseline_probe (id int);

@@ -43,10 +43,10 @@ select is(
              from (values ('anon'), ('authenticated')) r(role_name)
              cross join pg_namespace s
              cross join unnest(array['USAGE', 'CREATE']) as p(priv)
-            where s.nspname in ('cron', 'net', 'vault', 'private')
+            where s.nspname in ('cron', 'net', 'vault')
               and has_schema_privilege(r.role_name, s.oid, p.priv)) x),
   array['anon->net:USAGE', 'authenticated->net:USAGE'],
-  '1 client roles hold exactly USAGE on net and nothing else on cron, net, vault or private'
+  '1 client roles hold exactly USAGE on net and nothing else on cron, net or vault (private is audited by 020 and 030)'
 );
 
 -- 2. Functions reachable (schema USAGE and EXECUTE) by each client role: exact role and full signature.
@@ -56,7 +56,7 @@ select is(
              from pg_proc p
              join pg_namespace s on s.oid = p.pronamespace
              cross join (values ('anon'), ('authenticated')) r(role_name)
-            where s.nspname in ('cron', 'net', 'vault', 'private')
+            where s.nspname in ('cron', 'net', 'vault')
               and has_schema_privilege(r.role_name, s.oid, 'usage')
               and has_function_privilege(r.role_name, p.oid, 'execute')) x),
   (select array_agg(r.role_name || '|' || f.sig order by r.role_name || '|' || f.sig)

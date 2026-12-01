@@ -29,6 +29,7 @@ select throws_ok($$update public.app_config set max_circle_members = 0$$, '23514
 select throws_ok($$update public.app_config set max_circles_per_user = 0$$, '23514', null, '12 circle cap must be >= 1');
 select lives_ok($$update public.app_config set photo_limit_options = '{1,4}', default_photo_limit = 1$$, '13 a narrower valid option set is accepted');
 select is(public.max_story_photos(), 80, '14 max_story_photos() follows the config (20 x 4)');
+update public.app_config set photo_limit_options = '{1,4,6}', default_photo_limit = 4;   -- restore for later files
 
 -- ===== timezone validation =================================================================
 select is(private.is_valid_timezone('Europe/London'), true, '15 IANA zone accepted');
@@ -68,14 +69,16 @@ select is((select coalesce(string_agg(x, ',' order by x), '') from (
                from pg_class c join pg_namespace n on n.oid = c.relnamespace,
                     lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
               where n.nspname = 'public' and c.relkind = 'r' and r.rolname = 'authenticated'
+                and c.relname in ('app_config', 'profiles', 'timezone_changes', 'notification_prefs', 'push_tokens')
              union all
              select c.relname || '.' || t.attname || ':' || a.privilege_type
                from pg_class c join pg_namespace n on n.oid = c.relnamespace
                     join pg_attribute t on t.attrelid = c.oid and t.attacl is not null,
                     lateral aclexplode(t.attacl) a join pg_roles r on r.oid = a.grantee
-              where n.nspname = 'public' and r.rolname = 'authenticated') s),
+              where n.nspname = 'public' and r.rolname = 'authenticated'
+                and c.relname in ('app_config', 'profiles', 'timezone_changes', 'notification_prefs', 'push_tokens')) s),
           'app_config:SELECT,notification_prefs.capture_reminders_enabled:UPDATE,notification_prefs.highlight_ready_enabled:UPDATE,notification_prefs:SELECT,profiles.display_name:UPDATE,profiles:SELECT',
-          '30 authenticated holds exactly the reviewed table and column privileges');
+          '30 authenticated holds exactly the reviewed privileges on this migration''s tables');
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace,
                   lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
             where n.nspname = 'public' and c.relkind in ('r','S') and coalesce(r.rolname, 'PUBLIC') in ('anon', 'service_role', 'PUBLIC')),
@@ -83,8 +86,8 @@ select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.reln
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity), 0::bigint, '32 every table has RLS enabled');
 select is((select string_agg(p.proname || ':' || has_function_privilege('anon', p.oid, 'execute')::text || ':' || has_function_privilege('authenticated', p.oid, 'execute')::text, ',' order by p.proname)
-             from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'),
-          'max_story_photos:false:true', '33 public functions: only max_story_photos, authenticated only');
+             from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'max_story_photos'),
+          'max_story_photos:false:true', '33 max_story_photos is executable by authenticated only (the global audit is 020)');
 select is((select string_agg(p.proname || ':' || has_function_privilege('anon', p.oid, 'execute')::text || has_function_privilege('authenticated', p.oid, 'execute')::text, ',' order by p.proname)
              from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname in ('handle_new_user', 'is_valid_timezone', 'profiles_validate')),
           'handle_new_user:falsefalse,is_valid_timezone:falsefalse,profiles_validate:falsefalse', '34 private functions are not executable by clients');
