@@ -13,8 +13,8 @@ import { useTheme } from '@/hooks/use-theme';
 
 const STEPS = [
   ['Share through the day', 'Add a few photos to the circles you choose.'],
-  ['Wait for the morning', "Nothing is revealed early, not even to you."],
-  ['Open it together at 8', "Each of you gets the story the next morning, in your own time zone."],
+  ['Wait for the reveal', "You can always see your own photos. Your friends' photos stay hidden until the story opens."],
+  ['Open it together at 8', "Your story opens at your first local 8 AM after everyone's day has ended."],
 ] as const;
 
 export default function Home() {

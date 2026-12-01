@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Banner } from '@/components/ui/banner';
+import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Screen } from '@/components/ui/screen';
 import { TextField } from '@/components/ui/text-field';
@@ -38,7 +39,7 @@ export default function EmailEntry() {
   return (
     <Screen>
       <View style={styles.head}>
-        <Button label="Back" variant="ghost" size="sm" onPress={() => router.back()} disabled={busy} />
+        <BackButton onPress={() => router.back()} disabled={busy} />
         <ThemedText type="title">What&apos;s your email?</ThemedText>
         <ThemedText themeColor="textSecondary">We&apos;ll send you a 6-digit code. No password needed, and it works for new and returning members alike.</ThemedText>
       </View>

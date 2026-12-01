@@ -21,7 +21,7 @@ export default function Welcome() {
           Little moments, opened together at 8.
         </ThemedText>
         <ThemedText themeColor="textSecondary" style={styles.center}>
-          A private journal you share with the few people who matter. Everyone adds photos through the day; the story opens for each of you the next morning.
+          A private journal you share with the few people who matter. Everyone adds photos through the day; your story opens at your first local 8 AM after everyone&apos;s day has ended.
         </ThemedText>
       </View>
       {ended ? <Banner kind="info" message="Your session ended. Please sign in again." /> : null}

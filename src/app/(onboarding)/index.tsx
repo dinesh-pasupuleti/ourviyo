@@ -8,10 +8,11 @@ import { Button } from '@/components/ui/button';
 import { Screen } from '@/components/ui/screen';
 import { TextField } from '@/components/ui/text-field';
 import { Radius, Spacing } from '@/constants/theme';
+import { confirmSignOut } from '@/features/auth/confirm-sign-out';
 import { useAuth } from '@/features/auth/provider';
 import { completeOnboarding } from '@/features/profile/api';
 import { TimeZonePicker } from '@/features/profile/time-zone-picker';
-import { formatTimeZone, isSupportedTimeZone, offsetLabel, pickDetectedTimeZone } from '@/features/profile/timezones';
+import { isSupportedTimeZone, pickDetectedTimeZone, zoneSummary } from '@/features/profile/timezones';
 import { NAME_MAX, validateOnboarding, type OnboardingErrors } from '@/features/profile/validation';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -106,9 +107,9 @@ export default function ProfileOnboarding() {
         </ThemedText>
         <View style={[styles.zoneRow, { borderColor: errors.timeZone ? theme.danger : theme.borderStrong, backgroundColor: theme.backgroundElement }]}>
           <View style={styles.flex}>
-            <ThemedText type="bodyStrong">{zone ? formatTimeZone(zone) : 'Not detected'}</ThemedText>
+            <ThemedText type="bodyStrong">{zone ? zoneSummary(zone).title : 'Not detected'}</ThemedText>
             <ThemedText type="caption" themeColor="textSecondary">
-              {zone ? (offsetLabel(zone) ?? '') : "We couldn't read your device's time zone. Please choose one."}
+              {zone ? zoneSummary(zone).subtitle : "We couldn't read your device's time zone. Please choose one."}
             </ThemedText>
           </View>
           <Button label={zone ? 'Change' : 'Choose'} variant="secondary" size="sm" onPress={() => setPicking(true)} disabled={busy} />
@@ -145,10 +146,10 @@ export default function ProfileOnboarding() {
         </ThemedText>
       ) : null}
       <ThemedText type="caption" themeColor="textSecondary">
-        Ourviyo is private by design: only people in your circles see your name or photos, and photos stay hidden until each person&apos;s next 8 AM. We store your email, name and time zone to run your account.
+        Ourviyo is private by design: only people in your circles see your name or photos, and your friends&apos; photos stay hidden until the story opens at your first local 8 AM after everyone&apos;s day has ended. We store your email, name and time zone to run your account.
       </ThemedText>
       <Button label="Continue" size="lg" loading={busy} onPress={submit} />
-      <Button label="Sign out" variant="ghost" size="sm" onPress={signOut} disabled={busy} />
+      <Button label="Sign out" variant="ghost" size="sm" onPress={() => confirmSignOut(() => void signOut())} disabled={busy} />
     </Screen>
   );
 }

@@ -4,15 +4,19 @@ import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Banner } from '@/components/ui/banner';
+import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Screen } from '@/components/ui/screen';
+import { confirmSignOut } from '@/features/auth/confirm-sign-out';
 import { useAuth } from '@/features/auth/provider';
+import { useAccountEmail } from '@/features/auth/use-account-email';
 import { setTimeZone } from '@/features/profile/api';
 import { TimeZonePicker } from '@/features/profile/time-zone-picker';
-import { formatTimeZone, offsetLabel } from '@/features/profile/timezones';
+import { zoneSummary } from '@/features/profile/timezones';
 
 export default function Settings() {
   const router = useRouter();
+  const accountEmail = useAccountEmail();
   const { state, signOut, reloadProfile } = useAuth();
   const profile = state.status === 'signedIn' && state.profile.kind === 'ready' ? state.profile.profile : null;
   const [picking, setPicking] = useState(false);
@@ -42,16 +46,22 @@ export default function Settings() {
   }
   return (
     <Screen>
-      <Button label="Back" variant="ghost" size="sm" onPress={() => router.back()} />
+      <BackButton onPress={() => router.back()} />
       <ThemedText type="title">Settings</ThemedText>
       {message ? <Banner kind={message.kind} message={message.text} /> : null}
+      <View style={styles.block}>
+        <ThemedText type="caption" themeColor="textSecondary">Email</ThemedText>
+        <ThemedText type="bodyStrong" selectable>{accountEmail ?? ''}</ThemedText>
+        <ThemedText type="caption" themeColor="textSecondary">Only you can see this. You sign in with a code sent here.</ThemedText>
+      </View>
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Display name</ThemedText>
         <ThemedText type="bodyStrong">{profile?.display_name ?? ''}</ThemedText>
       </View>
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Time zone</ThemedText>
-        <ThemedText type="bodyStrong">{profile ? `${formatTimeZone(profile.timezone)} ${offsetLabel(profile.timezone) ?? ''}` : ''}</ThemedText>
+        <ThemedText type="bodyStrong">{profile ? zoneSummary(profile.timezone).title : ''}</ThemedText>
+        <ThemedText type="caption" themeColor="textSecondary">{profile ? zoneSummary(profile.timezone).subtitle : ''}</ThemedText>
         <ThemedText type="caption" themeColor="textSecondary">You can change this once every 24 hours.</ThemedText>
         <Button label="Change time zone" variant="secondary" size="sm" loading={busy} onPress={() => setPicking(true)} />
       </View>
@@ -62,9 +72,11 @@ export default function Settings() {
       <Button
         label="Sign out"
         variant="secondary"
-        onPress={async () => {
-          if (!(await signOut())) setMessage({ kind: 'error', text: "Couldn't sign out on this device. Please try again." });
-        }}
+        onPress={() =>
+          confirmSignOut(async () => {
+            if (!(await signOut())) setMessage({ kind: 'error', text: "Couldn't sign out on this device. Please try again." });
+          })
+        }
       />
     </Screen>
   );

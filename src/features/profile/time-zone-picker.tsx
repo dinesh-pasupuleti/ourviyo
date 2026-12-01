@@ -7,7 +7,7 @@ import { TextField } from '@/components/ui/text-field';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
-import { formatTimeZone, offsetLabel, searchTimeZones } from './timezones.ts';
+import { searchTimeZones, zoneSummary } from './timezones.ts';
 
 /** Searchable list of supported IANA zones (manual fallback when detection is unusable). */
 export function TimeZonePicker({ selected, onSelect, onCancel }: { selected: string | null; onSelect: (tz: string) => void; onCancel: () => void }) {
@@ -25,21 +25,21 @@ export function TimeZonePicker({ selected, onSelect, onCancel }: { selected: str
         ListEmptyComponent={<ThemedText themeColor="textSecondary">No matching time zone. Try a nearby city.</ThemedText>}
         renderItem={({ item }) => {
           const on = item === selected;
-          const off = offsetLabel(item);
+          const sum = zoneSummary(item);
           return (
             <Pressable
               accessibilityRole="radio"
               accessibilityState={{ selected: on }}
-              accessibilityLabel={`${formatTimeZone(item)}${off ? `, ${off}` : ''}`}
+              accessibilityLabel={`${sum.title}, ${sum.subtitle}`}
               onPress={() => onSelect(item)}
               style={({ pressed }) => [styles.row, { borderBottomColor: theme.border, backgroundColor: pressed ? theme.backgroundSelected : 'transparent' }]}>
-              <ThemedText type={on ? 'bodyStrong' : 'body'} style={styles.flex}>
-                {formatTimeZone(item)}
-              </ThemedText>
-              <ThemedText type="caption" themeColor="textSecondary">
-                {on ? '✓ ' : ''}
-                {off ?? ''}
-              </ThemedText>
+              <View style={styles.flex}>
+                <ThemedText type={on ? 'bodyStrong' : 'body'}>{sum.title}</ThemedText>
+                <ThemedText type="caption" themeColor="textSecondary">
+                  {sum.subtitle}
+                </ThemedText>
+              </View>
+              {on ? <ThemedText type="bodyStrong" themeColor="primary">✓</ThemedText> : null}
             </Pressable>
           );
         }}

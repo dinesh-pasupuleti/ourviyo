@@ -1,0 +1,59 @@
+# Ourviyo: Phase 3 plan, friend circles, invitations, membership and circle settings (PROPOSAL, NOT APPROVED, nothing implemented)
+
+Written 2026-12-01. Product decisions (D8 circle rules, D9 invitations, D15, D17) are unchanged; **[Default]** and **[Needs decision]** items are called out. No photo upload, story player or notifications here (Phases 4 to 6).
+
+## 1. What already exists (Phase 1C backend, deployed and tested)
+RPCs: `create_circle(name, photo_limit?)`, `create_invite(circle, ttl_hours=168, max_uses=10)` (returns the 20-character code once; only its hash is stored), `revoke_invite`, `redeem_invite(code)` (returns a status: `ok`, `invalid`, `rate_limited`, `already_member`, `circle_full`, `circle_limit`), `leave_circle`, `remove_member`, `transfer_ownership`, `set_photo_limit` (takes effect from the next unfrozen date; returns that date), `cancel_pending_limit`, `delete_circle(circle, confirm_name)`, `request_account_deletion`. Readable by members through RLS: `circles`, `circle_memberships` (current members' rows plus your own history), `circle_photo_limits` (including a pending change), `circle_invites` (owner only, no hash). Caps: 20 members per circle, 5 circles per user, limits 1, 4 or 6. Concurrency, races and authorization are covered by 449 database assertions and 11 concurrency scenarios.
+
+## 2. Backend gaps found (migration 9, needs your approval; same rehearsal and review workflow as before)
+1. **Member names.** Profiles are self-only by design, so members cannot see each other's names. Add `get_circle_members(circle)`: security definer in `private`, caller from `auth.uid()`, current members only, returns `user_id, display_name, avatar_path, role, joined_at` (never email, time zone or deletion state). **[Needs decision: members see each other's names inside a circle; this is required for any circle UI and consistent with D15 attribution.]**
+2. **Rename circle.** No RPC exists: add `rename_circle(circle, name)` (owner only, 1 to 60 characters, same name rules as display names, locks user then circle).
+3. **Onboarding gate (accepted risk from Phase 2).** `create_circle` and `redeem_invite` must require `profiles.onboarded_at is not null` (the 18+ declaration), enforced in the database. Existing tests create circles for un-onboarded fixtures, so their fixtures get an onboarding step; no assertion is weakened.
+4. Nothing else is needed on the server: lists and counts come from the existing tables; photo limit and pending change from `circle_photo_limits`.
+
+## 3. Screens and flows (First Light, existing components)
+Navigation stays a Stack for now; the tab bar arrives in Phase 4 with the camera.
+1. **Home = My circles.** List of circle cards (name, member count, your role, photo limit); empty state keeps the current explanation with two buttons: **Create a circle** and **Join with a code**. No fake data.
+2. **Create circle.** Name (1 to 60), photo limit chooser (1, 4 or 6, default 4) with one-line explanation; on success go to the circle. Friendly message at 5 circles ("You're in 5 circles, the maximum").
+3. **Join with a code.** Code field with grouping (`XXXXX-XXXXX-XXXXX-XXXXX`), paste friendly, forgiving of case and separators (server normalizes). One generic failure message for any dead code (never reveals whether a code existed), rate-limit message with the retry time, and clear messages for full circle (20), your circle cap (5) and already a member. A failed attempt count is shown only when close to the lockout.
+4. **Circle detail.** Members with initials avatars and role (owner marked), your own state, owner actions. Reaches the invite sheet and circle settings.
+5. **Invite sheet (owner).** Choose how long it works (1 day, 7 days **[Default]**, 30 days) and how many people may use it (1, 5, 10 **[Default]**), create, and show the code **once** with Share (the system share sheet; includes Copy, so no clipboard package is needed). Below it: active invites (created, expiry, used of max, revoked state) with Revoke. Wording explains that anyone with the code can join until it expires or is used up.
+6. **Member management.** Owner: remove a member (confirmation; wording explains they keep their own past photos until they delete them, but lose access to everyone else's, per D15/D17). Any member: leave circle (confirmation; owner must transfer first, with a clear message). Owner: transfer ownership (pick a current member, type-to-confirm or two-step confirmation).
+7. **Circle settings (owner).** Rename; photo limit with the exact effective date shown ("applies from Tue 3 Dec; days already started keep their limit") and Cancel pending change; **Delete circle** with typing the exact circle name (access ends immediately for everyone; removal runs in the background).
+8. **Account deletion entry** in Settings calls `request_account_deletion`; if you own circles the app explains you must transfer or delete them first. **[Needs decision: ship the entry now or hold it until the D13 privacy and deletion wording is final (Phase 7 gate).]**
+9. **Joining by link.** Deep link `ourviyo://join?code=...` opens Join with the code pre-filled (never auto-redeems). Custom-scheme links are not tappable in many chat apps, so the primary path remains copy and paste; real tappable links need a domain (Phase 7).
+
+## 4. Architecture
+`src/features/circles/` with `api.ts` (the only Supabase calls), `types.ts` (from the generated types), `errors.ts` (RPC error and status mapping), pure helpers (code formatting and normalization, status mapping, invite option tables, limit-effective-date text) with unit tests, hooks, and components. Routes stay thin under `src/app/(app)/circles/`. No new dependencies are planned (Share is core React Native; deep links use `expo-linking`, already installed). Data loading with small hooks and explicit refresh after each mutation; no caching library.
+
+## 5. Testing
+- **SQL (pgTAP):** migration 9 (member list authorization and column set, rename rules, onboarding gate on both entry points, former members and strangers see nothing); the full existing suite must stay green.
+- **AUTO (Node):** code formatting and normalization, redemption status mapping, invite option and date text, limit effective-date wording, error mapping.
+- **API (owner-run script, extended):** two real users create, invite, redeem, list members (names visible only to members), rename, change and cancel a limit, remove, leave, transfer, delete; a stranger and a removed member see nothing; invite rate limit; cap messages.
+- **Concurrency:** existing scenarios re-run after migration 9.
+- **DEVICE:** iOS and Android checklist (empty state, create, join with a pasted code, share sheet, every confirmation dialog, offline, dark mode, large text, screen readers).
+
+## 6. Sequence and effort (about 8 to 10 working days)
+| Step | Work | Days |
+|---|---|---|
+| 3.0 | Your decisions (section 7) | owner |
+| 3.1 | Migration 9 with tests-first rehearsal, security review, deploy, types | 1.5 |
+| 3.2 | Circles data layer, helpers, unit tests | 1.5 |
+| 3.3 | My circles, Create, Join (and deep link) | 1.5 |
+| 3.4 | Circle detail, members, invite sheet | 2 |
+| 3.5 | Settings: rename, photo limit, delete; leave, remove, transfer | 1.5 |
+| 3.6 | Integration script extension, device testing, docs, review, commit | 1.5 |
+
+## 7. Decisions needed from you
+1. Members see each other's display names inside a circle (needed; confirm).
+2. Invite defaults: 7 days and 10 uses, and the option lists (1, 7, 30 days; 1, 5, 10 uses).
+3. Owner powers: confirm the owner can remove members and transfer ownership with no consent step from the new owner (current backend behaviour); and that a removed member may rejoin with a new invite.
+4. Whether to ship the account-deletion entry now or hold it for D13.
+5. Wording tone for destructive actions (leave, remove, transfer, delete).
+6. Approve migration 9 (member list, rename, onboarding gate).
+
+## 8. Acceptance criteria
+A new member can create a circle, share an invite, and a second real account can join it with the code; both see the member list with names; the owner can rename, change and cancel the photo limit (with the correct effective date), remove a member, transfer ownership; a member can leave; the owner can delete the circle with name confirmation; strangers, removed and former members see nothing; every failure has a clear message with no account or code enumeration; un-onboarded accounts cannot create or join (database-enforced); all database tests (existing plus migration 9), concurrency scenarios, unit tests, lint and typecheck pass; owner-run API integration passes with synthetic accounts cleaned up; iOS and Android device checklists executed and recorded honestly; documentation updated; clean pushed tree.
+
+## 9. Deferred
+Photos, camera, upload and story player (Phases 4 and 5); push notifications and reminders (6); circle avatars or covers, activity feeds, notification of joins, tappable universal invite links, captcha and abuse limits, legal documents and store requirements (7).

@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Banner } from '@/components/ui/banner';
+import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { OtpInput } from '@/components/ui/otp-input';
 import { Screen } from '@/components/ui/screen';
@@ -70,7 +71,7 @@ export default function Verify() {
   return (
     <Screen>
       <View style={styles.head}>
-        <Button label="Back" variant="ghost" size="sm" onPress={() => router.back()} disabled={verifying} />
+        <BackButton onPress={() => router.back()} disabled={verifying} />
         <ThemedText type="title">Check your email</ThemedText>
         <ThemedText themeColor="textSecondary">Enter the {OTP_LENGTH}-digit code we sent to {maskEmail(email)}. It expires in 10 minutes.</ThemedText>
       </View>
