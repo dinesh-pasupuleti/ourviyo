@@ -1000,7 +1000,14 @@ export type Database = {
         }[]
       }
       begin_submission: {
-        Args: { p_circle: string; p_replaces?: string; p_request: string }
+        Args: {
+          p_capture_source?: string
+          p_captured_local?: string
+          p_captured_offset_minutes?: number
+          p_circle: string
+          p_replaces?: string
+          p_request: string
+        }
         Returns: {
           display_path: string
           expires_at: string
@@ -1026,7 +1033,6 @@ export type Database = {
       commit_submission: {
         Args: {
           p_caption?: string
-          p_captured_at?: string
           p_height: number
           p_post: string
           p_width: number
@@ -1137,7 +1143,39 @@ export type Database = {
           used: number
         }[]
       }
+      get_submission_state: {
+        Args: { p_request: string }
+        Returns: {
+          captured_at_source: string
+          expires_at: string
+          local_date: string
+          post_id: string
+          status: string
+        }[]
+      }
       leave_circle: { Args: { p_circle: string }; Returns: undefined }
+      list_my_contributions: {
+        Args: {
+          p_before_committed?: string
+          p_before_date?: string
+          p_before_id?: string
+          p_limit?: number
+        }
+        Returns: {
+          can_remove: boolean
+          can_replace: boolean
+          caption: string
+          captured_at: string
+          circle_id: string
+          circle_name: string
+          committed_at: string
+          height: number
+          local_date: string
+          post_id: string
+          slot: number
+          width: number
+        }[]
+      }
       max_story_photos: { Args: Record<PropertyKey, never>; Returns: number }
       redeem_invite: {
         Args: { p_code: string }
