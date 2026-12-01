@@ -179,7 +179,7 @@ declare r text;
 begin execute p_sql into r; return coalesce(r, 'null'); exception when others then return 'ERR ' || sqlstate || ' ' || sqlerrm; end $f$;
 select is(pg_temp.zq_try(format($$select (select post_id::text from private.begin_submission_core(%L, '2026-06-15 12:00:00+00', %L, gen_random_uuid(), null))$$, pg_temp.zq_u(1), pg_temp.zq_k())),
           'ERR P0001 no_open_window', '50 a rejoiner cannot begin a submission in their old (gap-date) window');
-select is(pg_temp.zq_try(format($$select private.commit_submission_core(%L, '2026-06-15 12:05:00+00', '00000000-0000-4000-8000-0000000fb003', 1080, 1440, null, null)$$, pg_temp.zq_u(1))),
+select is(pg_temp.zq_try(format($$select private.commit_submission_core(%L, '2026-06-15 12:05:00+00', '00000000-0000-4000-8000-0000000fb003', 1080, 1440, null)$$, pg_temp.zq_u(1))),
           'ERR 42501 not_authorized', '51 nor commit a pending post that was started before they left');
 select is(pg_temp.zq_try(format($$select count(*)::text from private.get_submission_options_core(%L, '2026-06-15 12:05:00+00')$$, pg_temp.zq_u(1))), '0', '52 and get_submission_options offers no gap-date window');
 select * from finish();

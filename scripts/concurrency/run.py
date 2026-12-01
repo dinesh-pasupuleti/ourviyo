@@ -214,7 +214,7 @@ def fake_objects(post):
 def ready_post(owner, circle):
     r = as_user(owner, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
     fake_objects(r)
-    as_user(owner, f"select private.api_commit_submission('{r}'::uuid, 1080, 1440, null, null) as s")
+    as_user(owner, f"select private.api_commit_submission('{r}'::uuid, 1080, 1440, null) as s")
     return r
 
 
@@ -247,7 +247,7 @@ def s_double_commit():
     circle = new_circle(1)
     post = as_user(1, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
     fake_objects(post)
-    res = race([(1, f"select public.commit_submission('{post}'::uuid, 1080, 1440, null, 'x')") for _ in range(3)])
+    res = race([(1, f"select public.commit_submission('{post}'::uuid, 1080, 1440, 'x')") for _ in range(3)])
     r = must(f"select (select count(*) from public.daily_posts where id = '{post}' and status = 'ready') as ready, "
              f"(select count(*) from public.daily_contributions where circle_id = '{circle}') as contrib", readonly=True)[0]
     return res == ["ready"] * 3 and r["ready"] == 1 and r["contrib"] == 1, f"results={res} ready={r['ready']} contributions={r['contrib']}"
@@ -261,7 +261,7 @@ def s_commit_vs_delete():
     target = ready_post(1, circle)
     rep = as_user(1, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, '{target}'::uuid)")[0]["id"]
     fake_objects(rep)
-    res = race([(1, f"select public.commit_submission('{rep}'::uuid, 1080, 1440, null, null)"),
+    res = race([(1, f"select public.commit_submission('{rep}'::uuid, 1080, 1440, null)"),
                 (1, f"select public.delete_contribution('{target}'::uuid)::text")])
     r = must(f"select count(*) filter (where status = 'ready') as ready, count(*) filter (where status = 'ready' and slot = 1) as slot1 "
              f"from public.daily_posts where circle_id = '{circle}'", readonly=True)[0]

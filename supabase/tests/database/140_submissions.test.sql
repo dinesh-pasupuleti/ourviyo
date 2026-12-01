@@ -43,10 +43,11 @@ create function pg_temp.zp_id(p_text text) returns uuid language sql immutable a
 create function pg_temp.zp_objs(p_post uuid) returns void language sql as $$
   insert into storage.objects (bucket_id, name) select 'photos', display_path from public.daily_posts where id = p_post
   union all select 'photos', thumb_path from public.daily_posts where id = p_post $$;
+-- p_cap is kept so callers still compile, but since migration 18 commit takes no client time: it is ignored
 create function pg_temp.zp_commit(p_u int, p_post uuid, p_asof timestamptz, p_w int default 1080, p_h int default 1440,
                                   p_cap timestamptz default null, p_caption text default null) returns text language plpgsql as $f$
 begin
-  return private.commit_submission_core(pg_temp.zp_u(p_u), p_asof, p_post, p_w, p_h, p_cap, p_caption);
+  return private.commit_submission_core(pg_temp.zp_u(p_u), p_asof, p_post, p_w, p_h, p_caption);
 exception when others then return 'ERR ' || sqlstate || ' ' || sqlerrm;
 end $f$;
 create function pg_temp.zp_delete(p_u int, p_post uuid, p_asof timestamptz, p_enforce boolean) returns text language plpgsql as $f$
@@ -115,17 +116,17 @@ select pg_temp.zp_objs(pg_temp.zp_id((select v from zp_ids where k = 'p2')));
 select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p2')), '2026-06-15 12:01:00+00', 1080, 1440, '2026-06-15 11:00:00+00', '  hi  '), 'ready', '16 commit with both objects present marks it ready');
 select is((select (status, width, height, caption, captured_at_source, pg_temp.zp_utc(captured_at), pg_temp.zp_utc(committed_at))::text
              from public.daily_posts where id = pg_temp.zp_id((select v from zp_ids where k = 'p2'))),
-          '(ready,1080,1440,hi,client,"06-15 11:00:00","06-15 12:01:00")', '17 trimmed caption, in-window client time accepted');
+          '(ready,1080,1440,hi,camera_server,"06-15 12:00:00","06-15 12:01:00")', '17 trimmed caption; the capture time and source come from begin (migration 18: camera, server clock), not from commit');
 select is((select count(*) from public.daily_contributions where circle_id = '00000000-0000-4000-8000-0000000ea001' and user_id = pg_temp.zp_u(2) and local_date = '2026-06-15'), 1::bigint, '18 the contribution row exists');
 select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p2')), '2026-06-15 12:02:00+00', 1080, 1440, null, 'hi'), 'ready', '19 a repeated identical commit is a no-op success');
 select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p2')), '2026-06-15 12:02:00+00', 1080, 1440, null, 'other'), 'ERR P0001 already_committed', '20 a repeated commit with other parameters is refused');
 insert into zp_ids values ('p3', pg_temp.zp_begin(2, 21, '2026-06-15 12:05:00+00'));
 select pg_temp.zp_objs(pg_temp.zp_id((select v from zp_ids where k = 'p3')));
-select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p3')), '2026-06-15 12:06:00+00', 1080, 1440, '2026-06-15 13:00:00+00'), 'ready', '21 a future client time is replaced by the server time');
-select is((select (captured_at_source, pg_temp.zp_utc(captured_at))::text from public.daily_posts where id = pg_temp.zp_id((select v from zp_ids where k = 'p3'))), '(server,"06-15 12:06:00")', '22 source recorded as server');
+select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p3')), '2026-06-15 12:06:00+00', 1080, 1440, '2026-06-15 13:00:00+00'), 'ready', '21 a client time passed to commit is ignored (migration 18: commit takes no capture time)');
+select is((select (captured_at_source, pg_temp.zp_utc(captured_at))::text from public.daily_posts where id = pg_temp.zp_id((select v from zp_ids where k = 'p3'))), '(camera_server,"06-15 12:05:00")', '22 the stored begin-time capture and source are kept');
 insert into zp_ids values ('p4', pg_temp.zp_begin(2, 22, '2026-06-15 12:07:00+00'));
 select pg_temp.zp_objs(pg_temp.zp_id((select v from zp_ids where k = 'p4')));
-select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p4')), '2026-06-15 12:08:00+00', 1080, 1440, '2026-06-01 00:00:00+00'), 'ready', '23 an old gallery timestamp is never rejected, the server time is used');
+select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p4')), '2026-06-15 12:08:00+00', 1080, 1440, '2026-06-01 00:00:00+00'), 'ready', '23 an old client timestamp passed to commit is ignored, not rejected');
 select is(pg_temp.zp_commit(2, pg_temp.zp_id((select v from zp_ids where k = 'p4')), '2026-06-15 12:08:00+00', 0, 1440), 'ERR P0001 already_committed', '24 (a ready post cannot be re-committed with new dimensions)');
 insert into zp_ids values ('p5', pg_temp.zp_begin(2, 23, '2026-06-15 12:09:00+00'));
 select pg_temp.zp_objs(pg_temp.zp_id((select v from zp_ids where k = 'p5')));
@@ -183,7 +184,7 @@ insert into zp_ids values ('real', pg_temp.zp_as(4, $$select public.create_circl
 select matches(pg_temp.zp_as(4, format($$select (select post_id || '|' || status from public.begin_submission(%L::uuid, %L::uuid))$$, (select v from zp_ids where k = 'real'), pg_temp.zp_req(900))),
                '^[0-9a-f-]{36}\|pending$', '49 the public RPC begins a submission for the creator''s open window with the real clock');
 select is(pg_temp.zp_as(4, $$select (select count(*) from public.get_submission_options() where used = 1 and remaining = 3 and has_window and photo_limit = 4)::text$$), '1', '50 get_submission_options reports the deadline window, used 1 and remaining 3');
-select is(has_function_privilege('anon', 'public.begin_submission(uuid,uuid,uuid)', 'execute')::text || ':'
+select is(has_function_privilege('anon', 'public.begin_submission(uuid,uuid,uuid,text,timestamp,integer)', 'execute')::text || ':'
           || (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
                where n.nspname = 'public' and c.relname in ('daily_posts', 'daily_contributions')
                  and (not c.relrowsecurity or has_table_privilege('anon', c.oid, 'select, insert, update, delete')
