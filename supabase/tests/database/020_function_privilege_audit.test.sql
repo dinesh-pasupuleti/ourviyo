@@ -13,6 +13,9 @@ set local search_path = extensions, public, pg_catalog;
 create temp table zz_allowed_execute (fn regprocedure not null, role_name text not null) on commit drop;
 -- insert into zz_allowed_execute values ('public.example_rpc(uuid)'::regprocedure, 'authenticated');
 
+-- Migration 1 (app_config_and_identity)
+insert into zz_allowed_execute values ('public.max_story_photos()'::regprocedure, 'authenticated');
+
 select plan(4);
 
 select is_empty(
