@@ -40,7 +40,8 @@
 ### Deletion and operations
 | Table | Key columns | Notes |
 |---|---|---|
-| `storage_cleanup_queue` | `bucket`, `path`, `attempts`, `next_attempt_at` | Service-role processed. Idempotent. |
+| `storage_cleanup_queue` | `bucket`, `path`, `attempts`, `next_attempt_at`, `claim_id`, `claimed_until`, `last_error_class`, `dead_at`, `reason` (`post`, `orphan`) | Migration 17. No foreign keys (rows outlive posts, circles and Auth users). Claimed through `claim_cleanup(nonce)` (SKIP LOCKED, at most 50 rows, 5-minute lease, `photos` bucket and the immutable path pattern only); `complete_cleanup` and `fail_cleanup` match the `claim_id`; backoff `min(2^attempts minutes, 60)`; attempts counted at claim; dead after 10 (kept, `dead_at`); `requeue_dead_cleanup` is the operator recovery. All service-role only. |
+| `cleanup_nonces` | `nonce_hash` (SHA-256), `issued_at`, `expires_at` | Migration 17. Single-use scheduler nonce, valid 2 minutes, at most one row, no foreign keys, RLS on, no grants. Consumed by `claim_cleanup` in the same transaction that claims the batch. |
 | `image_access_rate` | `user_id` (references `profiles`, on delete cascade), `window_start` (minute), `calls` | Migration 16. Atomic per-user counter for `authorize_image_access` (cap 60 per minute). RLS on, no client or service-role grant; touched only by security definer functions. Purged after one day by `cleanup_job_history`. The raise on the 61st call rolls back its own increment, so the counter parks at the cap and the call stays rejected. |
 | `deletion_jobs` | `id`, `kind` (`post`, `account`, `circle`), `subject_id`, `status`, `attempts`, `next_attempt_at` | Retryable workflows. |
 | `job_runs` | `job`, `started_at`, `finished_at`, `ok` | Heartbeat for scheduler alerts. |
@@ -94,6 +95,7 @@ Total lock order, never reversed: **user (profile row) -> circle row -> story ro
 | `notification_prefs`, `push_tokens` | owner | owner |
 | queues, `deletion_jobs`, `job_runs` | none | service role only |
 | `image_access_rate` | none | none (definer functions only) |
+| `cleanup_nonces` | none | none (definer functions only) |
 
 ## Storage policy matrix (bucket `photos`, private, no public access)
 Path: `{circle_id}/{local_date}/{user_id}/{post_id}/{display|thumb}.webp`. The path is a convention; the INSERT policy joins the post row and never trusts the path alone, and signing uses the path stored on the post row.

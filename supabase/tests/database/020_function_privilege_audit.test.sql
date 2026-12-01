@@ -62,6 +62,18 @@ insert into zz_allowed_execute values ('private.api_contributor_profiles()'::reg
 insert into zz_allowed_execute values ('public.authorize_image_access(uuid[],text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_authorize_image_access(uuid[],text)'::regprocedure, 'authenticated');
 
+-- Migration 17 (cleanup consumer): service-role-only RPCs (public invoker wrappers over private definers)
+insert into zz_allowed_execute values ('public.claim_cleanup(text)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.complete_cleanup(uuid,bigint[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.fail_cleanup(uuid,bigint,text)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.requeue_dead_cleanup(bigint[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.get_cleanup_status()'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_claim_cleanup(text)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_complete_cleanup(uuid,bigint[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_fail_cleanup(uuid,bigint,text)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_requeue_dead_cleanup(bigint[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_get_cleanup_status()'::regprocedure, 'service_role');
+
 -- Migration 7 (deletion_and_jobs)
 insert into zz_allowed_execute values ('public.delete_circle(uuid,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.request_account_deletion()'::regprocedure, 'authenticated');

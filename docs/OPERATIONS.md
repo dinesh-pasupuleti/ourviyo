@@ -1,0 +1,18 @@
+# Ourviyo: operations runbook (short)
+
+Facts only; commands that need a secret are run by the owner in their own terminal. Never paste keys, URLs or project references into Git, logs or chats.
+
+## Storage cleanup (migration 17)
+**How it works.** Deleted, expired and orphaned photo paths wait in `storage_cleanup_queue`. Every minute `scheduler_tick` calls `invoke_cleanup()`, but only when due rows exist. It reads the Vault secret `cleanup_function_url` and posts a single-use nonce (2 minutes, hash stored) to the `cleanup-storage` Edge Function, which consumes the nonce, claims at most 50 rows and removes them one path per Storage API call.
+
+**One-time setup (owner, after the function is deployed).** Create the Vault secret named `cleanup_function_url` with the deployed function's https URL (hidden prompt or dashboard Vault UI; never in a migration or in Git). Deploy `cleanup-storage` with JWT verification off (`supabase/config.jsonc` already says so) and `sign-images` with it on. Until the secret exists the tick records the note `cleanup:url_missing` and the heartbeat turns red once a row is 30 minutes old.
+
+**Reading the heartbeat.** `job_runs` rows with `job = 'tick'` carry `ok` and a `note` (an error class, never a value): `cleanup:url_missing`, `cleanup:vault_unreadable`, `cleanup:nonce_outstanding` (a request is in flight or its nonce has not expired yet), `cleanup:http_failed`, `cleanup:invoked`. The tick is not ok when any cleanup row is dead, a due row is older than 30 minutes, or a deletion job is stuck.
+
+**Status.** As `service_role` call `public.get_cleanup_status()`: counts of due, leased and dead rows and the age in seconds of the oldest due row.
+
+**Dead rows.** A row is dead after 10 attempts (`last_error_class` says why: `storage_error`, `timeout`, `storage_exception`, `invalid_path`, `attempts_exhausted`). Dead rows are kept and never retried automatically. Inspect them with the service role (`select id, last_error_class, attempts, dead_at from storage_cleanup_queue where dead_at is not null`; paths are private data, do not paste them anywhere). After fixing the cause call `public.requeue_dead_cleanup(array[<ids>])` (service role only; resets attempts and makes them due now). An `invalid_path` row will simply die again: delete it by hand if it is junk.
+
+**Orphans.** Every tenth minute the tick queues objects in `photos` older than 3 hours that belong to no pending or ready post (at most 100 per run, 500 per hour). A rising count of `reason = 'orphan'` rows means uploads are being abandoned or a commit rolled back after upload; investigate before raising any cap.
+
+**Known limits.** pg_net's request queue is readable by client roles on this platform (`docs/DEV_ENVIRONMENT.md` section 9), so the function URL and the nonce sit there briefly. The nonce is single-use and only starts one cleanup pass; the URL is not an authorization secret. A crash after an object is removed but before the row is acknowledged repeats harmlessly (a missing object counts as success).
