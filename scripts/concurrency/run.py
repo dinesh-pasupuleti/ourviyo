@@ -262,9 +262,51 @@ def s_commit_vs_delete():
     return ok, f"commit={res[0]} delete={res[1][:30]} ready={r['ready']}"
 
 
+def s_limit_vs_freeze():
+    """A limit change races a request-time freeze: the change must never touch a started (frozen) date. The circle is
+    made two dates behind; whichever racer wins, the new limit takes effect on the next UNFROZEN date and every frozen
+    story keeps the old limit."""
+    setup_users(2)
+    circle = new_circle(1)
+    must(f"""do $s$ begin
+      delete from public.daily_stories where circle_id = '{circle}';
+      update public.circles set frozen_through_date = frozen_through_date - 2 where id = '{circle}';
+      update public.circle_photo_limits set effective_from_date = effective_from_date - 2 where circle_id = '{circle}';
+      update public.circle_memberships set first_eligible_date = first_eligible_date - 2 where circle_id = '{circle}';
+    end $s$;""")
+    res = race([(1, f"select public.set_photo_limit('{circle}'::uuid, 6::smallint)::text"),
+                (1, begin_expr(circle, uuidlib.uuid4()))])
+    r = must(f"""select (select frozen_through_date::text from public.circles where id = '{circle}') as fz,
+                        (select string_agg(effective_from_date::text || '=' || photo_limit, ',' order by effective_from_date) from public.circle_photo_limits where circle_id = '{circle}') as lim,
+                        (select string_agg(distinct photo_limit::text, ',') from public.daily_stories where circle_id = '{circle}') as story_limits,
+                        (select count(*) from public.daily_stories where circle_id = '{circle}') as stories""", readonly=True)[0]
+    eff = res[0]
+    ok = (r["story_limits"] == "4" and r["stories"] == 2 and r["lim"].endswith("=6") and r["lim"].split(",")[-1].startswith(eff)
+          and eff > r["fz"])
+    return ok, f"set_photo_limit effective={eff} frozen_through={r['fz']} schedule={r['lim']} story_limits={r['story_limits']} stories={r['stories']} begin={res[1][:24]}"
+
+
+def s_lock_order():
+    """Five operations that take the user and circle locks in different combinations race on one circle: no deadlock
+    (40P01), no lock timeout (55P03), exactly one open owner, owner_id consistent."""
+    setup_users(5)
+    circle, code = circle_and_invite(1, uses=5)
+    for n in (2, 3):
+        assert as_user(n, f"select (select status from public.redeem_invite('{code}')) as s")[0]["s"] == "ok"
+    res = race([(1, f"select public.transfer_ownership('{circle}'::uuid, '{uid(2)}'::uuid)::text"),
+                (2, f"select public.leave_circle('{circle}'::uuid)::text"),
+                (1, f"select public.remove_member('{circle}'::uuid, '{uid(3)}'::uuid)::text"),
+                (4, redeem(code)),
+                (3, begin_expr(circle, uuidlib.uuid4()))])
+    r = must(f"""select (select count(*) from public.circle_memberships where circle_id = '{circle}' and role = 'owner' and left_at is null) as owners,
+                        (select count(*) from public.circles c where c.id = '{circle}' and c.owner_id = (select user_id from public.circle_memberships m where m.circle_id = c.id and m.role = 'owner' and m.left_at is null)) as consistent""", readonly=True)[0]
+    bad = [x for x in res if "40P01" in x or "55P03" in x or "deadlock" in x.lower() or "unexpected status" in x]
+    return not bad and r["owners"] == 1 and r["consistent"] == 1, f"results={[x[:40] for x in res]} owners={r['owners']} consistent={r['consistent']} bad={bad}"
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
-                                         s_replace_race, s_double_commit, s_commit_vs_delete)}
+                                         s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order)}
 
 
 def main():
