@@ -55,9 +55,12 @@ insert into zz_allowed_execute values ('private.is_author_accessible(uuid)'::reg
 insert into zz_allowed_execute values ('private.can_see_contributor(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.member_first_eligible(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.is_manifest_servable(uuid,integer)'::regprocedure, 'authenticated');
-insert into zz_allowed_execute values ('private.can_read_photo(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.can_write_photo(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_contributor_profiles()'::regprocedure, 'authenticated');
+
+-- Migration 16 (image access; can_read_photo was dropped there)
+insert into zz_allowed_execute values ('public.authorize_image_access(uuid[],text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_authorize_image_access(uuid[],text)'::regprocedure, 'authenticated');
 
 -- Migration 7 (deletion_and_jobs)
 insert into zz_allowed_execute values ('public.delete_circle(uuid,text)'::regprocedure, 'authenticated');

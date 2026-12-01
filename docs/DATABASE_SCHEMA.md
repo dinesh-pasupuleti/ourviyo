@@ -41,6 +41,7 @@
 | Table | Key columns | Notes |
 |---|---|---|
 | `storage_cleanup_queue` | `bucket`, `path`, `attempts`, `next_attempt_at` | Service-role processed. Idempotent. |
+| `image_access_rate` | `user_id` (references `profiles`, on delete cascade), `window_start` (minute), `calls` | Migration 16. Atomic per-user counter for `authorize_image_access` (cap 60 per minute). RLS on, no client or service-role grant; touched only by security definer functions. Purged after one day by `cleanup_job_history`. The raise on the 61st call rolls back its own increment, so the counter parks at the cap and the call stays rejected. |
 | `deletion_jobs` | `id`, `kind` (`post`, `account`, `circle`), `subject_id`, `status`, `attempts`, `next_attempt_at` | Retryable workflows. |
 | `job_runs` | `job`, `started_at`, `finished_at`, `ok` | Heartbeat for scheduler alerts. |
 
@@ -55,7 +56,8 @@ Types: generate `database.types.ts` from the schema.
 | `photo_limit_for(circle, date)`, `max_story_photos()` | Limit lookup and derived capacity. |
 | `is_story_viewable(story_id)` | The single viewing predicate, caller taken from `auth.uid()`: current membership, circle not deleted, date >= current period's `first_eligible_date`, story `finalized` and non-empty, reveal row with `reveal_at <= now()`. Used by RLS and Storage policies. A viewer-parameterized variant exists only in `private` for service-role jobs and is not executable by clients. |
 | `can_see_contributor(user)` | Contributor profile visibility for the caller (`auth.uid()`): self, or a contributor to a story the caller can view. No viewer parameter. |
-| `is_author_accessible(post)` | The author-access conditions: post not `deleted`, circle `deleted_at is null`, author `deletion_requested_at is null`. Shared by RLS, Storage and the management RPCs. |
+| `is_author_accessible(post)` | The author-access conditions: post not `deleted`, circle `deleted_at is null`, author `deletion_requested_at is null`. Shared by RLS and the management RPCs (no longer by Storage, see migration 16). |
+| `authorize_image_access(post_ids, variant)` | Migration 16. Public invoker wrapper (`authenticated` only) over `private.api_authorize_image_access` and `private.authorize_image_access_core(uid, as_of, ids, variant)`. VOLATILE. `variant` is `display` or `thumb`; at most 50 ids (more is `invalid_request`), de-duplicated; returns `(post_id, path)` only for the caller's own `ready` posts whose circle is not deleted and whose account has no deletion request; everything else is skipped silently. Rate limited to 60 calls per user per minute (`rate_limited`, P0001) in `image_access_rate`, purged by `cleanup_job_history`. Called by the `sign-images` Edge Function under the caller's JWT. |
 
 RPCs (no client DML on core tables): `create_circle`, `redeem_invite`, `leave_circle`, `remove_member`, `transfer_ownership`, `set_photo_limit`, `cancel_pending_limit`, `begin_submission`, `commit_submission`, `remove_submission` (before the deadline), `delete_contribution` (any time), `delete_circle`, `request_account_deletion`, `set_timezone`, `get_submission_options` (read-only: for each of the caller's circles, the applicable deadline, remaining capacity and `has_window`).
 
@@ -91,16 +93,17 @@ Total lock order, never reversed: **user (profile row) -> circle row -> story ro
 | `story_manifests` | `is_story_viewable`, the current revision, and `manifest_stale_at is null` | service role only |
 | `notification_prefs`, `push_tokens` | owner | owner |
 | queues, `deletion_jobs`, `job_runs` | none | service role only |
+| `image_access_rate` | none | none (definer functions only) |
 
 ## Storage policy matrix (bucket `photos`, private, no public access)
-Path: `{circle_id}/{local_date}/{user_id}/{post_id}/{display|thumb}.webp`. The path is a convention; policies join the post row and never trust the path alone.
+Path: `{circle_id}/{local_date}/{user_id}/{post_id}/{display|thumb}.webp`. The path is a convention; the INSERT policy joins the post row and never trusts the path alone, and signing uses the path stored on the post row.
 | Operation | Rule |
 |---|---|
 | INSERT | Path user is the caller; matching `pending` post; window open (server clock); current membership; bucket size and MIME limits |
-| UPDATE | Same as INSERT, only while the post is `pending` |
-| SELECT (list, download, createSignedUrl) | Author when `is_author_accessible`; others when the post is `ready` and `is_story_viewable` |
-| DELETE | Service role only |
-Required tests: direct Storage REST calls (list, download, createSignedUrl) by another member before reveal, by a late joiner, by a rejoiner for gap dates, by a former or removed member, and after the post is deleted.
+| UPDATE | **No client policy** (migration 16); uploads never use upsert |
+| SELECT (list, download, createSignedUrl) | **No client policy** (migration 16). Reads only through the `sign-images` Edge Function and `authorize_image_access` (own `ready` posts in Phase 4; Phase 5 adds per-viewer reveal) |
+| DELETE | Service role only (no client policy) |
+Required tests (the owner-run Storage REST suite; pgTAP file 220 proves the policy set): direct Storage REST calls (list, download, createSignedUrl) by another member before reveal, by a late joiner, by a rejoiner for gap dates, by a former or removed member, and after the post is deleted.
 
 ## Migrations and testability (Phase 1C requirement)
 - All schema, policies, grants, buckets and extensions are **forward-only SQL migrations** in `supabase/migrations`, created with `supabase migration new` and applied to `ourviyo-dev` with `supabase db push`. No dashboard schema changes. Auth and project settings live in `supabase/config.jsonc`.

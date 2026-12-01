@@ -478,6 +478,11 @@
     // },
   },
 
+  "functions": {
+    // Image URL signing (docs/PHASE4_PLAN.md section 0): the gateway must verify the caller's JWT.
+    "sign-images": { "verify_jwt": true }
+  },
+
   "analytics": {
     "enabled": true,
     "port": 54327,

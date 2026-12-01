@@ -2,6 +2,8 @@
 -- request.jwt.claims and queries run against public tables and storage.objects. These do NOT replace the real
 -- Storage REST API tests (list, download, createSignedUrl by another member, late joiner, former member, ...),
 -- which are a mandatory Phase 4 acceptance gate. Synthetic data, rolled back.
+-- Migration 16 (image access lockdown) removed every client Storage SELECT and UPDATE policy: assertions 32-39, 44, 48
+-- and 49 now prove the lockdown (no client sees any object row; reads go through authorize_image_access, file 220).
 begin;
 set local role postgres;
 create extension if not exists pgtap with schema extensions;
@@ -128,21 +130,21 @@ select is((select string_agg(x, ',' order by x collate "C") from (
           'ERR 42501 permission denied for table daily_posts,ERR 42501 permission denied for table daily_stories,ERR 42501 permission denied for table story_manifests', '31 no client DML on posts, stories or manifests');
 
 -- ===== Storage SELECT policy (SQL level) ==========================================================================================
-select is(pg_temp.zq_as(2, format($$select count(*)::text from storage.objects where bucket_id = 'photos' and name like %L$$, pg_temp.zq_k() || '/2026-06-15/' || pg_temp.zq_u(1) || '/%')), '2', '32 a revealed member reads the other member''s display and thumb objects (the pending post''s objects stay hidden)');
+select is(pg_temp.zq_as(2, format($$select count(*)::text from storage.objects where bucket_id = 'photos' and name like %L$$, pg_temp.zq_k() || '/2026-06-15/' || pg_temp.zq_u(1) || '/%')), '0', '32 even a revealed member sees none of the other member''s objects (no client Storage SELECT policy)');
 update public.story_member_reveals set reveal_at = now() + interval '1 day' where story_id = (select id from zq_s) and user_id = pg_temp.zq_u(2);
-select is(pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '2', '33 before their reveal a member can read only their own two objects');
+select is(pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0', '33 before their reveal a member sees no objects either, not even their own');
 update public.story_member_reveals set reveal_at = '2026-06-16 07:00:00+00' where story_id = (select id from zq_s) and user_id = pg_temp.zq_u(2);
-select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '6', '34 the author reads their own pending and ready objects plus the revealed member''s');
-select is(pg_temp.zq_as(4, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$) || ',' || pg_temp.zq_as(3, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0,0', '35 a stranger and a late joiner read nothing');
+select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0', '34 the author cannot list or read their own pending and ready objects directly');
+select is(pg_temp.zq_as(4, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$) || ',' || pg_temp.zq_as(3, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0,0', '35 a stranger and a late joiner read nothing (as does everyone)');
 update public.daily_posts set status = 'deleted', deleted_at = now(), slot = null where id = '00000000-0000-4000-8000-0000000fb001';
-select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos' and name like '%fb001%'$$) || ',' || pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos' and name like '%fb001%'$$), '0,0', '36 a deleted post''s objects are unreachable for everyone, the author included');
+select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos' and name like '%fb001%'$$) || ',' || pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos' and name like '%fb001%'$$), '0,0', '36 a deleted post''s objects are unreachable for everyone, the author included (unchanged outcome)');
 update public.circle_memberships set left_at = now(), left_reason = 'left' where circle_id = pg_temp.zq_k() and user_id = pg_temp.zq_u(2) and left_at is null;
-select is(pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '2', '37 a former member keeps access to their own objects only');
+select is(pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0', '37 a former member has no direct Storage read either (own retained photos are served by authorize_image_access)');
 update public.circles set deleted_at = now() where id = pg_temp.zq_k();
-select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$) || ',' || pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0,0', '38 after circle deletion even authors lose access');
+select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$) || ',' || pg_temp.zq_as(2, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0,0', '38 after circle deletion nobody reads anything (unchanged outcome)');
 update public.circles set deleted_at = null where id = pg_temp.zq_k();
 update public.profiles set deletion_requested_at = now() where id = pg_temp.zq_u(1);
-select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0', '39 and after an account deletion request');
+select is(pg_temp.zq_as(1, $$select count(*)::text from storage.objects where bucket_id = 'photos'$$), '0', '39 and after an account deletion request (unchanged outcome)');
 update public.profiles set deletion_requested_at = null where id = pg_temp.zq_u(1);
 
 -- ===== Storage INSERT / UPDATE / DELETE policies (real clock: a circle created now) =================================================
@@ -153,7 +155,7 @@ select is(pg_temp.zq_as(1, format($$insert into storage.objects (bucket_id, name
 select is(pg_temp.zq_as(1, format($$insert into storage.objects (bucket_id, name) values ('photos', %L) returning 'inserted'$$, (select circle from zq_r) || '/2026-12-01/' || pg_temp.zq_u(1) || '/' || gen_random_uuid() || '/display.webp')) like 'ERR 42501%', true, '42 an object without a matching pending post is refused');
 select is(pg_temp.zq_as(2, format($$insert into storage.objects (bucket_id, name) values ('photos', %L) returning 'inserted'$$,
                          (select thumb_path from public.daily_posts where id = (select post from zq_p)::uuid))) like 'ERR 42501%', true, '43 another user cannot write the author''s path');
-select is(pg_temp.zq_as(1, format($$update storage.objects set metadata = '{}'::jsonb where name in (select display_path from public.daily_posts where id = %L::uuid) returning 'updated'$$, (select post from zq_p))), 'updated', '44 overwrite is allowed while the post is pending');
+select is(pg_temp.zq_as(1, format($$update storage.objects set metadata = '{}'::jsonb where name in (select display_path from public.daily_posts where id = %L::uuid) returning 'updated'$$, (select post from zq_p))), 'null', '44 no client UPDATE policy: overwrite is refused even while the post is pending (uploads never use upsert)');
 
 update public.daily_posts set expires_at = now() - interval '1 minute' where id = (select post from zq_p)::uuid;
 select is(pg_temp.zq_as(1, format($$insert into storage.objects (bucket_id, name) select 'photos', thumb_path from public.daily_posts where id = %L::uuid returning 'inserted'$$, (select post from zq_p))) like 'ERR 42501%', true, '45 an expired pending post cannot be uploaded to');
@@ -167,7 +169,7 @@ select is((pg_temp.zq_as(1, format($$delete from storage.objects where name in (
 update public.daily_posts set status = 'ready', slot = 1, committed_at = now(), width = 1, height = 1, captured_at = now() where id = (select post from zq_p)::uuid;
 select is(pg_temp.zq_as(1, format($$update storage.objects set metadata = '{}'::jsonb where name in (select display_path from public.daily_posts where id = %L::uuid) returning 'updated'$$, (select post from zq_p))), 'null', '48 a committed (ready) photo can no longer be overwritten');
 select is((select string_agg(policyname || ':' || cmd, ',' order by policyname) from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'photos\_%'),
-          'photos_insert:INSERT,photos_read:SELECT,photos_update:UPDATE', '49 exactly three photo policies, none for DELETE');
+          'photos_insert:INSERT', '49 exactly one photo policy (INSERT); none for SELECT, UPDATE or DELETE');
 -- rejoin-gap writes (security review): a rejoiner's OLD window for an earlier date must not accept new content
 update public.circle_memberships set left_at = now(), left_reason = 'left' where circle_id = pg_temp.zq_k() and user_id = pg_temp.zq_u(1) and left_at is null;
 insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values (pg_temp.zq_k(), pg_temp.zq_u(1), 'owner', date '2026-06-16');
