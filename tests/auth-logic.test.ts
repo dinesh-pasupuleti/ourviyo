@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { isValidEmail, maskEmail, normalizeEmail } from '../src/features/auth/email.ts';
 import { mapAuthError } from '../src/features/auth/errors.ts';
 import { isCompleteOtp, sanitizeOtp } from '../src/features/auth/otp.ts';
+import { formatCountdown, remainingSeconds, shouldShowSlowHint } from '../src/features/auth/resend-timer.ts';
 import { mapProfileError } from '../src/features/profile/errors.ts';
 import { TIMEZONES } from '../src/features/profile/timezone-list.ts';
 import { isSupportedTimeZone, pickDetectedTimeZone, searchTimeZones } from '../src/features/profile/timezones.ts';
@@ -81,4 +82,22 @@ test('onboarding validation mirrors the server rules', () => {
   assert.ok(validateOnboarding({ displayName: 'ok', timeZone: 'GMT+1', ageConfirmed: true }, ok).timeZone);
   assert.deepEqual(validateOnboarding({ displayName: 'x'.repeat(50), timeZone: 'UTC', ageConfirmed: true }, ok), {});
   for (const bad of ['a\u202Eb', 'zero\u200Bwidth', 'tab\there', 'nul\u0000', 'x\u061Cy', 'line\u2028sep', 'bom\uFEFF', 'c1\u0085']) assert.ok(validateOnboarding({ displayName: bad, timeZone: 'UTC', ageConfirmed: true }, ok).displayName, JSON.stringify(bad));
+});
+
+test('resend timer uses wall-clock time, so it is right after the app was in the background', () => {
+  const start = 1_000_000;
+  const available = start + 60_000;
+  assert.equal(remainingSeconds(available, start), 60);
+  assert.equal(remainingSeconds(available, start + 1), 60);        // rounds up, never shows 0 early
+  assert.equal(remainingSeconds(available, start + 45_000), 15);   // user spent 45 s in the mail app: no drift
+  assert.equal(remainingSeconds(available, start + 59_999), 1);
+  assert.equal(remainingSeconds(available, start + 60_000), 0);
+  assert.equal(remainingSeconds(available, start + 600_000), 0);   // never negative
+  assert.equal(formatCountdown(75), '1:15'); assert.equal(formatCountdown(5), '0:05');
+});
+
+test('slow-email guidance appears after 20 s, never while verifying', () => {
+  assert.equal(shouldShowSlowHint(0, 19_999, false), false);
+  assert.equal(shouldShowSlowHint(0, 20_000, false), true);
+  assert.equal(shouldShowSlowHint(0, 90_000, true), false);
 });

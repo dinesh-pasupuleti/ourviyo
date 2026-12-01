@@ -17,6 +17,7 @@ export default function EmailEntry() {
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rateLimited, setRateLimited] = useState(false);
   const inFlight = useRef(false); // duplicate-request guard that does not wait for a re-render
 
   async function submit() {
@@ -27,13 +28,17 @@ export default function EmailEntry() {
     }
     setFieldError(null);
     setFailure(null);
+    setRateLimited(false);
     inFlight.current = true;
     setBusy(true);
     const res = await requestOtp(email);
     inFlight.current = false;
     setBusy(false);
     if (res.ok) router.push({ pathname: '/verify', params: { email: normalizeEmail(email) } });
-    else setFailure(res.failure.message);
+    else {
+      setFailure(res.failure.message);
+      setRateLimited(res.failure.kind === 'rate_limited'); // a code was sent a moment ago and is still valid
+    }
   }
 
   return (
@@ -63,6 +68,9 @@ export default function EmailEntry() {
         autoFocus
       />
       <Button label="Send code" size="lg" loading={busy} onPress={submit} />
+      {rateLimited && isValidEmail(email) ? (
+        <Button label="I already have a code" variant="secondary" onPress={() => router.push({ pathname: '/verify', params: { email: normalizeEmail(email) } })} />
+      ) : null}
     </Screen>
   );
 }

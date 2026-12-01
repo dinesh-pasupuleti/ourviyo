@@ -112,9 +112,10 @@ update public.deletion_jobs set attempts = 5 where subject_id = pg_temp.zd_u(3);
 select is(private.process_deletion_jobs(5, '2027-03-30 00:00:00+00'), 0, '31 after five attempts it is left for an operator');
 
 -- ===== scheduler tick, retention, cron =============================================================================================
+create temp table zd_hb as select count(*) as c from public.job_runs where job = 'tick' and ok;   -- the scheduled tick writes real heartbeats: compare against the baseline
 delete from public.deletion_jobs where status = 'failed' and attempts >= 5;   -- the job stuck in test 31 would (correctly) make the heartbeat not ok; see 210 test 38
 select is((private.scheduler_tick('2026-06-14 10:00:00+00') ->> 'ok')::boolean, true, '32 a tick runs every step and reports ok');
-select is((select count(*) from public.job_runs where job = 'tick' and ok), 1::bigint, '33 and writes a heartbeat row');
+select is((select count(*) from public.job_runs where job = 'tick' and ok), (select c + 1 from zd_hb), '33 and writes exactly one new heartbeat row');
 select is(private.cleanup_job_history('2026-07-01 00:00:00+00') >= 0, true, '34 retention runs');
 insert into cron.job_run_details (jobid, runid, status, start_time, end_time) values (-1, -1, 'succeeded', '2026-06-20 00:00:00+00', '2026-06-20 00:00:01+00'), (-1, -2, 'succeeded', '2026-06-27 00:00:00+00', '2026-06-27 00:00:01+00');
 insert into public.invite_attempts (user_id, attempted_at, succeeded) values (pg_temp.zd_u(3), '2026-06-20 00:00:00+00', false), (pg_temp.zd_u(3), '2026-06-29 00:00:00+00', false);

@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Banner } from '@/components/ui/banner';
@@ -11,6 +11,7 @@ import { Screen } from '@/components/ui/screen';
 import { requestOtp, verifyOtp } from '@/features/auth/api';
 import { isValidEmail, maskEmail } from '@/features/auth/email';
 import { isCompleteOtp, OTP_LENGTH, RESEND_COOLDOWN_SECONDS } from '@/features/auth/otp';
+import { formatCountdown, remainingSeconds, shouldShowSlowHint } from '@/features/auth/resend-timer';
 
 export default function Verify() {
   const router = useRouter();
@@ -24,14 +25,24 @@ export default function Verify() {
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
-  const [seconds, setSeconds] = useState(RESEND_COOLDOWN_SECONDS);
+  // Wall-clock deadline (not a chain of one-second timers): stays correct while the user is in their mail app.
+  const [sentAt, setSentAt] = useState(() => Date.now());
+  const [availableAt, setAvailableAt] = useState(() => Date.now() + RESEND_COOLDOWN_SECONDS * 1000);
+  const [now, setNow] = useState(() => Date.now());
+  const seconds = remainingSeconds(availableAt, now);
   const inFlight = useRef(false);
+  const setSeconds = useCallback((n: number) => setAvailableAt(Date.now() + n * 1000), []);
 
   useEffect(() => {
-    if (seconds <= 0) return;
-    const t = setTimeout(() => setSeconds((s) => s - 1), 1000);
-    return () => clearTimeout(t);
-  }, [seconds]);
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') setNow(Date.now()); // refresh immediately on returning to the app
+    });
+    return () => {
+      clearInterval(tick);
+      sub.remove();
+    };
+  }, []);
 
   const submit = useCallback(
     async (value: string) => {
@@ -48,7 +59,7 @@ export default function Verify() {
         setCode(''); // success needs no navigation here: the session event moves the user to the next route group
       }
     },
-    [email],
+    [email, setSeconds],
   );
 
   async function resend() {
@@ -60,7 +71,8 @@ export default function Verify() {
     setResending(false);
     if (res.ok) {
       setSeconds(RESEND_COOLDOWN_SECONDS);
-      setInfo('A new code is on its way.');
+      setSentAt(Date.now());
+      setInfo('A new code is on its way. Only the newest code works.');
       setCode('');
     } else {
       setFailure(res.failure.message);
@@ -76,6 +88,9 @@ export default function Verify() {
         <ThemedText themeColor="textSecondary">Enter the {OTP_LENGTH}-digit code we sent to {maskEmail(email)}. It expires in 10 minutes.</ThemedText>
       </View>
       {failure ? <Banner message={failure} /> : info ? <Banner kind="success" message={info} /> : null}
+      {shouldShowSlowHint(sentAt, now, verifying) && seconds > 0 ? (
+        <Banner kind="info" message="Taking a while? Email can take a minute or two. Check Spam or Promotions. Please wait for the timer before asking for another code: a new code replaces the old one." />
+      ) : null}
       <OtpInput
         value={code}
         length={OTP_LENGTH}
@@ -90,7 +105,7 @@ export default function Verify() {
       <Button label="Verify" size="lg" loading={verifying} disabled={!isCompleteOtp(code)} onPress={() => submit(code)} />
       <View style={styles.row}>
         <Button
-          label={seconds > 0 ? `Resend code in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : 'Resend code'}
+          label={seconds > 0 ? `Resend code in ${formatCountdown(seconds)}` : 'Resend code'}
           variant="ghost"
           size="sm"
           loading={resending}
