@@ -15,7 +15,7 @@ How it works (no extra dependency, no password: it uses the already-authorized `
     zz-conc-*@example.invalid, refuses to delete more than 40 users, and restores app_config. It runs in `finally`.
 The project reference is read from supabase/.temp/project-ref at run time and is never printed or committed.
 """
-import argparse, concurrent.futures as cf, json, os, re, subprocess, sys, tempfile, time
+import argparse, concurrent.futures as cf, json, os, re, subprocess, sys, tempfile, time, uuid as uuidlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REF = open(os.path.join(ROOT, "supabase", ".temp", "project-ref"), encoding="utf-8").read().strip()
@@ -97,6 +97,11 @@ def cleanup(saved_cfg):
     must(f"""do $c$ declare n int; begin
       select count(*) into n from auth.users where email like '{EMAIL_LIKE}';
       if n > 40 then raise exception 'cleanup refused: % synthetic users', n; end if;
+      -- Storage blocks direct deletes unless this transaction-local flag is set; only synthetic FAKE rows (no file exists in
+      -- the Storage backend) whose first path segment is a synthetic circle id are removed.
+      perform set_config('storage.allow_delete_query', 'true', true);
+      delete from storage.objects where bucket_id = 'photos' and split_part(name, '/', 1) in
+        (select c.id::text from public.circles c where c.owner_id in (select id from auth.users where email like '{EMAIL_LIKE}'));
       delete from public.circles where owner_id in (select id from auth.users where email like '{EMAIL_LIKE}');
       delete from auth.users where email like '{EMAIL_LIKE}';
       update public.app_config set max_circle_members = {saved_cfg['max_circle_members']},
@@ -182,18 +187,97 @@ def s_redeem_vs_create_at_cap():
     return ok, f"redeem={res[0]} create={res[1][:40]} circles={n}"
 
 
+def new_circle(owner):
+    return as_user(owner, "select private.api_create_circle('Conc', null::smallint)::text as id")[0]["id"]
+
+
+def begin_expr(circle, req, replaces=None):
+    rep = f"'{replaces}'::uuid" if replaces else "null::uuid"
+    return f"select (select post_id::text || '|' || status from public.begin_submission('{circle}'::uuid, '{req}'::uuid, {rep}))"
+
+
+def fake_objects(post):
+    must(f"insert into storage.objects (bucket_id, name) select 'photos', display_path from public.daily_posts where id = '{post}' "
+         f"union all select 'photos', thumb_path from public.daily_posts where id = '{post}';")
+
+
+def ready_post(owner, circle):
+    r = as_user(owner, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    fake_objects(r)
+    as_user(owner, f"select private.api_commit_submission('{r}'::uuid, 1080, 1440, null, null) as s")
+    return r
+
+
+def s_submit_capacity():
+    """Six parallel new submissions against a limit of 4: exactly four pending, two daily_limit_reached, slots 1..4."""
+    setup_users(2)
+    circle = new_circle(1)
+    res = race([(1, begin_expr(circle, uuidlib.uuid4())) for _ in range(6)])
+    ok = [r for r in res if r.endswith("|pending")]
+    lost = [r for r in res if r == "ERR P0001 daily_limit_reached"]
+    slots = must(f"select string_agg(slot::text, ',' order by slot) as s from public.daily_posts where circle_id = '{circle}' and status = 'pending'", readonly=True)[0]["s"]
+    return len(ok) == 4 and len(lost) == 2 and slots == "1,2,3,4", f"pending={len(ok)} refused={len(lost)} slots={slots} raw={sorted(set(res) - set(ok))}"
+
+
+def s_replace_race():
+    """Three parallel replacements of one ready photo: exactly one pending replacement, two replacement_in_progress."""
+    setup_users(2)
+    circle = new_circle(1)
+    target = ready_post(1, circle)
+    res = race([(1, begin_expr(circle, uuidlib.uuid4(), target)) for _ in range(3)])
+    ok = [r for r in res if r.endswith("|pending")]
+    lost = [r for r in res if r == "ERR P0001 replacement_in_progress"]
+    n = must(f"select count(*) as n from public.daily_posts where replaces_post_id = '{target}' and status = 'pending'", readonly=True)[0]["n"]
+    return len(ok) == 1 and len(lost) == 2 and n == 1, f"ok={len(ok)} in_progress={len(lost)} pending_rows={n} raw={sorted(set(res) - set(ok))}"
+
+
+def s_double_commit():
+    """Three parallel identical commits of one pending post: all succeed as 'ready', exactly one ready row and contribution."""
+    setup_users(2)
+    circle = new_circle(1)
+    post = as_user(1, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    fake_objects(post)
+    res = race([(1, f"select public.commit_submission('{post}'::uuid, 1080, 1440, null, 'x')") for _ in range(3)])
+    r = must(f"select (select count(*) from public.daily_posts where id = '{post}' and status = 'ready') as ready, "
+             f"(select count(*) from public.daily_contributions where circle_id = '{circle}') as contrib", readonly=True)[0]
+    return res == ["ready"] * 3 and r["ready"] == 1 and r["contrib"] == 1, f"results={res} ready={r['ready']} contributions={r['contrib']}"
+
+
+def s_commit_vs_delete():
+    """A commit of a replacement races deletion of its target: either the replacement lands (target replaced) or
+    commit fails replacement_target_gone and the target stays deleted; never two ready photos for one slot."""
+    setup_users(2)
+    circle = new_circle(1)
+    target = ready_post(1, circle)
+    rep = as_user(1, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, '{target}'::uuid)")[0]["id"]
+    fake_objects(rep)
+    res = race([(1, f"select public.commit_submission('{rep}'::uuid, 1080, 1440, null, null)"),
+                (1, f"select public.delete_contribution('{target}'::uuid)::text")])
+    r = must(f"select count(*) filter (where status = 'ready') as ready, count(*) filter (where status = 'ready' and slot = 1) as slot1 "
+             f"from public.daily_posts where circle_id = '{circle}'", readonly=True)[0]
+    ok = (r["ready"] <= 1 and r["slot1"] == r["ready"] and
+          ((res[0] == "ready" and r["ready"] == 1) or (res[0] == "ERR P0001 replacement_target_gone" and r["ready"] == 0)))
+    return ok, f"commit={res[0]} delete={res[1][:30]} ready={r['ready']}"
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
-                                         s_single_use_two_users, s_redeem_vs_create_at_cap)}
+                                         s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
+                                         s_replace_race, s_double_commit, s_commit_vs_delete)}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--cleanup-only", action="store_true", help="remove leftover synthetic rows (after an interrupted run) and exit")
     ap.add_argument("names", nargs="*")
     a = ap.parse_args()
     names = a.names or list(SCENARIOS)
     saved = must("select max_circle_members, max_circles_per_user from public.app_config", readonly=True)[0]
     u0, c0 = leftovers()
+    if a.cleanup_only:
+        cleanup(saved)
+        print("cleanup done; leftovers (synthetic users, circles):", leftovers())
+        return 0
     if u0 != 0:
         print(f"refusing to start: {u0} synthetic users already exist; run cleanup first"); return 2
     failed = 0

@@ -38,6 +38,18 @@ insert into zz_allowed_execute values ('private.api_transfer_ownership(uuid,uuid
 insert into zz_allowed_execute values ('private.api_set_photo_limit(uuid,smallint)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
 
+-- Migration 5 (submissions)
+insert into zz_allowed_execute values ('public.begin_submission(uuid,uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.commit_submission(uuid,integer,integer,timestamptz,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.remove_submission(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.delete_contribution(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_submission_options()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_begin_submission(uuid,uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_commit_submission(uuid,integer,integer,timestamptz,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_remove_submission(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_delete_contribution(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_submission_options()'::regprocedure, 'authenticated');
+
 select plan(4);
 
 select is_empty(
