@@ -39,7 +39,7 @@ by the owner, directly into the Supabase dashboard: never into chat, files, logs
 ## 4. Delivery test (owner, after sections 2 and 3)
 Open the app, request a code to each of: your Gmail, an Outlook or Hotmail address, an iCloud or Yahoo address, and (with their permission) each tester. For each, record: seconds to arrive, inbox versus spam, and in "Show original" the lines `spf=`, `dkim=`, `dmarc=`. **Pass:** every code lands in the inbox on all three provider types within 60 seconds with DKIM or DMARC pass. Write the results below before inviting testers.
 
-Results: _not yet run_ (the first test is the owner's own address; record each provider here).
+Results (owner-reported 2026-12-01): code delivered through Brevo **without a purchased domain** to the owner's address and to additional providers (provider names and inbox-versus-spam detail were not included in the report; record them here when available). Delivery to the actual tester addresses remains to be confirmed when they are invited.
 
 ## 5. Abuse and operational notes (from the security review)
 - The 30-emails-per-hour project limit is shared: anyone who can request codes for random addresses can exhaust it and block every tester for an hour, and can harm sender reputation. Acceptable for a private invite-only beta; **captcha and stricter limits are a Phase 7 gate before any public launch.**

@@ -1,4 +1,4 @@
-# Ourviyo: Phase 3 plan, friend circles, invitations, membership and circle settings (PROPOSAL, NOT APPROVED, nothing implemented)
+# Ourviyo: Phase 3 plan, friend circles, invitations, membership and circle settings (PROPOSAL, NOT APPROVED, nothing implemented; revised 2026-12-01)
 
 Written 2026-12-01. Product decisions (D8 circle rules, D9 invitations, D15, D17) are unchanged; **[Default]** and **[Needs decision]** items are called out. No photo upload, story player or notifications here (Phases 4 to 6).
 
@@ -57,3 +57,35 @@ A new member can create a circle, share an invite, and a second real account can
 
 ## 9. Deferred
 Photos, camera, upload and story player (Phases 4 and 5); push notifications and reminders (6); circle avatars or covers, activity feeds, notification of joins, tappable universal invite links, captcha and abuse limits, legal documents and store requirements (7).
+
+## 10. The six decisions, with recommendations
+1. **Members see each other's display names inside a circle.** *Recommend: yes.* It is required for any circle UI and matches D15 attribution. Exposure is limited to current members of that circle and to `user_id`, `display_name`, `avatar_path`, `role`, `joined_at`: never email, time zone, onboarding or deletion state. A removed or former member loses the list immediately.
+2. **Invite defaults.** *Recommend: 7 days and 10 uses as defaults, with choices of 1, 7 or 30 days and 1, 5 or 10 uses.* Short-lived, small-use invites limit leakage of a shared code; the backend already bounds ttl (1 to 720 hours) and uses (1 to 20) and rate-limits redemption (5 failures per 10 minutes per user). The code is shown once and only its hash is stored.
+3. **Owner powers.** *Recommend: keep the current backend behaviour:* the owner can remove members and transfer ownership immediately to a current member, with strong confirmation dialogs and clear wording; a removed member can rejoin only with a newer invite (the database already refuses an invite issued before their removal). Consent-based transfer adds a pending state and notification (Phase 6) for little beta value.
+4. **Account-deletion entry.** *Recommend: hold the screen until D13 wording is final (Phase 7), but ship the plumbing check now:* Settings shows a non-actionable explanation that deletion will be available before the beta opens to others, and the owner can already be deleted by the operator procedure. Backend workers are tested and ready.
+5. **Wording for destructive actions.** *Recommend:* plain, calm, specific consequences. Leave: "You'll stop seeing this circle's days. Photos you shared stay until you delete them." Remove: "<Name> will lose access to this circle's photos. Photos they shared stay unless they delete them." Transfer: "<Name> becomes the owner. You become a member." Delete: "This circle and its photos will be removed for everyone. This can't be undone. Type the circle's name to confirm." I will draft all strings for your review before implementing.
+6. **Migration 9 approval.** *Recommend: approve the scope in section 11.*
+
+## 11. Migration 9 scope (all items follow the per-migration workflow: tests first, rollback-only rehearsal, independent security review, dry run, apply to `ourviyo-dev` only, regenerate types, full regression)
+1. `private.get_circle_members` and public wrapper `get_circle_members(circle)`: definer, `auth.uid()` only, current members only, fixed column set, locks nothing (read-only).
+2. `rename_circle(circle, name)`: owner only, name rules like display names (1 to 60, no control or bidirectional-override characters), lock order user then circle, refuses a deleted circle.
+3. **Onboarding gate:** `create_circle` and `redeem_invite` require `profiles.onboarded_at is not null` (existing fixtures gain an onboarding step; no assertion weakened). Closes the accepted Phase 2 gap (the 18+ declaration becomes database-enforced for circle entry).
+4. **Password hardening (security, see `docs/AUTH_PASSWORD_PATH.md`):** a `BEFORE INSERT OR UPDATE OF encrypted_password` trigger on `auth.users` that blanks passwords, so password credentials cannot exist and pre-hijacking is impossible. **This is the mandatory gate before anyone but the owner is invited, so it should be deployed first, as its own early step (3.1a), before the UI work.** The owner-run integration script switches to password-free sessions (magic-link code via admin `generateLink` and `verifyOtp`) and is re-run.
+5. Allow-list additions in the 020 audit for the new functions only; no change to existing grants.
+
+## 12. Security requirements for Phase 3
+Caller identity only from `auth.uid()`; no client-supplied user for authorization (target ids only after an owner check); every new function: owner `postgres`, empty `search_path`, PUBLIC and `anon` revoked, explicit grant to `authenticated`, lock timeouts; no table writes by clients; no enumeration (a dead invite code gives one generic answer, existing behaviour preserved in the UI); member list never leaks to strangers, removed or former members; invite codes never logged, shown once, never stored on the device beyond the screen; share text contains only the code and app name; confirmations for every destructive action; deep link `ourviyo://join?code=` pre-fills only and never auto-redeems; error messages contain no emails or codes; all existing 449 database assertions, 11 concurrency scenarios, 41 unit tests and the integration script stay green; an independent `security-reviewer` pass on migration 9 and on the circle API layer before deployment.
+
+## 13. Revised implementation sequence (about 9 to 11 working days)
+| Step | Work | Days |
+|---|---|---|
+| 3.0 | Your decisions and approval of this plan | owner |
+| 3.1a | **Password hardening trigger** (tests, rehearsal, review, deploy) plus password-free integration script; owner runs the probe/verification; this unlocks inviting others | 1 |
+| 3.1b | Migration 9 remainder: member list, rename, onboarding gate; deploy; types | 1.5 |
+| 3.2 | Circles data layer, pure helpers, unit tests | 1.5 |
+| 3.3 | My circles, Create, Join (and deep link) | 1.5 |
+| 3.4 | Circle detail, members, invite sheet | 2 |
+| 3.5 | Settings: rename, photo limit, delete; leave, remove, transfer | 1.5 |
+| 3.6 | Integration script extension, iOS device checklist, docs, review, commit | 1.5 |
+Android device testing stays a deferred pre-beta release gate (owner decision 2026-12-01).
+

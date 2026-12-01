@@ -11,10 +11,12 @@ Legend: **AUTO** automated unit test (Node), **SQL** database test through pgTAP
 | Migration 8: onboarding, age declaration, cooldown boundaries, audit, recovery, frozen-window preservation, access isolation | SQL | `supabase/tests/database/170_onboarding.test.sql` | PASS: rehearsal 420 of 420; **deployed 2026-12-01**; live 449 of 449 (420 combined + 29 for test 010) |
 | Existing backend regression | SQL | 000-160 (404) | PASS (live, after migration 8; owner-run independent runner confirmed 404 of 404 before it) |
 | Both platform JavaScript bundles compile (Hermes) | AUTO | `npx expo export` | PASS |
-| Real sign-in, `auth.uid()` through PostgREST for onboarding, profile isolation, circle RPCs, 24 h cooldown, cleanup | API | `scripts/integration/run.mjs` (owner-run: `node --env-file=.env.local scripts/integration/run.mjs`; hidden prompt for the privileged key) | **NOT RUN** (migration 8 is deployed, so it can run now) |
-| Email OTP delivery | DEVICE/manual | `docs/EMAIL_SETUP.md` section 4 | PASS to the owner's address (Brevo, no domain); additional providers NOT RUN |
+| Real sign-in, `auth.uid()` through PostgREST for onboarding, profile isolation, circle RPCs, 24 h cooldown, cleanup | API | `scripts/integration/run.mjs` (owner-run, hidden prompt for the privileged key) | **PASS 35 of 35** (owner-reported 2026-12-01: real sessions, cross-user profile isolation, onboarding authorization, 18+ declaration, time-zone validation, 24 h cooldown, circle create and invite redemption, membership privacy, unauthorized submission rejection, sign-out restrictions, synthetic cleanup; privileged key entered at the hidden prompt, not stored) |
+| Password pre-hijacking probe | API | `scripts/integration/password-probe.mjs` (owner-run, sends no email) | **NOT RUN**: result pending; mandatory before inviting anyone else (`docs/AUTH_PASSWORD_PATH.md`) |
+| Email OTP delivery | DEVICE/manual | `docs/EMAIL_SETUP.md` section 4 | PASS to the owner's address and additional providers (owner-reported 2026-12-01; the providers were not named in the report) |
 | Screens, sign-in, onboarding, restore, offline, dark mode, sign-out | DEVICE (iOS) | owner-reported above | PASS (iOS only) |
-| Android; large text, reduced motion, VoiceOver, TalkBack; paste/autofill details | DEVICE | checklist below | **NOT RUN** |
+| Android physical device | DEVICE | checklist below | **DEFERRED mandatory release gate** (owner decision 2026-12-01: to be done at the pre-beta release stage; not passed, not claimed) |
+| iPhone: corrected UI (copy, time-zone display, back button, account email, sign-out confirmation) and remaining manual checklist | DEVICE (iOS) | owner-reported | PASS (owner-reported 2026-12-01) |
 
 ## Owner-reported iOS results (physical iPhone, Expo Go, 2026-12-01; reported by the owner, not executed by the agent)
 | Test | Result |
@@ -45,3 +47,6 @@ Findings from that session, fixed in the next commit: misleading "Nothing is rev
 - [ ] iOS only: reinstall behaviour of the Keychain session (documented risk: iOS keeps Keychain items across reinstall).
 
 **Unit suite:** `npm run test:unit` runs 41 tests (palette 5, session store 13, state machine 11, auth logic 7, time-zone display 5). Independent security review of the session store, auth flow, migration 8 and the proposed Auth config found no blockers and two should-fix session-store defects (overlapping read/write, crash after the metadata switch), both fixed and covered by the tests above.
+
+## Phase 2 verified inventory (2026-12-01)
+Database 449 of 449 (pgTAP, live) + mobile unit 41 of 41 + authenticated API integration 35 of 35 = **525 passing assertions** across three suites; plus 11 concurrency scenarios (each at least 3 runs) and the owner-run independent database runner (404 of 404 before migration 8). Manual iPhone checks passed (owner-reported). **Pending or deferred, explicitly not claimed:** Android physical-device testing (deferred mandatory release gate), the password pre-hijacking probe (owner-run, mandatory before any other person is invited), VoiceOver, TalkBack and reduced-motion device passes beyond what the owner reported.
