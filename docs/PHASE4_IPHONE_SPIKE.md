@@ -31,3 +31,6 @@ The screenshots, plus one line each for: did the photo look right when displayed
 
 ## Known limits of this spike
 Expo Go is a stand-in for the final app (its bundled native modules are the same SDK 58 versions). Native memory use during large-photo processing cannot be measured from inside JavaScript; I rely on whether the 48 MP case completes without a crash, and on the downsampling load option being used. The spike does not replace the final device checklist at the end of Phase 4.
+
+## Status (updated 2026-12-02)
+**Owner-reported:** the system camera and gallery selection work on the physical iPhone. **Still needed:** the result rows of the spike screen (WebP real bytes, display and thumbnail sizes, `REFUSED` rows if any, capture time parsed for library and camera photos, orientation, large-photo behavior). Until they are recorded, WebP encoding, compression, metadata removal and capture timestamps are **not confirmed**, and migration 18 (capture eligibility) waits for them.
