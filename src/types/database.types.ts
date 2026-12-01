@@ -868,7 +868,11 @@ export type Database = {
         Returns: string
       }
       complete_onboarding: {
-        Args: { p_age_confirmed: boolean; p_display_name: string; p_time_zone: string }
+        Args: {
+          p_age_confirmed: boolean
+          p_display_name: string
+          p_time_zone: string
+        }
         Returns: undefined
       }
       create_circle: {

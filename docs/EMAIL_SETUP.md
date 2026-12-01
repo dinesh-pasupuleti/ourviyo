@@ -1,48 +1,45 @@
-# Ourviyo: Email OTP delivery and hosted Auth change (PROPOSAL awaiting owner approval)
+# Ourviyo: Email sign-in codes (Brevo + Supabase) and the hosted Auth change
 
-Status 2026-12-01: **nothing has been applied to the hosted project.** The local `supabase/config.jsonc` and
-`supabase/templates/otp_code.html` hold the intended state; `supabase config diff` shows exactly 7 differences (below).
-Never run a bare `supabase config push` outside this procedure. SMTP credentials are entered only by the owner, directly in the
-Supabase dashboard; they never go in chat, files, logs or `EXPO_PUBLIC_*` variables.
+Status 2026-12-01: **nothing here has been applied to the hosted project.** The local `supabase/config.jsonc` and
+`supabase/templates/otp_code.html` hold the intended state. Never run a bare `supabase config push`. SMTP credentials are typed only
+by the owner, directly into the Supabase dashboard: never into chat, files, logs or `EXPO_PUBLIC_*` variables.
 
-## 1. Can Brevo deliver reliably without buying a domain? (UNPROVEN: blocker risk)
-Verified from sources (several are vendor blogs, none is an official statement for this exact case):
-- Free plan: **300 emails per day**, SMTP relay included (`smtp-relay.brevo.com`, port 587, authentication with an SMTP key, not the account password). Enough for 12 beta users.
-- Sender rules **conflict**: some sources say a From address at a free mailbox provider (gmail.com, outlook.com, yahoo.com) is rejected, filtered or rewritten; others say domain authentication is optional on the free plan. Brevo's own blog says DKIM is expected for all senders.
-- Technical reality: mail that claims `@gmail.com`, `@outlook.com` or `@yahoo.com` but is sent from Brevo's servers fails DMARC alignment for those domains, so large providers often junk or reject it. A **verified individual sender on a free-mail address is therefore not a reliable basis** for one-time codes (as you instructed, it is not assumed sufficient).
-- I cannot create accounts or send test mail, so reliability is **not verified**. The delivery test below decides it.
+## 1. Can Brevo deliver sign-in codes without buying a domain? Plausible, unproven (the test in section 4 decides)
+- **Free plan:** 300 emails per day, SMTP relay included (`smtp-relay.brevo.com`, port 587, an SMTP *key* as the password). Plenty for 12 testers.
+- **Brevo's own help center** ([Comply with Gmail, Yahoo and Microsoft's requirements](https://help.brevo.com/hc/en-us/articles/14925263522578)) says free-provider sender addresses such as `gmail.com` cannot be authenticated, so Brevo **replaces** them with its own authenticated domain (`brevosend.com`; `t-sender-sib.com` for transactional mail), and describes this as a stopgap that keeps basic deliverability. So a verified Gmail sender is **not rejected**; mail leaves from Brevo's domain with Brevo's SPF and DKIM.
+- **What that means for us:** the "From" shown to testers will be a Brevo address, not yours, and inbox placement depends on Brevo's shared reputation. Whether Gmail, Outlook and iCloud inbox it reliably is something only a real test can show. I cannot create accounts or send mail, so **this is unverified**.
+- **If the test fails** (codes in spam, slow, or rejected): the simplest fix is a domain you own (about 10 USD a year; **needs your approval; nothing is purchased**), authenticated in Brevo. There is no other free path to reliable code delivery.
 
-**Decision rule:** run section 3. If every test code lands in the inbox (not spam) on Gmail, Outlook and one more provider within 60 seconds, and the message headers show `dkim=pass` or an aligned `dmarc=pass`, continue with Brevo. If not, the blocker is real and the simplest fix is a domain you own (about 10 USD a year, **needs your approval; not purchased**) authenticated in Brevo (or Resend, 100 per day free). No other free path gives reliable code delivery.
+## 2. Hosted Auth change: exact delta for your approval (4 entries)
+`supabase config diff --remote=<ref>` reports **4 updates, 0 remote-only, 0 local-only**:
 
-## 2. Connect Brevo SMTP to Supabase (manual steps for the owner)
-1. Create a free Brevo account. Choose the sender address you will use (ideally on a domain you control).
-2. Brevo: **Senders, Domains and Dedicated IPs**. Add and verify the sender. If you have a domain: add it and create the DKIM, SPF and DMARC DNS records Brevo shows, then authenticate.
-3. Brevo: **SMTP and API, SMTP tab**: note the SMTP server `smtp-relay.brevo.com`, port `587`, your SMTP login, and create an **SMTP key**.
-4. Supabase dashboard, project `ourviyo-dev`: **Authentication, Emails, SMTP Settings**: enable custom SMTP; host `smtp-relay.brevo.com`; port `587`; username = your Brevo SMTP login; **password = the SMTP key (type it in the dashboard only)**; sender email = the verified sender; sender name `Ourviyo`. Save.
-5. **Authentication, Rate Limits**: confirm "Emails sent per hour" (default 30 for custom SMTP is enough for 12 people). Leave other limits at their defaults. Do not disable any protection.
-6. Do not enable captcha yet (tracked for Phase 7, see section 5).
+| Setting | Hosted now | Proposed |
+|---|---|---|
+| `auth.email.otp_length` | 8 | **6** (approved) |
+| `auth.email.otp_expiry` | 3600 s | **600 s** = 10 minutes (approved) |
+| `auth.email.template.magic_link` (subject and body) | default link email | code-only template `supabase/templates/otp_code.html` showing `{{ .Token }}` (returning members) |
+| `auth.email.template.confirmation` (subject and body) | default confirm email | the same template (new members) |
 
-## 3. Delivery test (owner, after step 2 and after the hosted change in section 4)
-Send a code to (a) your Gmail, (b) an Outlook or Hotmail address, (c) an iCloud or Yahoo address, and (d) with their permission, each beta tester. For each: record time to arrive, inbox versus spam, and in "Show original" the lines `spf=`, `dkim=`, `dmarc=`. Pass: 100 percent inbox on a, b and c, under 60 seconds, DKIM or DMARC pass. Record results in this file before inviting testers.
+**Deliberately unchanged** (all already equal or reverted to the hosted value): the 60-second resend interval (hosted `max_frequency` is already 1 minute), email confirmations on, signups on, JWT expiry, refresh-token rotation, **TOTP MFA (kept as hosted, per your decision)**, `site_url`, redirect URLs, phone settings, pooler and storage settings.
 
-## 4. Hosted Auth change (exact, narrow; approval required before `config push`)
-`supabase config diff --remote=<ref>` currently reports **7 updates, 0 remote-only, 0 local-only** (the template rows count as subject plus body):
+**`ourviyo://` is not needed and is not proposed.** The sign-in flow is code-only: `signInWithOtp` then `verifyOtp` with no redirect, and `site_url` only appears in links inside email templates, which are replaced by the code-only template. The other default templates (recovery, email change, invite) are unused; they still contain links and must not be enabled without making them code-only. (Custom URL schemes can be claimed by any app, so adding one would only add risk.)
 
-| Setting | Hosted now | Proposed | Why |
-|---|---|---|---|
-| `auth.email.otp_length` | 8 | **6** | approved (D10) |
-| `auth.email.otp_expiry` | 3600 s | **600 s** | approved: 10 minutes |
-| `auth.site_url` | `http://localhost:3000` | `ourviyo://` | the app scheme; localhost is a placeholder |
-| `auth.email.template.magic_link` (subject, body) | default link email | code-only template `supabase/templates/otp_code.html` (shows `{{ .Token }}`) | returning members get this template |
-| `auth.email.template.confirmation` (subject, body) | default confirm email | same template | new members get this template |
-| `auth.mfa.totp.enroll_enabled` | true | **false** | unused feature, smaller surface |
-| `auth.mfa.totp.verify_enabled` | true | **false** | unused feature |
+**Procedure after approval:** (1) finish section 3 so email can be sent; (2) `supabase config diff --remote=<ref>` must show exactly the 4 rows above; (3) you run `supabase config push --remote=<ref>`; (4) diff again must be empty. Roll back by restoring the old values from Git history and pushing that reverse diff the same way. Until step 3, the hosted code length is 8 and the default emails contain a link instead of the code, so the app cannot complete a sign-in.
 
-Unchanged on purpose (already equal): email confirmations on, resend minimum interval 1 minute (the app shows a 60-second countdown), signups enabled, JWT expiry 3600 s, refresh-token rotation on. Unrelated settings (pooler sizes, storage vector, phone confirmations) were aligned in the local file to the **hosted** values so the push changes nothing else. The built-in email send limit is not managed by the file; set it in the dashboard (section 2, step 5).
+## 3. Connect Brevo to Supabase (step by step, owner)
+1. Go to brevo.com and create a **free** account (no card needed for the free plan; do not upgrade).
+2. In Brevo open **Senders, Domains & Dedicated IPs, Senders**, click **Add a sender**, enter the name `Ourviyo` and the email address you want codes to come from, then click the verification link Brevo emails to that address.
+3. In Brevo open **SMTP & API, SMTP**. Note the **Login** shown (an address ending in `@smtp-brevo.com`) and click **Generate a new SMTP key**; copy the key (you will paste it once, in step 4).
+4. In the Supabase dashboard open project **ourviyo-dev**, **Authentication, Emails, SMTP Settings** (older layout: Project Settings, Authentication, SMTP). Turn on **Enable custom SMTP** and fill: Sender email = the address verified in step 2; Sender name = `Ourviyo`; Host = `smtp-relay.brevo.com`; Port = `587`; Username = the Brevo Login from step 3; **Password = the SMTP key**. Save. (Do not paste the key anywhere else.)
+5. In **Authentication, Rate Limits** leave the defaults (30 emails per hour is enough for a dozen people). Do not turn off any protection.
+6. Tell me "SMTP done" and approve section 2. I will then verify the diff; you run the push command.
 
-**Procedure after approval:** (1) complete section 2 so the sender works; (2) `supabase config diff --remote=<ref>` must again show exactly the table above; (3) the owner runs `supabase config push --remote=<ref>`; (4) diff again must be empty; (5) run section 3. To roll back: restore the previous values in the file from Git history and push the reverse diff the same way.
+## 4. Delivery test (owner, after sections 2 and 3)
+Open the app, request a code to each of: your Gmail, an Outlook or Hotmail address, an iCloud or Yahoo address, and (with their permission) each tester. For each, record: seconds to arrive, inbox versus spam, and in "Show original" the lines `spf=`, `dkim=`, `dmarc=`. **Pass:** every code lands in the inbox on all three provider types within 60 seconds with DKIM or DMARC pass. Write the results below before inviting testers.
 
-**Security review notes (2026-12-01):** (1) `additional_redirect_urls` is deliberately left empty: the code-only flow needs no redirect, and any app can claim a custom URL scheme, so a wildcard would only help an attacker who triggered one of the other default templates (recovery, email change, invite), which still contain links. Those flows are unused; do not enable them without making their templates code-only. (2) The 30-emails-per-hour project limit is shared: anyone who can request codes for random addresses can exhaust it and block every beta user for an hour, and harm sender reputation; acceptable for a private invite-only beta, a Phase 7 gate before public launch. (3) A secret key wrongly placed in `EXPO_PUBLIC_*` would be refused at runtime but still bundled by a build: add a build-time check (EAS or `app.config`) before the first store build.
+Results: _not yet run_.
 
-## 5. Abuse protection status
-Per-IP and per-email limits come from Supabase defaults (OTP verification per IP, email per hour). Account creation is open to anyone who can receive email: acceptable for a 12-person invite-only beta whose circles need invite codes, but **captcha and stricter limits are a Phase 7 gate before any public launch**.
+## 5. Abuse and operational notes (from the security review)
+- The 30-emails-per-hour project limit is shared: anyone who can request codes for random addresses can exhaust it and block every tester for an hour, and can harm sender reputation. Acceptable for a private invite-only beta; **captcha and stricter limits are a Phase 7 gate before any public launch.**
+- 6 digits with a 10-minute expiry and Supabase's per-IP verification limits is acceptable for the beta; many-IP guessing is a Phase 7 concern.
+- A secret key wrongly placed in `EXPO_PUBLIC_*` is refused at runtime but would still be bundled by a build: add a build-time check before the first store build.

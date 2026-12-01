@@ -8,8 +8,8 @@ Legend: **AUTO** automated unit test (Node), **SQL** database test through pgTAP
 | Session storage: 20 KB values, unicode, replacement, interrupted writes, crash before AND after the meta switch, overlapping reads/writes with slow storage, concurrent writers, missing chunk, corrupt meta, failing delete on logout, cleanup | AUTO | `tests/chunked-store.test.ts` | PASS |
 | Auth state machine and route protection table (first launch, returning, incomplete onboarding, revoked session, logout, offline startup, late events) | AUTO | `tests/session.test.ts` | PASS |
 | Email validation, OTP sanitising, error mapping (wrong/expired, rate limit, network, no account-existence leaks), env validation (service-role key refused), time-zone detection fallback, onboarding validation | AUTO | `tests/auth-logic.test.ts` | PASS |
-| Migration 8: onboarding, age declaration, cooldown boundaries, audit, recovery, frozen-window preservation, access isolation | SQL | `supabase/tests/database/170_onboarding.test.sql` | PASS in rolled-back rehearsal (420 of 420 with the regression suite); **not deployed** until Phase 1C closes |
-| Existing backend regression | SQL | 000-160 (404) | PASS (live); re-run required after migration 8 deploy |
+| Migration 8: onboarding, age declaration, cooldown boundaries, audit, recovery, frozen-window preservation, access isolation | SQL | `supabase/tests/database/170_onboarding.test.sql` | PASS: rehearsal 420 of 420; **deployed 2026-12-01**; live 449 of 449 (420 combined + 29 for test 010) |
+| Existing backend regression | SQL | 000-160 (404) | PASS (live, after migration 8; owner-run independent runner confirmed 404 of 404 before it) |
 | Both platform JavaScript bundles compile (Hermes) | AUTO | `npx expo export` | PASS |
 | Real sign-in, `auth.uid()` through PostgREST for onboarding, profile isolation, circle RPCs, cleanup | API | `scripts/integration/run.mjs` (owner-run, needs the service key at a hidden prompt) | **NOT RUN** |
 | Email OTP delivery to Gmail, Outlook, others | DEVICE/manual | `docs/EMAIL_SETUP.md` section 3 | **NOT RUN** (needs SMTP) |
