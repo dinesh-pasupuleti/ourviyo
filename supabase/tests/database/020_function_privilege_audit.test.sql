@@ -76,6 +76,11 @@ insert into zz_allowed_execute values ('public.get_circle_members(uuid)'::regpro
 insert into zz_allowed_execute values ('public.rename_circle(uuid,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_circle_members(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_rename_circle(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.account_is_active(uuid)'::regprocedure, 'authenticated');
+
+-- Migration 12 (account deletion)
+insert into zz_allowed_execute values ('public.get_deletion_status()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_deletion_status()'::regprocedure, 'authenticated');
 
 -- Migration 11 (ownership transfer requests)
 insert into zz_allowed_execute values ('public.request_ownership_transfer(uuid,uuid)'::regprocedure, 'authenticated');

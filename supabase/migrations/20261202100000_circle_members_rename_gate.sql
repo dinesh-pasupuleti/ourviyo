@@ -10,7 +10,24 @@
 set local role postgres;
 
 alter table public.circles
-  add constraint circles_name_safe check (pg_catalog.btrim(name) <> '' and name !~ '[[:cntrl:]\u200B-\u200F\u202A-\u202E\u2066-\u2069]');
+  add constraint circles_name_safe check (pg_catalog.btrim(name) <> '' and name !~ '[[:cntrl:]\u0080-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]');
+
+-- Display names: the migration-8 constraint is replaced by the stronger character rule (C1 controls, Arabic letter mark,
+-- line and paragraph separators and the zero-width no-break space are now refused too). Existing data was checked first.
+alter table public.profiles drop constraint profiles_display_name_safe;
+alter table public.profiles
+  add constraint profiles_display_name_safe check (pg_catalog.btrim(display_name) <> '' and display_name !~ '[[:cntrl:]\u0080-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]');
+
+-- A member whose account deletion was requested must not stay visible to co-members through the table policy either.
+create function private.account_is_active(p_user uuid) returns boolean
+language sql stable security definer set search_path = ''
+as $$ select exists (select 1 from public.profiles p where p.id = p_user and p.deletion_requested_at is null) $$;
+revoke all on function private.account_is_active(uuid) from public, anon, authenticated, service_role;
+grant execute on function private.account_is_active(uuid) to authenticated;
+drop policy memberships_read on public.circle_memberships;
+create policy memberships_read on public.circle_memberships for select to authenticated
+  using (user_id = (select auth.uid())
+         or (left_at is null and (select private.is_circle_member(circle_id)) and (select private.account_is_active(user_id))));
 
 -- ===== member list ====================================================================================================
 create function private.get_circle_members_core(p_uid uuid, p_circle uuid)
@@ -55,7 +72,7 @@ begin
                                   and m.role = 'owner' and m.left_at is null) then
     raise exception 'not_authorized' using errcode = '42501';
   end if;
-  if pg_catalog.char_length(v_name) not between 1 and 60 or v_name ~ '[[:cntrl:]\u200B-\u200F\u202A-\u202E\u2066-\u2069]' then
+  if pg_catalog.char_length(v_name) not between 1 and 60 or v_name ~ '[[:cntrl:]\u0080-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]' then
     raise exception 'invalid_name' using errcode = '22023';
   end if;
   update public.circles c set name = v_name where c.id = p_circle;
@@ -88,7 +105,7 @@ begin
   if v_profile.onboarded_at is null then raise exception 'not_onboarded' using errcode = 'P0001'; end if;   -- 18+ declared and profile complete
   select * into v_cfg from public.app_config;
   if not found then raise exception 'config_missing' using errcode = 'P0001'; end if;
-  if pg_catalog.char_length(v_name) not between 1 and 60 or v_name ~ '[[:cntrl:]\u200B-\u200F\u202A-\u202E\u2066-\u2069]' then raise exception 'invalid_name' using errcode = '22023'; end if;
+  if pg_catalog.char_length(v_name) not between 1 and 60 or v_name ~ '[[:cntrl:]\u0080-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]' then raise exception 'invalid_name' using errcode = '22023'; end if;
   v_limit := coalesce(p_photo_limit, v_cfg.default_photo_limit);
   if not (v_cfg.photo_limit_options @> array[v_limit]) then raise exception 'invalid_photo_limit' using errcode = '22023'; end if;
   if private.count_user_circles(v_uid) >= v_cfg.max_circles_per_user then

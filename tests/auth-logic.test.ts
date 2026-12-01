@@ -80,5 +80,5 @@ test('onboarding validation mirrors the server rules', () => {
   assert.ok(validateOnboarding({ displayName: 'x'.repeat(51), timeZone: 'UTC', ageConfirmed: true }, ok).displayName);
   assert.ok(validateOnboarding({ displayName: 'ok', timeZone: 'GMT+1', ageConfirmed: true }, ok).timeZone);
   assert.deepEqual(validateOnboarding({ displayName: 'x'.repeat(50), timeZone: 'UTC', ageConfirmed: true }, ok), {});
-  for (const bad of ['a\u202Eb', 'zero\u200Bwidth', 'tab\there', 'nul\u0000']) assert.ok(validateOnboarding({ displayName: bad, timeZone: 'UTC', ageConfirmed: true }, ok).displayName, JSON.stringify(bad));
+  for (const bad of ['a\u202Eb', 'zero\u200Bwidth', 'tab\there', 'nul\u0000', 'x\u061Cy', 'line\u2028sep', 'bom\uFEFF', 'c1\u0085']) assert.ok(validateOnboarding({ displayName: bad, timeZone: 'UTC', ageConfirmed: true }, ok).displayName, JSON.stringify(bad));
 });

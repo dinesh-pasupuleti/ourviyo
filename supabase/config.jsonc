@@ -352,11 +352,11 @@
     // },
 
     // Multi-factor-authentication is available to Supabase Pro plan.
-    // OTP-only enforcement (docs/AUTH_PASSWORD_PATH.md): rejects password token issuance. Declared DISABLED here; it is
-    // enabled only by the separately approved hosted change (flip "enabled" to true, diff, push).
+    // OTP-only enforcement (docs/AUTH_PASSWORD_PATH.md): rejects password token issuance. ENABLED 2026-12-02 (owner-approved).
+    // Rollback: set "enabled" to false, run `supabase config diff`, then `supabase config push` (sign-in recovers immediately).
     "hook": {
       "custom_access_token": {
-        "enabled": false,
+        "enabled": true,
         "uri": "pg-functions://postgres/private/custom_access_token_hook"
       }
     },

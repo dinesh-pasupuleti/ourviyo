@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(44);
+select plan(48);
 
 create function pg_temp.zm_u(n int) returns uuid language sql immutable
   as $$ select ('00000000-0000-4000-8000-00000013' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -90,5 +90,13 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
             and (p.proconfig is null or not (p.proconfig @> array['search_path=""']))), 0::bigint, '43 and pin an empty search_path');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef), 0::bigint, '44 no security definer function exists in public');
 
+-- review follow-ups: deleting members are hidden from co-members' TABLE reads too; stronger name rule
+update public.circles set deleted_at = null where id = pg_temp.zm_id('c')::uuid;
+update public.profiles set deletion_requested_at = now() where id = pg_temp.zm_u(5);
+select is(pg_temp.zm_as(2, format($$select count(*)::text from public.circle_memberships where circle_id = %L::uuid and user_id = %L$$, pg_temp.zm_id('c'), pg_temp.zm_u(5))), '0', '45 a co-member cannot read the membership row of a member whose deletion was requested');
+select is(pg_temp.zm_as(5, format($$select count(*)::text from public.circle_memberships where circle_id = %L::uuid and user_id = %L$$, pg_temp.zm_id('c'), pg_temp.zm_u(5))), '2', '46 but that member still reads their own rows (current and history)');
+update public.profiles set deletion_requested_at = null where id = pg_temp.zm_u(5);
+select is(pg_temp.zm_as(2, format($$select count(*)::text from public.circle_memberships where circle_id = %L::uuid and user_id = %L$$, pg_temp.zm_id('c'), pg_temp.zm_u(5))), '1', '47 an active member remains visible to co-members');
+select is((select bool_and(pg_catalog.btrim('a') <> '' and ('x' || ch || 'y') ~ '[[:cntrl:]\u0080-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]') from (values (chr(133)), (chr(1564)), (chr(8232)), (chr(8233)), (chr(65279)), (chr(8203))) v(ch)), true, '48 the strengthened name rule matches C1 controls, ALM, line and paragraph separators, BOM and zero-width space');
 select * from finish();
 rollback;

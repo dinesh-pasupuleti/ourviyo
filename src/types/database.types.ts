@@ -30,7 +30,9 @@ export type Database = {
           signed_url_ttl_seconds: number
           stale_notification_hours: number
           timezone_change_cooldown_hours: number
+          transfer_request_ttl_days: number
         }
+        ComputedFields: never
         Insert: {
           caption_max_chars?: number
           default_photo_limit?: number
@@ -46,6 +48,7 @@ export type Database = {
           signed_url_ttl_seconds?: number
           stale_notification_hours?: number
           timezone_change_cooldown_hours?: number
+          transfer_request_ttl_days?: number
         }
         Update: {
           caption_max_chars?: number
@@ -62,6 +65,7 @@ export type Database = {
           signed_url_ttl_seconds?: number
           stale_notification_hours?: number
           timezone_change_cooldown_hours?: number
+          transfer_request_ttl_days?: number
         }
         Relationships: []
       }
@@ -76,6 +80,7 @@ export type Database = {
           story_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           claimed_at?: string | null
@@ -125,6 +130,7 @@ export type Database = {
           secret_hash: string
           used_count: number
         }
+        ComputedFields: never
         Insert: {
           circle_id: string
           created_at?: string
@@ -175,6 +181,7 @@ export type Database = {
           role: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           circle_id: string
           first_eligible_date: string
@@ -220,6 +227,7 @@ export type Database = {
           photo_limit: number
           set_by: string | null
         }
+        ComputedFields: never
         Insert: {
           circle_id: string
           created_at?: string
@@ -261,6 +269,7 @@ export type Database = {
           name: string
           owner_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           current_photo_limit: number
@@ -295,6 +304,7 @@ export type Database = {
           local_date: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           circle_id: string
           local_date: string
@@ -345,6 +355,7 @@ export type Database = {
           user_id: string
           width: number | null
         }
+        ComputedFields: never
         Insert: {
           caption?: string | null
           captured_at?: string | null
@@ -435,6 +446,7 @@ export type Database = {
           photo_limit: number
           status: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           circle_id: string
@@ -485,6 +497,7 @@ export type Database = {
           status: string
           subject_id: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           created_at?: string
@@ -516,6 +529,7 @@ export type Database = {
           succeeded: boolean
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           attempted_at?: string
           id?: never
@@ -546,6 +560,7 @@ export type Database = {
           ok: boolean | null
           started_at: string
         }
+        ComputedFields: never
         Insert: {
           finished_at?: string | null
           id?: never
@@ -571,6 +586,7 @@ export type Database = {
           tz: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           closes_at: string
           has_window: boolean
@@ -612,6 +628,7 @@ export type Database = {
           quiet_hours_start: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           capture_reminders_enabled?: boolean
           highlight_ready_enabled?: boolean
@@ -636,6 +653,62 @@ export type Database = {
           },
         ]
       }
+      ownership_transfer_requests: {
+        Row: {
+          circle_id: string
+          created_at: string
+          expires_at: string
+          from_user_id: string
+          id: string
+          resolved_at: string | null
+          status: string
+          to_user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          circle_id: string
+          created_at?: string
+          expires_at: string
+          from_user_id: string
+          id?: string
+          resolved_at?: string | null
+          status?: string
+          to_user_id: string
+        }
+        Update: {
+          circle_id?: string
+          created_at?: string
+          expires_at?: string
+          from_user_id?: string
+          id?: string
+          resolved_at?: string | null
+          status?: string
+          to_user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ownership_transfer_requests_circle_id_fkey"
+            columns: ["circle_id"]
+            isOneToOne: false
+            referencedRelation: "circles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ownership_transfer_requests_from_user_id_fkey"
+            columns: ["from_user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ownership_transfer_requests_to_user_id_fkey"
+            columns: ["to_user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           age_confirmed_at: string | null
@@ -648,6 +721,7 @@ export type Database = {
           timezone: string
           timezone_changed_at: string | null
         }
+        ComputedFields: never
         Insert: {
           age_confirmed_at?: string | null
           avatar_path?: string | null
@@ -679,6 +753,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           platform: string
           token: string
@@ -710,6 +785,7 @@ export type Database = {
           next_attempt_at: string
           path: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           bucket?: string
@@ -732,15 +808,16 @@ export type Database = {
         Row: {
           created_at: string
           generator_version: string
-          manifest: Json
+          manifest: NonNullable<Json>
           manifest_version: number
           revision: number
           story_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           generator_version: string
-          manifest: Json
+          manifest: NonNullable<Json>
           manifest_version: number
           revision: number
           story_id: string
@@ -748,7 +825,7 @@ export type Database = {
         Update: {
           created_at?: string
           generator_version?: string
-          manifest?: Json
+          manifest?: NonNullable<Json>
           manifest_version?: number
           revision?: number
           story_id?: string
@@ -772,6 +849,7 @@ export type Database = {
           story_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           notified_at?: string | null
@@ -814,6 +892,7 @@ export type Database = {
           reason: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           changed_at?: string
           id?: never
@@ -845,6 +924,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      accept_ownership_transfer: {
+        Args: { p_request: string }
+        Returns: string
+      }
       begin_submission: {
         Args: { p_circle: string; p_replaces?: string; p_request: string }
         Returns: {
@@ -855,6 +938,10 @@ export type Database = {
           status: string
           thumb_path: string
         }[]
+      }
+      cancel_ownership_transfer: {
+        Args: { p_circle: string }
+        Returns: undefined
       }
       cancel_pending_limit: { Args: { p_circle: string }; Returns: number }
       commit_submission: {
@@ -883,21 +970,66 @@ export type Database = {
         Args: { p_circle: string; p_max_uses?: number; p_ttl_hours?: number }
         Returns: string
       }
+      decline_ownership_transfer: {
+        Args: { p_request: string }
+        Returns: undefined
+      }
       delete_circle: {
         Args: { p_circle: string; p_confirm_name: string }
         Returns: undefined
       }
       delete_contribution: { Args: { p_post: string }; Returns: undefined }
+      get_circle_members: {
+        Args: { p_circle: string }
+        Returns: {
+          avatar_path: string
+          display_name: string
+          joined_at: string
+          role: string
+          user_id: string
+        }[]
+      }
+      get_circle_transfer_request: {
+        Args: { p_circle: string }
+        Returns: {
+          expires_at: string
+          from_display_name: string
+          from_user_id: string
+          i_am_recipient: boolean
+          request_id: string
+          to_display_name: string
+          to_user_id: string
+        }[]
+      }
       get_contributor_profiles: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           avatar_path: string
           display_name: string
           id: string
         }[]
       }
+      get_deletion_status: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          attempts: number
+          cleanup_rows: number
+          job_status: string
+          requested_at: string
+        }[]
+      }
+      get_incoming_transfer_requests: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          circle_id: string
+          circle_name: string
+          expires_at: string
+          from_display_name: string
+          request_id: string
+        }[]
+      }
       get_submission_options: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           circle_id: string
           closes_at: string
@@ -910,7 +1042,7 @@ export type Database = {
         }[]
       }
       leave_circle: { Args: { p_circle: string }; Returns: undefined }
-      max_story_photos: { Args: never; Returns: number }
+      max_story_photos: { Args: Record<PropertyKey, never>; Returns: number }
       redeem_invite: {
         Args: { p_code: string }
         Returns: {
@@ -923,17 +1055,24 @@ export type Database = {
         Returns: undefined
       }
       remove_submission: { Args: { p_post: string }; Returns: undefined }
-      request_account_deletion: { Args: never; Returns: undefined }
+      rename_circle: {
+        Args: { p_circle: string; p_name: string }
+        Returns: undefined
+      }
+      request_account_deletion: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      request_ownership_transfer: {
+        Args: { p_circle: string; p_to: string }
+        Returns: string
+      }
       revoke_invite: { Args: { p_invite: string }; Returns: undefined }
       set_photo_limit: {
         Args: { p_circle: string; p_limit: number }
         Returns: string
       }
       set_timezone: { Args: { p_time_zone: string }; Returns: string }
-      transfer_ownership: {
-        Args: { p_circle: string; p_new_owner: string }
-        Returns: undefined
-      }
     }
     Enums: {
       [_ in never]: never

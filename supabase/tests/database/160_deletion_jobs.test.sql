@@ -71,12 +71,12 @@ select is((select count(*) from public.storage_cleanup_queue where path like pg_
 
 -- ===== account deletion ====================================================================================================
 insert into auth.sessions (id, user_id) values (gen_random_uuid(), pg_temp.zd_u(2)), (gen_random_uuid(), pg_temp.zd_u(2));
-select is(pg_temp.zd_try(format($$select private.request_account_deletion_core(%L, null)::text$$, pg_temp.zd_u(1))), 'ERR P0001 owns_circles', '7 an owner must transfer or delete their circles first');
-select is(pg_temp.zd_try(format($$select private.request_account_deletion_core(%L, null)::text$$, pg_temp.zd_u(2))), '', '8 a member may request deletion');
+select is(pg_temp.zd_try(format($$select private.request_account_deletion_core(%L, null, clock_timestamp())::text$$, pg_temp.zd_u(1))), 'ERR P0001 owns_circles', '7 an owner must transfer or delete their circles first');
+select is(pg_temp.zd_try(format($$select private.request_account_deletion_core(%L, null, clock_timestamp())::text$$, pg_temp.zd_u(2))), '', '8 a member may request deletion');
 select is((select (deletion_requested_at is not null, (select count(*) from auth.sessions where user_id = pg_temp.zd_u(2)),
                    (select count(*) from public.deletion_jobs where kind = 'account' and subject_id = pg_temp.zd_u(2) and status = 'pending'))::text
              from public.profiles where id = pg_temp.zd_u(2)), '(t,0,1)', '9 deletion flagged, sessions revoked, one pending job');
-select is(pg_temp.zd_try(format($$select private.request_account_deletion_core(%L, null)::text$$, pg_temp.zd_u(2))), 'ERR 42501 not_authorized', '10 a second request is refused (access already ended)');
+select is(pg_temp.zd_try(format($$select private.request_account_deletion_core(%L, null, clock_timestamp())::text$$, pg_temp.zd_u(2))), 'ERR 42501 not_authorized', '10 a second request is refused (access already ended)');
 select is(pg_temp.zd_try(format($$select private.begin_submission_core(%L, '2026-06-15 12:00:00+00', %L, gen_random_uuid(), null)$$, pg_temp.zd_u(2), pg_temp.zd_k())), 'ERR 42501 not_authorized', '11 immediately: no more submissions for that account');
 select is(pg_temp.zd_as(2, $$select count(*)::text from public.daily_posts where user_id = auth.uid()$$), '0', '12 immediately: their posts are unreachable even to them');
 select is(private.process_deletion_jobs(5, '2027-01-01 00:00:00+00'), 1, '13 the worker completes the account job');
@@ -112,6 +112,7 @@ update public.deletion_jobs set attempts = 5 where subject_id = pg_temp.zd_u(3);
 select is(private.process_deletion_jobs(5, '2027-03-30 00:00:00+00'), 0, '31 after five attempts it is left for an operator');
 
 -- ===== scheduler tick, retention, cron =============================================================================================
+delete from public.deletion_jobs where status = 'failed' and attempts >= 5;   -- the job stuck in test 31 would (correctly) make the heartbeat not ok; see 210 test 38
 select is((private.scheduler_tick('2026-06-14 10:00:00+00') ->> 'ok')::boolean, true, '32 a tick runs every step and reports ok');
 select is((select count(*) from public.job_runs where job = 'tick' and ok), 1::bigint, '33 and writes a heartbeat row');
 select is(private.cleanup_job_history('2026-07-01 00:00:00+00') >= 0, true, '34 retention runs');
@@ -136,7 +137,7 @@ update public.profiles set onboarded_at = now(), age_confirmed_at = now() where 
 create temp table zd_c as select pg_temp.zd_as(4, $$select public.create_circle('Mine')::text$$) as id;
 select is(pg_temp.zd_as(4, format($$select public.delete_circle(%L::uuid, 'wrong')::text$$, (select id from zd_c))) || ' / '
           || pg_temp.zd_as(4, format($$select public.delete_circle(%L::uuid, 'Mine')::text$$, (select id from zd_c))), 'ERR 22023 confirmation_mismatch / null', '39 delete_circle through the public RPC needs the exact name');
-select is(pg_temp.zd_as(4, $$select public.request_account_deletion()::text$$) || ' / ' || pg_temp.zd_as(4, $$select public.request_account_deletion()::text$$), 'null / ERR 42501 not_authorized', '40 request_account_deletion through the public RPC (owner of a deleted circle may request)');
+select is(pg_temp.zd_as(4, $$select public.request_account_deletion()::text$$) || ' / ' || pg_temp.zd_as(4, $$select public.request_account_deletion()::text$$), 'ERR P0001 reauth_required / ERR P0001 reauth_required', '40 request_account_deletion through the public RPC fails closed without a recent session (the positive path is tested in 210)');
 
 select * from finish();
 rollback;
