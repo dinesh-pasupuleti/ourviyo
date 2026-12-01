@@ -13,6 +13,12 @@ How it works (no extra dependency, no password: it uses the already-authorized `
   * Racers impersonate a user with request.jwt.claims + `set local role authenticated` and call the public RPCs.
   * Setup and cleanup are plain requests. Cleanup deletes only rows owned by users whose email matches
     zz-conc-*@example.invalid, refuses to delete more than 40 users, and restores app_config. It runs in `finally`.
+  * Scenarios 13-16 (cleanup consumer, migration 17) call the private claim/complete/fail functions directly as the connection
+    role (no impersonation) on synthetic queue rows whose paths use the date 2099-07-07 and whose next_attempt_at is in 2099;
+    every call passes an as-of time in 2099, so the REAL scheduled worker (which uses the real clock) can never claim them.
+    Their cleanup deletes only rows matching that exact path pattern (and, in a normal run, only the ids this run created),
+    refuses to delete more than 500, and also runs in --cleanup-only. Scenario 16 runs entirely inside ONE transaction so the
+    dead rows it creates are never visible to the live tick.
 The project reference is read from supabase/.temp/project-ref at run time and is never printed or committed.
 """
 import argparse, concurrent.futures as cf, json, os, re, subprocess, sys, tempfile, time, uuid as uuidlib
@@ -94,7 +100,8 @@ def setup_users(count):
     must(f"update public.profiles set onboarded_at = now(), age_confirmed_at = now() where id in (select id from auth.users where email like '{EMAIL_LIKE}');")
 
 
-def cleanup(saved_cfg):
+def cleanup(saved_cfg, only_created=True):
+    q_cleanup(only_created)   # synthetic queue rows (path date 2099-07-07) first; guarded and capped
     must(f"""do $c$ declare n int; begin
       select count(*) into n from auth.users where email like '{EMAIL_LIKE}';
       if n > 40 then raise exception 'cleanup refused: % synthetic users', n; end if;
@@ -329,9 +336,200 @@ def s_transfer_race():
     return ok, f"results={[x[:34] for x in res]} status={r['status']} owners={r['owners']} owner_ok={r['owner_id'] == expected_owner} bad={bad}"
 
 
+# ----- cleanup-consumer scenarios (migration 17) -----------------------------------------------------------
+QPATH = r"^[0-9a-f-]{36}/2099-07-07/[0-9a-f-]{36}/[0-9a-f-]{36}/(display|thumb)\.webp$"
+QDUE = "2099-01-01 00:00:00+00"      # next_attempt_at of every synthetic row: never due for the real clock
+T0 = "2099-01-02 00:00:00+00"        # base as-of time passed to every claim
+_qids = set()
+
+
+def q_rows(n):
+    """Insert n synthetic queue rows (valid immutable path pattern, random UUIDs, due only in 2099). Returns ids."""
+    r = must(f"""with i as (insert into public.storage_cleanup_queue (bucket, path, next_attempt_at)
+                   select 'photos', gen_random_uuid() || '/2099-07-07/' || gen_random_uuid() || '/' || gen_random_uuid() || '/display.webp', '{QDUE}'
+                     from generate_series(1, {n}) returning id)
+                 select string_agg(id::text, ',' order by id) as ids from i;""")[0]["ids"]
+    ids = [int(x) for x in r.split(",")]
+    _qids.update(ids)
+    return ids
+
+
+def q_cleanup(only_created=True):
+    ids = "" if not only_created else f"and q.id = any (array[{','.join(str(i) for i in sorted(_qids)) or '0'}]::bigint[])"
+    must(f"""do $c$ declare n int; begin
+      select count(*) into n from public.storage_cleanup_queue q where q.bucket = 'photos' and q.path ~ '{QPATH}' {ids};
+      if n > 500 then raise exception 'queue cleanup refused: % rows', n; end if;
+      delete from public.storage_cleanup_queue q where q.bucket = 'photos' and q.path ~ '{QPATH}' {ids};
+    end $c$;""")
+    _qids.clear()
+
+
+def q_leftovers():
+    return must(f"select count(*) as n from public.storage_cleanup_queue where bucket = 'photos' and path ~ '{QPATH}'", readonly=True)[0]["n"]
+
+
+def race_raw(exprs):
+    """Like race(), but each racer runs as the connection role (no impersonation): a list of SELECT expressions."""
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    with cf.ThreadPoolExecutor(max_workers=len(exprs)) as ex:
+        futs = [ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nselect ({e}) as res, pg_sleep({HOLD});") for e in exprs]
+        res = [f.result() for f in futs]
+    return [("ERR " + err) if err else str(rows[0]["res"]) for rows, err in res]
+
+
+def claim_expr(as_of, limit=50):
+    return (f"select count(distinct c.claim_id)::text || '|' || coalesce(string_agg(c.id::text, ',' order by c.id), '') "
+            f"from private.claim_cleanup_core('{as_of}'::timestamptz, {limit}) c")
+
+
+def parse_claim(res):
+    if res.startswith("ERR"):
+        return None, set()
+    n, ids = res.split("|", 1)
+    return int(n), {int(x) for x in ids.split(",") if x}
+
+
+def qstate(ids):
+    return must(f"select id, attempts, claim_id::text as claim, claimed_until::text as lease, last_error_class as err, dead_at is not null as dead "
+                f"from public.storage_cleanup_queue where id = any (array[{','.join(str(i) for i in ids)}]::bigint[]) order by id", readonly=True)
+
+
+def s_claim_skip_locked():
+    """13: two sessions claim the same 20 due rows at the same instant. Limit 10 each: disjoint, 10 + 10, union = all, one
+    claim id per session, every row attempts=1. Then limit 50 each: still disjoint with union = all (the winner may take all)."""
+    ids = q_rows(20)
+    allset = set(ids)
+    a, b = race_raw([claim_expr(T0, 10), claim_expr(T0, 10)])
+    (na, sa), (nb, sb) = parse_claim(a), parse_claim(b)
+    st = qstate(ids)
+    claims = {r["claim"] for r in st}
+    ok1 = (na == 1 and nb == 1 and not (sa & sb) and len(sa) == 10 and len(sb) == 10 and (sa | sb) == allset
+           and len(claims) == 2 and all(r["attempts"] == 1 and r["claim"] for r in st))
+    d1 = f"limit10: sizes={len(sa)}/{len(sb)} overlap={len(sa & sb)} union_ok={(sa | sb) == allset} claim_ids={len(claims)} raw={[a[:30], b[:30]] if not ok1 else 'ok'}"
+    must(f"update public.storage_cleanup_queue set claim_id = null, claimed_until = null, attempts = 0 where id = any (array[{','.join(map(str, ids))}]::bigint[]);")
+    a, b = race_raw([claim_expr(T0, 50), claim_expr(T0, 50)])
+    (na, sa), (nb, sb) = parse_claim(a), parse_claim(b)
+    st = qstate(ids)
+    ok2 = (not (sa & sb) and (sa | sb) == allset and all(r["attempts"] == 1 for r in st) and (na or 0) + (nb or 0) in (1, 2))
+    d2 = f"limit50: sizes={len(sa)}/{len(sb)} overlap={len(sa & sb)} union_ok={(sa | sb) == allset} attempts_all_1={all(r['attempts'] == 1 for r in st)}"
+    return ok1 and ok2, d1 + " | " + d2
+
+
+def s_lease_fencing():
+    """14: W1 claims; W2 cannot claim inside the lease; after expiry (as-of +6 min) W2 re-claims; W1's stale complete and
+    fail (old claim id) change nothing; then a stale complete, a stale fail and W2's complete race: 0, 'stale', 3."""
+    ids = q_rows(3)
+    arr = f"array[{','.join(map(str, ids))}]::bigint[]"
+    n1, s1 = parse_claim(must(f"select ({claim_expr(T0)}) as res")[0]["res"])
+    c1 = {r["claim"] for r in qstate(ids)}
+    n_in, s_in = parse_claim(must(f"select ({claim_expr('2099-01-02 00:04:00+00')}) as res")[0]["res"])
+    n2, s2 = parse_claim(must(f"select ({claim_expr('2099-01-02 00:06:00+00')}) as res")[0]["res"])
+    st2 = qstate(ids)
+    c2 = {r["claim"] for r in st2}
+    old = next(iter(c1))
+    stale_c = must(f"select private.api_complete_cleanup('{old}'::uuid, {arr}) as res")[0]["res"]
+    stale_f = must(f"select private.fail_cleanup_core('{T0}'::timestamptz, '{old}'::uuid, {ids[0]}, 'timeout') as res")[0]["res"]
+    st3 = qstate(ids)
+    unchanged = [(r["claim"], r["attempts"], r["err"], r["lease"]) for r in st3] == [(r["claim"], r["attempts"], r["err"], r["lease"]) for r in st2]
+    new = next(iter(c2))
+    res = race_raw([f"select private.api_complete_cleanup('{old}'::uuid, {arr})::text",
+                    f"select private.fail_cleanup_core('{T0}'::timestamptz, '{old}'::uuid, {ids[1]}, 'timeout')",
+                    f"select private.api_complete_cleanup('{new}'::uuid, {arr})::text"])
+    left = must(f"select count(*) as n from public.storage_cleanup_queue where id = any ({arr})", readonly=True)[0]["n"]
+    ok = (n1 == 1 and s1 == set(ids) and len(c1) == 1 and n_in == 0 and not s_in and n2 == 1 and s2 == set(ids) and len(c2) == 1 and c1 != c2
+          and all(r["attempts"] == 2 for r in st2) and stale_c == 0 and stale_f == "stale" and unchanged
+          and res == ["0", "stale", "3"] and left == 0)
+    return ok, (f"w1_claimed={len(s1)} in_lease_claim={len(s_in)} w2_reclaimed={len(s2)} attempts={[r['attempts'] for r in st2]} stale_complete={stale_c} "
+                f"stale_fail={stale_f} rows_unchanged={unchanged} race={res} rows_left={left}")
+
+
+def s_complete_vs_fail():
+    """15: complete and fail on the same claim at the same instant, four rounds on fresh rows: exactly one outcome per round,
+    either (complete=1, fail='stale', row gone) or (complete=0, fail='retry', row kept with last_error_class and backoff)."""
+    seen, bad = [], []
+    for i in range(4):
+        (rid,) = q_rows(1)
+        n, s = parse_claim(must(f"select ({claim_expr(T0)}) as res")[0]["res"])
+        claim = qstate([rid])[0]["claim"]
+        pair = [f"select private.api_complete_cleanup('{claim}'::uuid, array[{rid}]::bigint[])::text",
+                f"select private.fail_cleanup_core('{T0}'::timestamptz, '{claim}'::uuid, {rid}, 'storage_error')"]
+        # alternate which racer is submitted first so both orders get a chance to win the row lock
+        res = race_raw(pair) if i % 2 == 0 else race_raw(pair[::-1])[::-1]
+        row = qstate([rid])
+        if res == ["1", "stale"] and not row:
+            seen.append("complete-first")
+        elif (res == ["0", "retry"] and len(row) == 1 and row[0]["claim"] is None and row[0]["err"] == "storage_error"
+              and row[0]["attempts"] == 1 and not row[0]["dead"]):
+            seen.append("fail-first")
+        else:
+            bad.append((res, [dict(r) for r in row]))
+        if n != 1 or s != {rid}:
+            bad.append(("claim", n, s))
+    return not bad, f"outcomes={seen} bad={bad}"
+
+
+def s_dead_letter_requeue():
+    """16 (one transaction, invisible to the live tick): rows claimed 10 times reach attempts=10; the next claim dead-letters
+    them as attempts_exhausted and hands out nothing; a fail at attempts=10 reports 'dead'; an invalid path is dead-lettered as
+    invalid_path on first claim and never handed out; the operator requeue revives only dead rows (attempts 0) and is
+    idempotent; an oversized requeue is refused; everything is deleted again inside the transaction."""
+    sql = f"""
+    create function pg_temp.t16() returns text language plpgsql as $f$
+    declare r text := ''; a bigint; b bigint; c bigint; bad bigint; n integer; x integer; res text; claim uuid; t timestamptz;
+            p text := '/2099-07-07/' || gen_random_uuid() || '/' || gen_random_uuid() || '/display.webp';
+    begin
+      insert into public.storage_cleanup_queue (bucket, path, next_attempt_at) values ('photos', gen_random_uuid() || p, '{QDUE}') returning id into a;
+      insert into public.storage_cleanup_queue (bucket, path, next_attempt_at) values ('photos', gen_random_uuid() || p, '{QDUE}') returning id into b;
+      insert into public.storage_cleanup_queue (bucket, path, next_attempt_at) values ('photos', gen_random_uuid() || p, '{QDUE}') returning id into c;
+      insert into public.storage_cleanup_queue (bucket, path, next_attempt_at) values ('photos', 'not/a/valid/path', '{QDUE}') returning id into bad;
+      -- ten leases that each expire before the next claim: attempts count at CLAIM time
+      for i in 1..10 loop
+        t := '{T0}'::timestamptz + (i * interval '10 minutes');
+        select count(*) into n from private.claim_cleanup_core(t, 50) k where k.id in (a, b, c);
+        if n <> 3 then r := r || 'claim' || i || '_handed=' || n || ' '; end if;
+      end loop;
+      select attempts into x from public.storage_cleanup_queue where id = a;
+      if x <> 10 then r := r || 'attempts_after_10=' || x || ' '; end if;
+      -- invalid path: dead-lettered on its first claim, never handed out
+      if exists (select 1 from public.storage_cleanup_queue where id = bad and (dead_at is null or last_error_class <> 'invalid_path' or attempts <> 0)) then r := r || 'invalid_path_not_dead '; end if;
+      -- a fail at attempts=10 is terminal
+      select q.claim_id into claim from public.storage_cleanup_queue q where q.id = c;
+      res := private.fail_cleanup_core('{T0}'::timestamptz + interval '101 minutes', claim, c, 'storage_error');
+      if res <> 'dead' then r := r || 'fail_at_10=' || res || ' '; end if;
+      -- 11th claim: a and b are dead-lettered (attempts_exhausted), nothing is handed out
+      select count(*) into n from private.claim_cleanup_core('{T0}'::timestamptz + interval '200 minutes', 50) k where k.id in (a, b, c, bad);
+      if n <> 0 then r := r || 'handed_out_after_dead=' || n || ' '; end if;
+      if (select count(*) from public.storage_cleanup_queue q where q.id in (a, b, c) and q.dead_at is not null) <> 3 then r := r || 'not_all_dead '; end if;
+      if (select last_error_class from public.storage_cleanup_queue where id = a) <> 'attempts_exhausted' then r := r || 'class_a '; end if;
+      select count(*) into n from private.claim_cleanup_core('{T0}'::timestamptz + interval '300 minutes', 50) k where k.id in (a, b, c, bad);
+      if n <> 0 then r := r || 'dead_reclaimed=' || n || ' '; end if;
+      -- oversized requeue refused
+      begin
+        perform private.api_requeue_dead_cleanup(array(select g::bigint from generate_series(1, 501) g));
+        r := r || 'oversize_requeue_accepted ';
+      exception when sqlstate '22023' then null; end;
+      -- operator requeue: only dead rows, attempts reset, then claimable again; second call revives nothing
+      n := private.api_requeue_dead_cleanup(array[a, b, bad]);
+      if n <> 3 then r := r || 'requeued=' || n || ' '; end if;
+      if exists (select 1 from public.storage_cleanup_queue where id in (a, b, bad) and (dead_at is not null or attempts <> 0 or claim_id is not null or last_error_class is not null)) then r := r || 'requeue_state '; end if;
+      n := private.api_requeue_dead_cleanup(array[a, b]);
+      if n <> 0 then r := r || 'requeue_not_idempotent=' || n || ' '; end if;
+      select count(*) into n from private.claim_cleanup_core('2099-02-01'::timestamptz, 50) k where k.id in (a, b, bad);
+      if n <> 2 then r := r || 'reclaim_after_requeue=' || n || ' '; end if;      -- a and b; the invalid path dead-letters again
+      if (select attempts from public.storage_cleanup_queue where id = a) <> 1 then r := r || 'attempts_after_requeue '; end if;
+      delete from public.storage_cleanup_queue where id in (a, b, c, bad);
+      return case when r = '' then 'ok' else r end;
+    end $f$;
+    select pg_temp.t16() as res;"""
+    res = must(sql)[0]["res"]
+    return res == "ok", f"in-transaction result={res}; rows left={q_leftovers()}"
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
-                                         s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race)}
+                                         s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
+                                         s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue)}
 
 
 def main():
@@ -344,9 +542,11 @@ def main():
     saved = must("select max_circle_members, max_circles_per_user from public.app_config", readonly=True)[0]
     u0, c0 = leftovers()
     if a.cleanup_only:
-        cleanup(saved)
-        print("cleanup done; leftovers (synthetic users, circles):", leftovers())
+        cleanup(saved, only_created=False)
+        print("cleanup done; leftovers (synthetic users, circles, queue rows):", leftovers(), q_leftovers())
         return 0
+    if q_leftovers() != 0:
+        print(f"refusing to start: {q_leftovers()} synthetic queue rows already exist; run --cleanup-only first"); return 2
     if u0 != 0:
         print(f"refusing to start: {u0} synthetic users already exist; run cleanup first"); return 2
     failed = 0
@@ -370,7 +570,7 @@ def main():
     finally:
         cleanup(saved)
         u, c = leftovers()
-        print(f"cleanup check: synthetic users={u}, circles={c} (circles before: {c0}), config restored to {dict(saved)}")
+        print(f"cleanup check: synthetic users={u}, circles={c} (circles before: {c0}), synthetic queue rows={q_leftovers()}, config restored to {dict(saved)}")
     print("RESULT:", "ALL PASS" if failed == 0 else f"{failed} FAILED")
     return 1 if failed else 0
 
