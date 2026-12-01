@@ -88,4 +88,3 @@ Caller identity only from `auth.uid()`; no client-supplied user for authorizatio
 | 3.5 | Settings: rename, photo limit, delete; leave, remove, transfer | 1.5 |
 | 3.6 | Integration script extension, iOS device checklist, docs, review, commit | 1.5 |
 Android device testing stays a deferred pre-beta release gate (owner decision 2026-12-01).
-
