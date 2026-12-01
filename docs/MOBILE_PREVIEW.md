@@ -34,7 +34,7 @@ A QR code appears. Your Mac and iPhone must be on the **same Wi-Fi**. (If they c
 
 ## What works before SMTP and the hosted change
 - Welcome, email entry and validation, the code-entry screen layout, resend countdown: yes.
-- Receiving a usable code: **no**. Until the hosted change is applied, the hosted code length is 8 and the default email contains a link, not a code. Using the built-in sender, only your own project-team address can receive mail, at about 2 emails per hour.
+- Receiving a usable code: **no, and it cannot be tested with the built-in sender**: Supabase refuses template changes on a free project until custom SMTP is configured, so Brevo must be connected first. Until the hosted change is applied, the hosted code length is 8 and the default email contains a link, not a code. Using the built-in sender, only your own project-team address can receive mail, at about 2 emails per hour.
 - Onboarding, Home and Settings need a signed-in session, so they appear only after real sign-in is possible (sections 2 and 3 of `docs/EMAIL_SETUP.md`).
 
 ## Notes
