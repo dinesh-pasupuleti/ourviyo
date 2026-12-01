@@ -138,7 +138,20 @@ async function cleanup() {
   return { objectsOk: rm.ok, rmCode: rm.code, dbOk: r.status === 0 };
 }
 
-// Authoritative database cross-check (read-only): objects, queue rows and dead rows of the synthetic circles. Ids are validated UUIDs.
+// Authoritative database cross-check (read-only SQL through the CLI's management connection; no private schema is exposed to any
+// client role). A failure is NEVER treated as clean: it is classified, retried a few times (the CLI creates a short-lived login
+// role per call and can be throttled or flake), and reported with a scrubbed reason so the cause is diagnosable.
+const scrubDiag = (t) => String(t ?? '').replaceAll(ref, '<ref>').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<jwt>').replace(/[\w.+-]+@[\w.-]+/g, '<email>').replace(/\s+/g, ' ').trim();
+function runDbQuery(sql) {
+  const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--read-only', sql], { encoding: 'utf8', timeout: 60000 });
+  if (r.error) return { ok: false, reason: `spawn_error:${r.error.code ?? 'unknown'}` };
+  const text = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+  if (r.status !== 0) return { ok: false, reason: `${/429|too many|rate.?limit|throttl/i.test(text) ? 'throttled' : 'exit_' + r.status}: ${scrubDiag(r.stderr || r.stdout).slice(0, 160)}` };
+  const out = `${r.stdout ?? ''}`; const i = out.indexOf('{');
+  if (i < 0) return { ok: false, reason: 'no_json_in_output' };
+  try { return { ok: true, row: JSON.parse(out.slice(i)).rows?.[0] ?? null }; }
+  catch (e) { return { ok: false, reason: `json_parse_error:${scrubDiag(e.message).slice(0, 80)}` }; }
+}
 function dbState(circleIds) {
   if (circleIds.length === 0) return { ok: true, objs: 0, queue: 0, dead: 0, objIds: [], queueIds: [] };
   const arr = `array[${circleIds.map((i) => `'${i}'`).join(',')}]::text[]`;
@@ -147,13 +160,17 @@ function dbState(circleIds) {
     (select count(*) from public.storage_cleanup_queue q where q.dead_at is not null and split_part(q.path, '/', 1) = any(${arr})) as dead,
     (select coalesce(json_agg(right(split_part(o.name, '/', 4), 8)), '[]'::json) from (select name from storage.objects where bucket_id = 'photos' and split_part(name, '/', 1) = any(${arr}) limit 8) o) as obj_ids,
     (select coalesce(json_agg(right(split_part(q.path, '/', 4), 8)), '[]'::json) from (select path from public.storage_cleanup_queue where split_part(path, '/', 1) = any(${arr}) limit 8) q) as queue_ids`;
-  const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--read-only', sql], { encoding: 'utf8' });
-  const out = `${r.stdout ?? ''}`; const i = out.indexOf('{');
-  try {
-    const row = JSON.parse(out.slice(i)).rows?.[0];
-    if (r.status === 0 && row && [row.objs, row.queue, row.dead].every((n) => Number.isInteger(n))) return { ok: true, objs: row.objs, queue: row.queue, dead: row.dead, objIds: row.obj_ids ?? [], queueIds: row.queue_ids ?? [] };
-  } catch { /* fall through */ }
-  return { ok: false, objs: -1, queue: -1, dead: -1, objIds: [], queueIds: [] };
+  let last = { ok: false, reason: 'not_run' };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = runDbQuery(sql);
+    if (res.ok) {
+      const row = res.row;
+      if (row && [row.objs, row.queue, row.dead].every((n) => Number.isInteger(n))) return { ok: true, objs: row.objs, queue: row.queue, dead: row.dead, objIds: Array.isArray(row.obj_ids) ? row.obj_ids : [], queueIds: Array.isArray(row.queue_ids) ? row.queue_ids : [] };
+      last = { ok: false, reason: 'unexpected_row_shape' };
+    } else last = res;
+    if (attempt < 3) spawnSync('sleep', [String(attempt * 3)]);
+  }
+  return { ok: false, objs: -1, queue: -1, dead: -1, objIds: [], queueIds: [], reason: last.reason };
 }
 const tail8 = (p) => p.split('/').slice(-2, -1)[0]?.slice(-8) ?? '?';   // last 8 chars of the post id segment
 
@@ -172,7 +189,7 @@ function report(v) {
   const codes = (m) => [...new Set(m.values())].join('/');
   note(`storage API: checked ${v.checked} paths; present=${v.present.size}${v.present.size ? ` [${[...v.present.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.present)}` : ''}; UNKNOWN=${v.unknown.size}${v.unknown.size ? ` [${[...v.unknown.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.unknown)}` : ''}`);
   note(`directory listings: ${v.dirs} dirs; objects listed=${v.listed.size}${v.listed.size ? ` [${[...v.listed].slice(0, 8).map(tail8).join(',')}]` : ''}; listing calls that failed=${v.listUnknown}${v.listUnknown ? ` (status ${v.listCode})` : ''}`);
-  note(v.db.ok ? `database: storage.objects rows=${v.db.objs}${v.db.objIds.length ? ` [${v.db.objIds.join(',')}]` : ''}; queue rows=${v.db.queue}${v.db.queueIds.length ? ` [${v.db.queueIds.join(',')}]` : ''}; DEAD queue rows=${v.db.dead}` : 'database: cross-check query FAILED (unknown = failure)');
+  note(v.db.ok ? `database: storage.objects rows=${v.db.objs}${v.db.objIds.length ? ` [${v.db.objIds.join(',')}]` : ''}; queue rows=${v.db.queue}${v.db.queueIds.length ? ` [${v.db.queueIds.join(',')}]` : ''}; DEAD queue rows=${v.db.dead}` : `database: cross-check query FAILED (${v.db.reason ?? 'unknown'}) (unknown = failure)`);
 }
 // Poll up to 120 s (every 5 s): the scheduled worker drains queue rows; anything still present is removed again through the Storage API.
 async function verifyGone() {
@@ -190,6 +207,19 @@ async function verifyGone() {
   return { ok: v.clean_, v, rounds, pendingQueue };
 }
 process.on('SIGINT', () => { console.log('\ninterrupted: cleaning up synthetic data...'); cleanup().finally(() => process.exit(130)); });
+
+// Preflight BEFORE anything is created: the authoritative database check must work, otherwise stop now with the reason
+// (a verification mechanism that cannot run can never prove a clean state).
+{
+  let ok = false, why = 'not_run';
+  for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+    const r = runDbQuery("select (select count(*) from storage.objects where bucket_id = 'photos') as objs, (select count(*) from public.storage_cleanup_queue) as queue");
+    ok = r.ok && r.row && Number.isInteger(r.row.objs) && Number.isInteger(r.row.queue); why = r.ok ? (ok ? 'ok' : 'unexpected_row_shape') : r.reason;
+    if (!ok && attempt < 3) await sleep(attempt * 3000);
+  }
+  if (!ok) { console.error(`Preflight failed: the database verification query cannot run (${why}). Nothing was created. Check that the Supabase CLI is logged in (supabase projects list) and retry.`); process.exit(2); }
+  console.log('preflight: database verification query works');
+}
 
 // ---------- the probe ----------
 const uploadStatus = { display: null, thumb: null };
