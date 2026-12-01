@@ -29,6 +29,7 @@ export type Database = {
           reveal_local_time: string
           signed_url_ttl_seconds: number
           stale_notification_hours: number
+          timezone_change_cooldown_hours: number
         }
         Insert: {
           caption_max_chars?: number
@@ -44,6 +45,7 @@ export type Database = {
           reveal_local_time?: string
           signed_url_ttl_seconds?: number
           stale_notification_hours?: number
+          timezone_change_cooldown_hours?: number
         }
         Update: {
           caption_max_chars?: number
@@ -59,6 +61,7 @@ export type Database = {
           reveal_local_time?: string
           signed_url_ttl_seconds?: number
           stale_notification_hours?: number
+          timezone_change_cooldown_hours?: number
         }
         Relationships: []
       }
@@ -635,29 +638,35 @@ export type Database = {
       }
       profiles: {
         Row: {
+          age_confirmed_at: string | null
           avatar_path: string | null
           created_at: string
           deletion_requested_at: string | null
           display_name: string
           id: string
+          onboarded_at: string | null
           timezone: string
           timezone_changed_at: string | null
         }
         Insert: {
+          age_confirmed_at?: string | null
           avatar_path?: string | null
           created_at?: string
           deletion_requested_at?: string | null
           display_name?: string
           id: string
+          onboarded_at?: string | null
           timezone?: string
           timezone_changed_at?: string | null
         }
         Update: {
+          age_confirmed_at?: string | null
           avatar_path?: string | null
           created_at?: string
           deletion_requested_at?: string | null
           display_name?: string
           id?: string
+          onboarded_at?: string | null
           timezone?: string
           timezone_changed_at?: string | null
         }
@@ -802,6 +811,7 @@ export type Database = {
           id: number
           new_tz: string
           old_tz: string
+          reason: string
           user_id: string
         }
         Insert: {
@@ -809,6 +819,7 @@ export type Database = {
           id?: never
           new_tz: string
           old_tz: string
+          reason?: string
           user_id: string
         }
         Update: {
@@ -816,6 +827,7 @@ export type Database = {
           id?: never
           new_tz?: string
           old_tz?: string
+          reason?: string
           user_id?: string
         }
         Relationships: [
@@ -854,6 +866,10 @@ export type Database = {
           p_width: number
         }
         Returns: string
+      }
+      complete_onboarding: {
+        Args: { p_age_confirmed: boolean; p_display_name: string; p_time_zone: string }
+        Returns: undefined
       }
       create_circle: {
         Args: { p_name: string; p_photo_limit?: number }
@@ -909,6 +925,7 @@ export type Database = {
         Args: { p_circle: string; p_limit: number }
         Returns: string
       }
+      set_timezone: { Args: { p_time_zone: string }; Returns: string }
       transfer_ownership: {
         Args: { p_circle: string; p_new_owner: string }
         Returns: undefined

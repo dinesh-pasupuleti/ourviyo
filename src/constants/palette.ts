@@ -1,0 +1,51 @@
+/**
+ * First Light palette (D16 direction approved 2026-12-01): warm cream paper, soft ink, ember accent.
+ * Pure data with no React Native imports so `tests/contrast.test.ts` can validate it under Node.
+ * Rules: `accent` is decorative only (never text); `border` is decorative, `borderStrong` is for inputs.
+ */
+export const Palette = {
+  light: {
+    text: '#2A211C',
+    textSecondary: '#6B5D53',
+    background: '#FBF6EF',
+    backgroundElement: '#FFFCF7',
+    backgroundSelected: '#F1E6D8',
+    border: '#E3D8CA',
+    borderStrong: '#8C7B6C',
+    primary: '#B4492B',
+    primaryPressed: '#8F3820',
+    onPrimary: '#FFFFFF',
+    accent: '#E8A33D',
+    success: '#2F6B4F',
+    successSurface: '#E4F1EA',
+    warning: '#8A5A00',
+    danger: '#B3261E',
+    dangerSurface: '#FBE9E7',
+    overlay: 'rgba(42, 33, 28, 0.5)',
+    dawnStart: '#FBE3C8',
+    dawnEnd: '#FBF6EF',
+  },
+  dark: {
+    text: '#F4EBE1',
+    textSecondary: '#B9A99A',
+    background: '#17120F',
+    backgroundElement: '#211A16',
+    backgroundSelected: '#2C231E',
+    border: '#3A2F28',
+    borderStrong: '#7D6B5D',
+    primary: '#F08A61',
+    primaryPressed: '#D9704A',
+    onPrimary: '#2A1208',
+    accent: '#F2B95C',
+    success: '#6CC59A',
+    successSurface: '#17291F',
+    warning: '#E3A83A',
+    danger: '#FF8A80',
+    dangerSurface: '#3A1F1B',
+    overlay: 'rgba(0, 0, 0, 0.6)',
+    dawnStart: '#3A2218',
+    dawnEnd: '#17120F',
+  },
+} as const;
+
+export type PaletteKey = keyof typeof Palette.light;

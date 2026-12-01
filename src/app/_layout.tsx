@@ -1,18 +1,61 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme } from 'react-native';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import { ThemedText } from '@/components/themed-text';
+import { Screen } from '@/components/ui/screen';
+import { AuthProvider, useAuth } from '@/features/auth/provider';
+import { Colors } from '@/constants/theme';
+import { getEnv } from '@/lib/env';
 
 SplashScreen.preventAutoHideAsync();
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+function navTheme(scheme: 'light' | 'dark') {
+  const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
+  const c = Colors[scheme];
+  return { ...base, colors: { ...base.colors, background: c.background, card: c.background, text: c.text, border: c.border, primary: c.primary } };
+}
+
+/** Route groups are guarded by the session state: a user can only ever mount the group their state allows. */
+function RootNavigator() {
+  const { route } = useAuth();
+  if (route === 'splash') return null; // the native splash stays visible until the session is restored
+  SplashScreen.hide();
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={route === 'auth'}>
+        <Stack.Screen name="(auth)" />
+      </Stack.Protected>
+      <Stack.Protected guard={route === 'onboarding'}>
+        <Stack.Screen name="(onboarding)" />
+      </Stack.Protected>
+      <Stack.Protected guard={route === 'app'}>
+        <Stack.Screen name="(app)" />
+      </Stack.Protected>
+      <Stack.Protected guard={route === 'retry'}>
+        <Stack.Screen name="retry" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
+export default function RootLayout() {
+  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const env = getEnv();
+  if (!env.ok) {
+    SplashScreen.hide();
+    return (
+      <Screen centered>
+        <ThemedText type="title">Configuration needed</ThemedText>
+        <ThemedText themeColor="textSecondary">{env.reason}</ThemedText>
+      </Screen>
+    );
+  }
+  return (
+    <ThemeProvider value={navTheme(scheme)}>
+      <AuthProvider>
+        <RootNavigator />
+      </AuthProvider>
     </ThemeProvider>
   );
 }

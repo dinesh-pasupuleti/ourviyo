@@ -1,30 +1,14 @@
-/**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://unistyl.es/), etc.
- */
+/** First Light design tokens (D16 direction approved 2026-12-01). Never hardcode colors, spacing or radii in screens. */
 
 import '@/global.css';
 
 import { Platform } from 'react-native';
 
-export const Colors = {
-  light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
-    textSecondary: '#60646C',
-  },
-  dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
-  },
-} as const;
+import { Palette } from './palette';
 
-export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
+export const Colors = Palette;
+
+export type ThemeColor = keyof typeof Palette.light & keyof typeof Palette.dark;
 
 export const Fonts = Platform.select({
   ios: {
@@ -63,3 +47,28 @@ export const Spacing = {
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
 export const MaxContentWidth = 800;
+
+export const Radius = { sm: 8, md: 14, lg: 22, pill: 999 } as const;
+
+/** Type scale. Display and title use the system serif (moments); everything else the system sans. */
+export const Type = {
+  display: { fontSize: 40, lineHeight: 46, fontWeight: '600', family: 'serif', maxScale: 1.3 },
+  title: { fontSize: 30, lineHeight: 38, fontWeight: '600', family: 'serif', maxScale: 1.3 },
+  heading: { fontSize: 22, lineHeight: 30, fontWeight: '600', family: 'sans', maxScale: 1.6 },
+  body: { fontSize: 16, lineHeight: 24, fontWeight: '400', family: 'sans', maxScale: 2 },
+  bodyStrong: { fontSize: 16, lineHeight: 24, fontWeight: '600', family: 'sans', maxScale: 2 },
+  caption: { fontSize: 14, lineHeight: 20, fontWeight: '500', family: 'sans', maxScale: 2 },
+  micro: { fontSize: 12, lineHeight: 16, fontWeight: '500', family: 'sans', maxScale: 2 },
+  code: { fontSize: 24, lineHeight: 32, fontWeight: '600', family: 'mono', maxScale: 1.3 },
+} as const;
+export type TypeName = keyof typeof Type;
+
+export const Elevation = {
+  card: { shadowColor: '#2A211C', shadowOpacity: 0.08, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  sheet: { shadowColor: '#2A211C', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
+} as const;
+
+/** Durations in ms. Animate transform and opacity only; reduced motion replaces movement with a short fade. */
+export const Motion = { instant: 90, quick: 180, base: 280, reveal: 700, reducedFade: 120 } as const;
+
+export const Layout = { minTouch: 48, screenPadding: Spacing.four, maxFormWidth: 440 } as const;

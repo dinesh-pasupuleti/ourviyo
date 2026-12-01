@@ -30,13 +30,13 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 | D7 | Highlight viewing experience and adaptive collage | Approved (detailed layouts delegated to Phase 5) |
 | D8 | Circle rules | Approved |
 | D9 | Invitations | Approved (hardening details are Defaults) |
-| D10 | Authentication | Approved (age gate is a Default) |
+| D10 | Authentication | Approved (email OTP, 6 digits, 10-minute expiry; 18+ by self-declaration approved 2026-12-01) |
 | D11 | Dynamic daily reminders | Approved |
 | D12 | Distribution | Approved, subject to distribution requirements and owner approval |
 | D13 | Compliance | **Unresolved** |
 | D14 | Signed-URL TTL | **Unresolved** (300 s is a Default) |
 | D15 | Former members | Approved |
-| D16 | Brand and visual identity | **Unresolved** |
+| D16 | Brand and visual identity | Approved direction 2026-12-01: **First Light** (warm cream, soft ink, ember; shared personal journal). Exact palette, type and assets are Delegated and live in `docs/DESIGN_SYSTEM.md` |
 | D17 | New-member history access | Approved (Option B) |
 
 ## 1. Approved decisions
@@ -107,6 +107,7 @@ Adaptive collage and partial participation:
 
 ### D10 Authentication [Approved]
 - Email OTP. No phone OTP or social authentication for MVP.
+- **Approved 2026-12-01 (Phase 2):** six-digit code, 10-minute expiry, 60-second resend cooldown (operational default), one flow for sign-up and sign-in, no passwords. **Minimum age 18+ by self-declaration** (a required confirmation during onboarding, recorded server-side as a timestamp only; no date of birth is collected). Self-declaration is not a claim of legal compliance: D13 (privacy policy, terms, report and block, account-deletion UX, retention, store requirements) stays **Unresolved** and is a mandatory release gate. Time-zone changes after onboarding: **24-hour cooldown**. Identifiers: iOS bundle identifier and Android package `com.ourviyo.app`. Email delivery provider: Brevo, conditional on reliable delivery without buying a domain (see `docs/PHASE2_PLAN.md` and `docs/EMAIL_SETUP.md`).
 
 ### D11 Dynamic daily reminders [Approved]
 - The local period **06:00 to 24:00** is divided into **N equal sections**, where N is the circle's photo limit for that story date. Each reminder is sent **30 minutes before its section ends**.
@@ -170,9 +171,9 @@ Specified in `docs/ARCHITECTURE.md`; summary: request-time freeze enforcement, p
 ## 4. Unresolved
 | Item | Status | Needed by |
 |---|---|---|
-| D13 compliance: privacy policy, terms, report/block, account-deletion UX and legal retention, age-gate mechanism, app-store requirements (verify before submission) | Unresolved | Phase 7 (age gate before Phase 2 sign-up) |
+| D13 compliance: privacy policy, terms, report/block, account-deletion UX and legal retention, app-store requirements (verify before submission). The 18+ self-declaration mechanism is approved (D10) but is not legal compliance | Unresolved (partially: age mechanism) | Phase 7 (drafts tracked from Phase 2) |
 | D14 final signed-URL TTL | Unresolved (300 s default) | Phase 4 |
-| D16 brand: palette, typography, tone | Unresolved | Phase 2 onward |
+| D16 brand: direction approved (First Light); final logo, palette values and type are Delegated and reviewed in Phase 2 | Direction approved | Phase 2 |
 | Quiet-hours definition and whether they also apply to highlight-ready notifications | Unresolved | Phase 6 |
 | Cap on daily notification volume | Unresolved | Phase 6 |
 | Ownership-transfer consent and notification UX | Unresolved (immediate transfer to a current member is the Delegated assumption) | Phase 3 |

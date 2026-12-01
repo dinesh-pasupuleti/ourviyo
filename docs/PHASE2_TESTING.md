@@ -1,0 +1,32 @@
+# Ourviyo: Phase 2 testing matrix (what ran, and what did not)
+
+Legend: **AUTO** automated unit test (Node), **SQL** database test through pgTAP, **API** real PostgREST/Auth integration (owner-run), **DEVICE** manual on a physical phone. Status is stated honestly; nothing is marked passed unless it was executed.
+
+| Area | Type | Where | Status |
+|---|---|---|---|
+| Palette contrast (WCAG AA, both themes, tool-computed) | AUTO | `tests/contrast.test.ts` | PASS |
+| Session storage: 20 KB values, unicode, replacement, interrupted writes, crash before AND after the meta switch, overlapping reads/writes with slow storage, concurrent writers, missing chunk, corrupt meta, failing delete on logout, cleanup | AUTO | `tests/chunked-store.test.ts` | PASS |
+| Auth state machine and route protection table (first launch, returning, incomplete onboarding, revoked session, logout, offline startup, late events) | AUTO | `tests/session.test.ts` | PASS |
+| Email validation, OTP sanitising, error mapping (wrong/expired, rate limit, network, no account-existence leaks), env validation (service-role key refused), time-zone detection fallback, onboarding validation | AUTO | `tests/auth-logic.test.ts` | PASS |
+| Migration 8: onboarding, age declaration, cooldown boundaries, audit, recovery, frozen-window preservation, access isolation | SQL | `supabase/tests/database/170_onboarding.test.sql` | PASS in rolled-back rehearsal (420 of 420 with the regression suite); **not deployed** until Phase 1C closes |
+| Existing backend regression | SQL | 000-160 (404) | PASS (live); re-run required after migration 8 deploy |
+| Both platform JavaScript bundles compile (Hermes) | AUTO | `npx expo export` | PASS |
+| Real sign-in, `auth.uid()` through PostgREST for onboarding, profile isolation, circle RPCs, cleanup | API | `scripts/integration/run.mjs` (owner-run, needs the service key at a hidden prompt) | **NOT RUN** |
+| Email OTP delivery to Gmail, Outlook, others | DEVICE/manual | `docs/EMAIL_SETUP.md` section 3 | **NOT RUN** (needs SMTP) |
+| Screens, keyboard, paste/autofill, resend, offline, dark mode, large text, reduced motion, VoiceOver, TalkBack | DEVICE | checklist below | **NOT RUN** |
+
+## Device preview (Expo Go, no paid developer account)
+1. Copy `.env.example` to `.env.local`; fill the project URL and the **public anon/publishable key** only.
+2. `npx expo start`; scan the QR code with Expo Go on a physical iPhone and Android phone (same network).
+3. Note: Expo Go shows the app icon instead of the real splash screen; test the splash on a release build later.
+
+## Device checklist (mark when actually executed)
+- [ ] Fresh install: Welcome appears; Continue goes to Email; invalid email shows an inline error; valid email requests a code.
+- [ ] OTP: 6 boxes fit a 320 dp screen; paste a code; wrong code shows the generic message and clears; resend countdown 60 s; rate limit message; "different email" returns.
+- [ ] Onboarding: name validation; detected time zone shown for confirmation; picker search; 18+ required; Continue completes; kill app mid-onboarding and relaunch resumes it.
+- [ ] Home shows no fake data; Settings shows name and zone; zone change refused inside 24 h with a friendly message; Sign out returns to Welcome.
+- [ ] Restart with a session restores the app; airplane mode at launch shows the retry screen, not the login; reconnect and Try again works.
+- [ ] Dark mode, 200 percent text, reduced motion, VoiceOver and TalkBack read every control; touch targets at least 48 dp.
+- [ ] iOS only: reinstall behaviour of the Keychain session (documented risk: iOS keeps Keychain items across reinstall).
+
+**Unit suite:** `npm run test:unit` runs 36 tests (palette 5, session store 13, state machine 11, auth logic 7). Independent security review of the session store, auth flow, migration 8 and the proposed Auth config found no blockers and two should-fix session-store defects (overlapping read/write, crash after the metadata switch), both fixed and covered by the tests above.

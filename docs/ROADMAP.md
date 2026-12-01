@@ -105,6 +105,8 @@ After 7: generate `database.types.ts` with `supabase gen types --remote` (writin
 
 **Remaining risks:** hosted tests need the Management API path (platform 5xx can occur; the harness retries once); free-tier limits; the CLI labels the project "production" (platform label); `invite_attempts` and cron history rely on the daily cleanup job.
 
+**Phase 2 status (2026-12-01, in progress):** authorized; code for design system, session architecture, five screens and navigation is written and unit-tested; migration 8 is rehearsed (420 of 420) but **not deployed** because Phase 1C is not closed (owner has not confirmed `scripts/test-db.sh`); hosted Auth changes and SMTP await approval and owner credential entry (`docs/EMAIL_SETUP.md`); device tests, the owner-run API integration test and email delivery are NOT RUN (`docs/PHASE2_TESTING.md`). Open release gates: D13 (`docs/COMPLIANCE_DRAFT.md`), circle entry points must require onboarding (Phase 3 gate), captcha and abuse limits (Phase 7).
+
 **Phase 2 plan:** the detailed proposal (sequence, structure, dependencies, hosted changes, decisions, acceptance criteria) is `docs/PHASE2_PLAN.md`; nothing in it is approved or implemented. Summary of the earlier recommendation: install `expo-localization`, `@supabase/supabase-js` and secure storage with approval; reconcile hosted Auth settings; sign-up/sign-in and profile creation with the device time zone (`set_timezone` RPC with cooldown, audit row and per-circle effect, which Phase 1C deferred); circle create/join/leave/manage screens using the generated types; run the RPC-through-PostgREST gate. Decide the open [Default] items (invite parameters, signed-URL TTL, caption length).
 
 ## Deferred decisions (by phase)

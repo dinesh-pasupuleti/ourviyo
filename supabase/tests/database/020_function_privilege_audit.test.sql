@@ -67,6 +67,12 @@ insert into zz_allowed_execute values ('public.request_account_deletion()'::regp
 insert into zz_allowed_execute values ('private.api_delete_circle(uuid,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_request_account_deletion()'::regprocedure, 'authenticated');
 
+-- Migration 8 (onboarding)
+insert into zz_allowed_execute values ('public.complete_onboarding(text,text,boolean)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.set_timezone(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_complete_onboarding(text,text,boolean)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_timezone(text)'::regprocedure, 'authenticated');
+
 select plan(4);
 
 select is_empty(
