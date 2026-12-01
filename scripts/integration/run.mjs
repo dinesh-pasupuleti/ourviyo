@@ -43,10 +43,19 @@ const admin = newClient(serviceKey);
 const ref = readFileSync(join(root, 'supabase', '.temp', 'project-ref'), 'utf8').trim();
 function cleanup() {
   const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', '-f', join(root, 'scripts', 'integration', 'cleanup.sql')], { encoding: 'utf8' });
-  return r.status === 0;
+  let ok = r.status === 0;
+  // finished deletion jobs of the synthetic accounts the worker already removed (matched by exact id; ids are validated)
+  for (const id of deletionSubjects.filter((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x))) {
+    const j = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', `delete from public.deletion_jobs where kind = 'account' and subject_id = '${id}'`], { encoding: 'utf8' });
+    ok = ok && j.status === 0;
+  }
+  return ok;
 }
+// a Ctrl-C must not leave synthetic accounts behind (the finally block does not run on SIGINT)
+process.on('SIGINT', () => { console.log('\ninterrupted: cleaning up synthetic data...'); cleanup(); process.exit(130); });
 
 const stamp = randomBytes(3).toString('hex');
+const deletionSubjects = []; // ids of synthetic accounts removed by the deletion worker (their job rows survive the account)
 const HARDENED = !process.argv.includes('--before-hardening'); // password sign-in must be refused once the OTP-only hook is enabled
 const users = ['a', 'b', 'c'].map((n) => ({ n, email: `zz-int-${n}-${stamp}@example.invalid`, client: newClient(ANON), id: '' }));
 try {
@@ -153,18 +162,34 @@ try {
   check('the recipient accepts; ownership moves', !acc.error && acc.data === 'accepted' && (await B.client.from('circles').select('owner_id').eq('id', c2.data).single()).data?.owner_id === B.id, err(acc));
   check('the former owner lost owner powers', !!(await A.client.rpc('rename_circle', { p_circle: c2.data, p_name: 'Nope' })).error);
 
-  // account deletion, genuinely end to end: fresh session -> request -> scheduled worker removes the Auth user
-  check('account deletion refuses an owner', /owns_circles/.test((await B.client.rpc('request_account_deletion')).error?.message ?? ''));
-  const gone = await A.client.rpc('request_account_deletion');
-  check('a member requests deletion with a fresh session', !gone.error, err(gone));
-  check('every session of that account was revoked and the token loses read access', (await A.client.from('circles').select('id')).data?.length === 0);
+  // account deletion, genuinely end to end. The account deleted is a dedicated NON-OWNER member (D): A still owns the
+  // first circle and B owns the transferred one, and the backend correctly refuses both owners until they transfer or delete.
+  check('account deletion refuses an owner who received ownership (B)', /owns_circles/.test((await B.client.rpc('request_account_deletion')).error?.message ?? ''));
+  check('account deletion refuses an owner who still owns a circle (A)', /owns_circles/.test((await A.client.rpc('request_account_deletion')).error?.message ?? ''));
+  const dEmail = `zz-int-d-${stamp}@example.invalid`;
+  const D = { client: newClient(ANON), id: '' };
+  const dCreate = await admin.auth.admin.createUser({ email: dEmail, email_confirm: true, user_metadata: { timezone: 'UTC' } });
+  D.id = dCreate.data?.user?.id ?? ''; deletionSubjects.push(D.id);
+  const dLink = await admin.auth.admin.generateLink({ type: 'magiclink', email: dEmail });
+  const dSess = await D.client.auth.verifyOtp({ email: dEmail, token: dLink.data?.properties?.email_otp ?? '', type: 'email' });
+  await D.client.rpc('complete_onboarding', { p_display_name: 'Dee Tester', p_time_zone: 'UTC', p_age_confirmed: true });
+  const dJoin = await D.client.rpc('redeem_invite', { p_code: code2 });
+  check('setup: D (a plain member, owns nothing) signs in and joins the circle', !dCreate.error && !dSess.error && dJoin.data?.[0]?.status === 'ok', err(dCreate) || err(dSess) || err(dJoin));
+  check('D is visible to the owner in the member list before deleting', (await B.client.rpc('get_circle_members', { p_circle: c2.data })).data?.some((m) => m.display_name === 'Dee Tester') === true);
+  const gone = await D.client.rpc('request_account_deletion');
+  check('a non-owner member requests deletion with a fresh session', !gone.error, err(gone));
+  check('immediate access denial: the still-valid token reads no circles, members or limits', (await D.client.from('circles').select('id')).data?.length === 0 && (await D.client.rpc('get_circle_members', { p_circle: c2.data })).data?.length === 0);
+  check('write access is closed at once (rename and a new circle are refused)', !!(await D.client.rpc('rename_circle', { p_circle: c2.data, p_name: 'x' })).error && !!(await D.client.rpc('create_circle', { p_name: 'After' })).error);
+  check('every session was revoked: the refresh token no longer works', !!(await D.client.auth.refreshSession()).error);
+  check('D disappears from the member list for the others at once', (await B.client.rpc('get_circle_members', { p_circle: c2.data })).data?.every((m) => m.display_name !== 'Dee Tester') === true);
   let removed = false;
   for (let i = 0; i < 20 && !removed; i++) { // the per-minute tick processes the job
-    const u = await admin.auth.admin.getUserById(A.id);
+    const u = await admin.auth.admin.getUserById(D.id);
     removed = !!u.error || !u.data?.user;
     if (!removed) await new Promise((r) => setTimeout(r, 15000));
   }
   check('the scheduled worker removed the Auth user (waited up to 5 minutes)', removed);
+  check('the circle and the other members are unaffected by the deletion', (await B.client.rpc('get_circle_members', { p_circle: c2.data })).data?.length === 2 && (await B.client.from('circles').select('owner_id').eq('id', c2.data).single()).data?.owner_id === B.id);
 
   // session lifecycle
   await C.client.auth.signOut({ scope: 'local' });

@@ -65,3 +65,10 @@ Complementary, lower value: raise the minimum password length in hosted settings
 The agent cannot run these (they need the privileged key or the phone). No external tester is invited until all three pass.
 
 **Rollback (restores the previous behaviour in minutes):** in `supabase/config.jsonc` set `auth.hook.custom_access_token.enabled` to `false`; run `supabase config diff --remote=<ref>` (it must show only that one update); run `supabase config push --remote=<ref>`; run the diff again (clean). Sign-in recovers at once because the Auth server stops calling the function. The function itself can stay deployed (inert). A hook failure would block all token issuance (documented 2-second limit; the function is a pure comparison with no table access), which is why verification 2 comes first.
+
+## Live verification results (owner-run, 2026-12-02)
+- **Password probe: `VERDICT: SAFE` in both runs; cleanup succeeded** (owner-reported). The pre-hijacking path is closed: a password pre-registered for an address cannot obtain a session after the owner confirms with a code.
+- **Authenticated integration suite, authentication-hardening assertions: PASS** (owner-reported): password sign-in is refused; the refusal is the specific OTP-only message (not a generic failure); the same account still signs in with an email code.
+- **Still NOT verified:** a normal email-code sign-in on the iPhone including closing and reopening the app (session restore and token refresh) and a sign-out and sign-in. The integration run proves code sign-in works through the API; the phone check covers the real client. **The hook stays "enabled, API-verified, device check pending"; no external tester until the iPhone check passes.**
+- The same run exposed a **test-fixture defect, not a backend defect** (see `docs/PHASE2_TESTING.md`, "Phase 3 integration run").
+
