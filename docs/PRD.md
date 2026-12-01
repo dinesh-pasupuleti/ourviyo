@@ -64,7 +64,8 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 - All eligible members receive the same finalized content and ordering, subject to later privacy deletions.
 
 ### D4 Photo sources and captions [Approved]
-- Camera capture and gallery selection are both supported. Optional short captions.
+- Camera capture and gallery selection are both supported. Optional short captions (plain text, at most 100 Unicode characters, counted the same way on client and server).
+- **Gallery photos must have been taken today (changed 2026-12-02, owner decision).** "Today" is the destination circle's applicable frozen member-day window and time-zone rules, not the device's calendar date. For each selected circle the photo's original capture time must fall inside that circle's window and not in the future. Photos that are old, in the future, or whose capture time is missing, invalid or ambiguous are **rejected, never clamped or re-dated**, with an explanation and an offer to use the camera. System-camera photos use the capture event time. Eligibility is evaluated independently per circle. This is best-effort eligibility validation, not proof of authenticity: client-reported timestamps and gallery metadata can be manipulated. No library scanning or invasive device access.
 - Client timestamps are never trusted for authorization or deadlines.
 - Strip sensitive EXIF and GPS metadata before storage. Original full-resolution images are not retained.
 

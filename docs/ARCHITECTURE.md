@@ -83,10 +83,12 @@ Rejoining creates a new membership period with a new `first_eligible_date`. Only
 - Paths are immutable after commit, so cache keys are stable and there is no overwrite race.
 
 ### Capture metadata [Delegated]
-- `captured_at` is a client-reported instant. It is accepted only if it falls inside the member's window and is not in the future. Otherwise (missing, old or invalid, such as an old gallery image) the **server commit time, clamped into the window**, is used. `captured_at_source` records `client` or `server`. Legitimate gallery selections are never rejected for timestamps.
+- **Superseded 2026-12-02 (Phase 4, decision 7):** the earlier "clamp into the window" rule is removed by a forward migration. `begin_submission` takes a `capture_source` (`camera` or `library`). For `library` the server requires a capture time that resolves to an instant inside the circle's frozen member-day window and not in the future (small clock-skew allowance); missing, old, future, invalid or ambiguous (DST fold or gap, no usable offset) values are **rejected with a specific error**, never clamped. For `camera` the capture time is the server's receive time. `captured_at_source` records `camera_server`, `library_exif_offset` or `library_exif_local`. Client-reported times remain manipulable; this is best-effort eligibility, not authenticity proof.
 - `captured_at` is used for chapter placement and ordering only, never for authorization, deadlines or reveal.
 
 ## 6. Access control
+
+> **Phase 4 image-read model (2026-12-02).** Clients have **no direct Storage SELECT** on the `photos` bucket (no download, list or client-side signing; this closes the arbitrary-lifetime signed-URL bypass). Reads go through the `sign-images` Edge Function, which authenticates the caller, asks the database (under the caller's own JWT) which contribution ids that caller may view, derives the paths itself and signs with a fixed 300 s lifetime. In Phase 4 only the author's own contributions are authorized; Phase 5 extends the same database authorization function for per-viewer reveal. Issued URLs cannot be revoked and stay valid for up to 300 s; downloaded or cached images cannot be remotely erased.
 
 ### Storage (bucket `photos`, private, no public access)
 | Operation | Rule |
