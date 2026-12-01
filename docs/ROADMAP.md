@@ -105,7 +105,7 @@ After 7: generate `database.types.ts` with `supabase gen types --remote` (writin
 
 **Remaining risks:** hosted tests need the Management API path (platform 5xx can occur; the harness retries once); free-tier limits; the CLI labels the project "production" (platform label); `invite_attempts` and cron history rely on the daily cleanup job.
 
-**Phase 2 plan (recommended):** install `expo-localization`, `@supabase/supabase-js` and secure storage with approval; reconcile hosted Auth settings; sign-up/sign-in and profile creation with the device time zone (`set_timezone` RPC with cooldown, audit row and per-circle effect, which Phase 1C deferred); circle create/join/leave/manage screens using the generated types; run the RPC-through-PostgREST gate. Decide the open [Default] items (invite parameters, signed-URL TTL, caption length).
+**Phase 2 plan:** the detailed proposal (sequence, structure, dependencies, hosted changes, decisions, acceptance criteria) is `docs/PHASE2_PLAN.md`; nothing in it is approved or implemented. Summary of the earlier recommendation: install `expo-localization`, `@supabase/supabase-js` and secure storage with approval; reconcile hosted Auth settings; sign-up/sign-in and profile creation with the device time zone (`set_timezone` RPC with cooldown, audit row and per-circle effect, which Phase 1C deferred); circle create/join/leave/manage screens using the generated types; run the RPC-through-PostgREST gate. Decide the open [Default] items (invite parameters, signed-URL TTL, caption length).
 
 ## Deferred decisions (by phase)
 - Phase 1B (complete): region decided (Singapore, `ap-southeast-1`). Still open from it: whether to keep the GitHub repository public.
