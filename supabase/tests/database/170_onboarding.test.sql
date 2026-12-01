@@ -56,6 +56,7 @@ delete from public.profiles where id = pg_temp.zo_u(4);
 select is(pg_temp.zo_onb(4, '2026-07-01 10:00:00+00', 'Recovered', 'Europe/London', true), '', '18 onboarding recreates a missing profile idempotently');
 select is((select (display_name, timezone)::text from public.profiles where id = pg_temp.zo_u(4)) || ',' || (select count(*) from public.notification_prefs where user_id = pg_temp.zo_u(4)), '(Recovered,Europe/London),1', '19 with its notification prefs');
 select is(pg_temp.zo_onb(99, '2026-07-01 10:00:00+00', 'Ghost', 'Europe/London', true), 'ERR 42501 not_authorized', '20 an id with no auth user cannot create a profile');
+alter table public.profiles enable trigger user;   -- restore: later assertions and later files in a combined run need the profile triggers
 
 -- ===== set_timezone and the 24-hour cooldown ===========================================================================
 insert into auth.users (id, email) values (pg_temp.zo_u(5), 'zo-5@example.invalid');

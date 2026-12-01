@@ -23,7 +23,6 @@ insert into zz_allowed_execute values ('public.revoke_invite(uuid)'::regprocedur
 insert into zz_allowed_execute values ('public.redeem_invite(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.leave_circle(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.remove_member(uuid,uuid)'::regprocedure, 'authenticated');
-insert into zz_allowed_execute values ('public.transfer_ownership(uuid,uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.set_photo_limit(uuid,smallint)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.is_circle_member(uuid)'::regprocedure, 'authenticated');
@@ -34,7 +33,6 @@ insert into zz_allowed_execute values ('private.api_revoke_invite(uuid)'::regpro
 insert into zz_allowed_execute values ('private.api_redeem_invite(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_leave_circle(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_remove_member(uuid,uuid)'::regprocedure, 'authenticated');
-insert into zz_allowed_execute values ('private.api_transfer_ownership(uuid,uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_set_photo_limit(uuid,smallint)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
 
@@ -72,6 +70,26 @@ insert into zz_allowed_execute values ('public.complete_onboarding(text,text,boo
 insert into zz_allowed_execute values ('public.set_timezone(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_complete_onboarding(text,text,boolean)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_set_timezone(text)'::regprocedure, 'authenticated');
+
+-- Migration 10 (circle members, rename, gate)
+insert into zz_allowed_execute values ('public.get_circle_members(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.rename_circle(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_circle_members(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_rename_circle(uuid,text)'::regprocedure, 'authenticated');
+
+-- Migration 11 (ownership transfer requests)
+insert into zz_allowed_execute values ('public.request_ownership_transfer(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_request_ownership_transfer(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.cancel_ownership_transfer(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_cancel_ownership_transfer(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.decline_ownership_transfer(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_decline_ownership_transfer(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.accept_ownership_transfer(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_accept_ownership_transfer(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_circle_transfer_request(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_circle_transfer_request(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_incoming_transfer_requests()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_incoming_transfer_requests()'::regprocedure, 'authenticated');
 
 select plan(4);
 

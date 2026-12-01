@@ -91,6 +91,7 @@ def race(specs):
 def setup_users(count):
     must(f"insert into auth.users (id, email) select ('00000000-0000-4000-8000-0000000c' || lpad(to_hex(n), 4, '0'))::uuid, "
          f"'zz-conc-' || n || '@example.invalid' from generate_series(1, {count}) n;")
+    must(f"update public.profiles set onboarded_at = now(), age_confirmed_at = now() where id in (select id from auth.users where email like '{EMAIL_LIKE}');")
 
 
 def cleanup(saved_cfg):
@@ -287,13 +288,14 @@ def s_limit_vs_freeze():
 
 
 def s_lock_order():
-    """Five operations that take the user and circle locks in different combinations race on one circle: no deadlock
+    """Five operations (including accepting an ownership transfer) that take the user and circle locks in different combinations race on one circle: no deadlock
     (40P01), no lock timeout (55P03), exactly one open owner, owner_id consistent."""
     setup_users(5)
     circle, code = circle_and_invite(1, uses=5)
     for n in (2, 3):
         assert as_user(n, f"select (select status from public.redeem_invite('{code}')) as s")[0]["s"] == "ok"
-    res = race([(1, f"select public.transfer_ownership('{circle}'::uuid, '{uid(2)}'::uuid)::text"),
+    req = as_user(1, f"select private.api_request_ownership_transfer('{circle}'::uuid, '{uid(2)}'::uuid)::text as id")[0]["id"]
+    res = race([(2, f"select public.accept_ownership_transfer('{req}'::uuid)"),
                 (2, f"select public.leave_circle('{circle}'::uuid)::text"),
                 (1, f"select public.remove_member('{circle}'::uuid, '{uid(3)}'::uuid)::text"),
                 (4, redeem(code)),

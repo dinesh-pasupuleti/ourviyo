@@ -32,6 +32,7 @@ insert into auth.users (id, email, raw_user_meta_data) values
   (pg_temp.zs_u(2), 'zs-2@example.invalid', '{"timezone":"Etc/GMT+12"}'),
   (pg_temp.zs_u(3), 'zs-3@example.invalid', '{"timezone":"America/New_York"}'),
   (pg_temp.zs_u(4), 'zs-4@example.invalid', '{"timezone":"Europe/London"}');
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 
 -- circle builder: owner u1 plus members given as (user, first_eligible_date); frozen through 'fz'
 create function pg_temp.zs_circle(p_id uuid, p_fz date, p_members text) returns void language plpgsql as $f$

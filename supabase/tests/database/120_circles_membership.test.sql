@@ -49,6 +49,7 @@ insert into auth.users (id, email, raw_user_meta_data)
 select pg_temp.zz_u(n), 'zz-' || n || '@example.invalid',
        case when n = 1 then '{"timezone":"Pacific/Kiritimati"}'::jsonb else null end
   from generate_series(1, 25) n;
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 
 -- ===== create_circle ========================================================================================
 insert into zz_ids select 'cA', pg_temp.zz_as(1, $$select public.create_circle('  Family  ')::text$$);
@@ -127,10 +128,11 @@ select is(pg_temp.zz_as(2, format($$select (select status from public.redeem_inv
 select is(pg_temp.zz_as(1, format($$select (select status from public.redeem_invite(%L))$$, pg_temp.zz_id('codeA2'))), 'already_member', '43 setup: owner already a member');
 insert into zz_ids select 'codeA3', pg_temp.zz_as(1, format($$select public.create_invite(%L::uuid, 24, 5)$$, pg_temp.zz_id('cA')));
 select is(pg_temp.zz_as(3, format($$select (select status from public.redeem_invite(%L))$$, pg_temp.zz_id('codeA3'))), 'ok', '44 setup: u3 joins');
-select is(pg_temp.zz_as(3, format($$select public.transfer_ownership(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(3))), 'ERR 22023 invalid_target', '45 transfer to yourself rejected');
-select is(pg_temp.zz_as(3, format($$select public.transfer_ownership(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(1))), 'ERR 42501 not_authorized', '46 a non-owner cannot transfer');
-select is(pg_temp.zz_as(1, format($$select public.transfer_ownership(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(9))), 'ERR P0002 not_found', '47 transfer to a non-member rejected');
-select is(pg_temp.zz_as(1, format($$select public.transfer_ownership(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(3))), 'null', '48 (void result) the owner transfers to a current member');
+select is(pg_temp.zz_as(3, format($$select public.request_ownership_transfer(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(3))), 'ERR 22023 invalid_target', '45 a transfer request to yourself is rejected');
+select is(pg_temp.zz_as(3, format($$select public.request_ownership_transfer(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(1))), 'ERR 42501 not_authorized', '46 a non-owner cannot request a transfer');
+select is(pg_temp.zz_as(1, format($$select public.request_ownership_transfer(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(9))), 'ERR P0002 not_found', '47 a transfer request to a non-member is rejected');
+insert into zz_ids select 'trA', pg_temp.zz_as(1, format($$select public.request_ownership_transfer(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cA'), pg_temp.zz_u(3)));
+select is(pg_temp.zz_as(3, format($$select public.accept_ownership_transfer(%L::uuid)$$, pg_temp.zz_id('trA'))), 'accepted', '48 the owner requests a transfer to a current member and the recipient accepts');
 select is((select string_agg((user_id = pg_temp.zz_u(3))::text || ':' || role, ',' order by role) from public.circle_memberships where circle_id = pg_temp.zz_id('cA')::uuid and left_at is null and user_id in (pg_temp.zz_u(1), pg_temp.zz_u(3))), 'false:member,true:owner', '49 roles swapped; exactly one open owner');
 select is((select owner_id from public.circles where id = pg_temp.zz_id('cA')::uuid), pg_temp.zz_u(3), '50 circles.owner_id follows the transfer');
 select is(pg_temp.zz_as(1, format($$select public.leave_circle(%L::uuid)::text$$, pg_temp.zz_id('cA'))), 'null', '51 (void result) the former owner can now leave');
@@ -200,10 +202,10 @@ select is((select string_agg(pg_temp.zz_as(25, x), ',' order by x collate "C") f
              (format($$select public.remove_member(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cF'), pg_temp.zz_u(2)))) v(x)),
           'ERR 42501 not_authorized,ERR 42501 not_authorized,ERR 42501 not_authorized,ERR 42501 not_authorized',
           '82 an owner whose account deletion was requested cannot use owner RPCs (a still-valid JWT)');
-select is(pg_temp.zz_as(2, format($$select public.transfer_ownership(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cF'), pg_temp.zz_u(25))), 'ERR 42501 not_authorized', '83 (setup sanity) a non-owner still cannot transfer');
+select is(pg_temp.zz_as(2, format($$select public.request_ownership_transfer(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cF'), pg_temp.zz_u(25))), 'ERR 42501 not_authorized', '83 (setup sanity) a non-owner still cannot request a transfer');
 update public.profiles set deletion_requested_at = null where id = pg_temp.zz_u(25);
 update public.profiles set deletion_requested_at = now() where id = pg_temp.zz_u(2);
-select is(pg_temp.zz_as(25, format($$select public.transfer_ownership(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cF'), pg_temp.zz_u(2))), 'ERR 42501 not_authorized', '84 ownership cannot be transferred to an account being deleted');
+select is(pg_temp.zz_as(25, format($$select public.request_ownership_transfer(%L::uuid, %L::uuid)::text$$, pg_temp.zz_id('cF'), pg_temp.zz_u(2))), 'ERR P0002 not_found', '84 a transfer request cannot target an account being deleted (reported as not found)');
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
             where n.nspname = 'private' and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
               and (has_any_column_privilege('anon', c.oid, 'select, insert, update, references') or has_any_column_privilege('authenticated', c.oid, 'select, insert, update, references')

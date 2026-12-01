@@ -33,6 +33,7 @@ insert into auth.users (id, email, raw_user_meta_data) values
   (pg_temp.zq_u(2), 'zq-2@example.invalid', '{"timezone":"Europe/London"}'),
   (pg_temp.zq_u(3), 'zq-3@example.invalid', '{"timezone":"UTC"}'),
   (pg_temp.zq_u(4), 'zq-4@example.invalid', '{"timezone":"UTC"}');
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 insert into public.circles (id, name, owner_id, current_photo_limit, frozen_through_date) values (pg_temp.zq_k(), 'zq', pg_temp.zq_u(1), 4, date '2026-06-14');
 insert into public.circle_photo_limits (circle_id, effective_from_date, photo_limit, set_by) values (pg_temp.zq_k(), date '2026-06-14', 4, pg_temp.zq_u(1));
 insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values

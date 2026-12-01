@@ -33,6 +33,7 @@ insert into auth.users (id, email, raw_user_meta_data) values
   (pg_temp.zd_u(1), 'zd-1@example.invalid', '{"timezone":"UTC"}'),
   (pg_temp.zd_u(2), 'zd-2@example.invalid', '{"timezone":"UTC"}'),
   (pg_temp.zd_u(3), 'zd-3@example.invalid', '{"timezone":"UTC"}');
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 insert into public.circles (id, name, owner_id, current_photo_limit, frozen_through_date) values (pg_temp.zd_k(), 'Doomed', pg_temp.zd_u(1), 4, date '2026-06-14');
 insert into public.circle_photo_limits (circle_id, effective_from_date, photo_limit, set_by) values (pg_temp.zd_k(), date '2026-06-14', 4, pg_temp.zd_u(1));
 insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values
@@ -131,6 +132,7 @@ select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.reln
 
 -- ===== public RPCs with the real clock ===========================================================================================
 insert into auth.users (id, email, raw_user_meta_data) values (pg_temp.zd_u(4), 'zd-4@example.invalid', '{"timezone":"UTC"}');
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 create temp table zd_c as select pg_temp.zd_as(4, $$select public.create_circle('Mine')::text$$) as id;
 select is(pg_temp.zd_as(4, format($$select public.delete_circle(%L::uuid, 'wrong')::text$$, (select id from zd_c))) || ' / '
           || pg_temp.zd_as(4, format($$select public.delete_circle(%L::uuid, 'Mine')::text$$, (select id from zd_c))), 'ERR 22023 confirmation_mismatch / null', '39 delete_circle through the public RPC needs the exact name');

@@ -73,6 +73,7 @@ insert into auth.users (id, email, raw_user_meta_data) values
   (pg_temp.zp_u(1), 'zp-1@example.invalid', '{"timezone":"UTC"}'),
   (pg_temp.zp_u(2), 'zp-2@example.invalid', '{"timezone":"Europe/London"}'),
   (pg_temp.zp_u(3), 'zp-3@example.invalid', '{"timezone":"America/New_York"}');
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 create function pg_temp.zp_circle(p_id uuid) returns void language plpgsql as $f$
 begin
   insert into public.circles (id, name, owner_id, current_photo_limit, frozen_through_date) values (p_id, 'zp', pg_temp.zp_u(1), 4, date '2026-06-14');
@@ -177,6 +178,7 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
 select is((select (b.public, b.file_size_limit, b.allowed_mime_types)::text from storage.buckets b where b.id = 'photos'),
           '(f,1048576,{image/webp})', '48 the photos bucket is private with a size limit and WebP only');
 insert into auth.users (id, email, raw_user_meta_data) values (pg_temp.zp_u(4), 'zp-4@example.invalid', '{"timezone":"UTC"}');
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 insert into zp_ids values ('real', pg_temp.zp_as(4, $$select public.create_circle('Real')::text$$));
 select matches(pg_temp.zp_as(4, format($$select (select post_id || '|' || status from public.begin_submission(%L::uuid, %L::uuid))$$, (select v from zp_ids where k = 'real'), pg_temp.zp_req(900))),
                '^[0-9a-f-]{36}\|pending$', '49 the public RPC begins a submission for the creator''s open window with the real clock');
