@@ -12,15 +12,7 @@
 set local role postgres;
 
 -- ===== 1. drop every client SELECT, UPDATE and DELETE path on bucket photos ================================================
-do $$
-declare r record;
-begin
-  for r in select p.policyname from pg_catalog.pg_policies p
-            where p.schemaname = 'storage' and p.tablename = 'objects' and p.cmd in ('SELECT', 'UPDATE', 'DELETE', 'ALL')
-              and (p.policyname like 'photos\_%' or coalesce(p.qual, '') || coalesce(p.with_check, '') like '%photos%') loop
-    execute pg_catalog.format('drop policy %I on storage.objects', r.policyname);
-  end loop;
-end $$;
+-- explicit and narrow on purpose: only the two reviewed client read/write policies are dropped; photos_insert stays
 drop policy if exists photos_read on storage.objects;
 drop policy if exists photos_update on storage.objects;
 drop function private.can_read_photo(text);
