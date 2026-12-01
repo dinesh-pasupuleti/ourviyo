@@ -71,4 +71,3 @@ The agent cannot run these (they need the privileged key or the phone). No exter
 - **Authenticated integration suite, authentication-hardening assertions: PASS** (owner-reported): password sign-in is refused; the refusal is the specific OTP-only message (not a generic failure); the same account still signs in with an email code.
 - **Still NOT verified:** a normal email-code sign-in on the iPhone including closing and reopening the app (session restore and token refresh) and a sign-out and sign-in. The integration run proves code sign-in works through the API; the phone check covers the real client. **The hook stays "enabled, API-verified, device check pending"; no external tester until the iPhone check passes.**
 - The same run exposed a **test-fixture defect, not a backend defect** (see `docs/PHASE2_TESTING.md`, "Phase 3 integration run").
-
