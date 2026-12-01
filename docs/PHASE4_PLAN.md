@@ -1,76 +1,157 @@
-# Ourviyo: Phase 4 plan, daily photo capture and submission (PROPOSAL for owner review; NOT approved, nothing implemented)
+# Ourviyo: Phase 4 plan, daily photo capture and submission (PROPOSAL for owner approval; nothing implemented, nothing deployed)
 
-Written 2026-12-02 after Phase 3 closed. Product decisions (D4 photos, D5 retention, D6 pre-reveal visibility, D8 limits, D17 history) are unchanged. Tags: **[Needs decision]**, **[Needs approval]** (dependency, hosted change or cost), **[Verify]** (a fact to confirm in the first spike, on a real iPhone). **Out of scope:** the highlight story, manifests, finalization and reveal viewing (Phase 5), push notifications and reminders (Phase 6), Android device testing (deferred pre-beta gate).
+Revision 2, 2026-12-02. Product decisions D4 (photos), D5 (retention), D6 (pre-reveal visibility), D8 (limits) and D17 (history) are unchanged and preserved; no Phase 4 choice below overrides them. Tags: **[Decision n]** needs your answer (section 10), **[Verify]** a fact to prove in the first device spike, **[Approval]** a dependency, hosted change or cost. **Out of scope:** highlight story, manifests, finalization and viewing other members' photos (Phase 5); push notifications (Phase 6); Android device testing (deferred pre-beta gate).
 
-## 1. What already exists (deployed and tested; Phase 4 builds on it, with no new database design needed unless noted)
-- **Submission RPCs:** `get_submission_options` (per circle: applicable story date, window, photo limit, used, remaining), `begin_submission` (pending post, request-time expiry, idempotent per `request_id`, capacity, replacement without a free slot, returns immutable paths `{circle}/{date}/{user}/{post}/{display|thumb}.webp` and an expiry 30 minutes ahead), `commit_submission` (rechecks membership, window, expiry, objects exist; deadline read after the locks, no grace), `remove_submission` (before the deadline), `delete_contribution` (any time, also for former members).
-- **Private `photos` bucket:** 1 MiB limit, WebP only, no client DELETE; Storage policies: INSERT or overwrite only for the author's matching pending post, unexpired, window open, current member; SELECT for the author (own non-deleted posts while the circle and account are alive) or, for others, only ready posts of a finalized, revealed story. 52 SQL-level policy assertions exist; **real Storage-API denial tests are the mandatory Phase 4 gate** (section 7).
-- **Cleanup queue:** every deleted or expired post enqueues its two object paths (`storage_cleanup_queue`); **no consumer exists yet.**
+## 1. What already exists (deployed, tested; Phase 4 builds on it)
+- **Submission RPCs:** `get_submission_options`, `begin_submission` (pending post, request-time expiry 30 minutes, idempotent per `request_id`, capacity, replacement without a free slot, returns immutable paths `{circle}/{date}/{user}/{post}/display.webp` and `thumb.webp`), `commit_submission` (rechecks membership, window, expiry and that both objects exist; deadline read after the locks, no grace), `remove_submission` (before the deadline), `delete_contribution` (any time).
+- **Private `photos` bucket:** 1 MiB object limit, `image/webp` only, no client DELETE. Storage policies: write only to the author's own matching pending path, unexpired, window open, current member; read for the author's own live posts, and for other members only ready posts of a finalized, revealed story. 52 SQL-level policy assertions exist.
+- **Captions:** server limit comes from `app_config.caption_max_chars` (default 100; column allows up to 500).
+- **Cleanup queue:** every removed, replaced, deleted or expired post enqueues both object paths in `storage_cleanup_queue` (columns `bucket, path, attempts, next_attempt_at`; unique per path). **No consumer exists.**
+- **Scheduler:** `scheduler_tick` runs every minute (pg_cron), heartbeat rows in `job_runs`; Vault, pg_cron and pg_net are installed; no HTTP call has ever been made from the database.
 
-## 2. Verified facts and open questions from the SDK 58 docs and this project
-- `expo-image-manipulator` (SDK 58) lists `SaveFormat.WEBP` for Android, iOS and tvOS, with `resize`, `crop`, `rotate`, `compress` (0 to 1) and `maxWidth/maxHeight` load options that decode downsampled (important for memory on 12 to 48 MP phone photos). **[Verify on the iPhone]** that iOS really writes WebP (historically iOS could not). **Contingency:** if it cannot, add a small migration that also allows `image/jpeg` in the bucket and derives the object extension from the format (paths are `.webp` today), and tests for it.
-- Re-encoding through the manipulator is expected to drop EXIF and GPS, but **the requirement is to prove it**: a unit test over the real output bytes (no `Exif` marker or EXIF chunk, no GPS) on a device-produced file is a hard acceptance gate (ARCHITECTURE section 5).
-- **Storage capacity (important):** the Supabase Free plan includes about 1 GB of file storage **[Verify in the dashboard Usage page]**. A photo is stored once per destination circle (D: independent per-circle records), at roughly 200 KB (display) plus 30 KB (thumb). A rough beta estimate: 12 people x 4 photos x 2 circles = 96 photos a day, about 22 MB a day, so **roughly 45 days to fill 1 GB**, and photos are kept permanently (D5). **[Needs decision]** before real use: lower the display target to about 120 KB (about 2x longer), monitor usage weekly, and plan the upgrade point (a paid plan is outside current approvals; nothing will be purchased without approval).
+## 2. Exact dependencies and SDK 58 compatibility
+Project: `expo ~58.1.0`, `react-native 0.88.1`, `expo-image ~58.0.19` (already installed). Versions below are the ones SDK 58's bundled-versions list pins and `npx expo install` would select (checked against `node_modules/expo/bundledNativeModules.json` and the v58 docs). All three SDK libraries are listed as included in Expo Go, so Expo Go on your iPhone can test them; no development build is needed unless a later spike shows otherwise.
 
-## 3. Scope
-1. **Capture:** camera (`expo-camera`) and gallery (`expo-image-picker`) with permission rationale text; one capture flow: take or pick, preview, optional caption (at most 100 characters **[Default]**), choose destination circles.
-2. **On-device processing (once per photo):** auto-rotate, resize to about 1080 px long edge as `display` and 320 px as `thumb`, WebP, target about 120 to 200 KB, EXIF and GPS removed, original never uploaded.
-3. **Destination picker:** every circle I am in, each with its applicable deadline shown in my local time and remaining capacity from `get_submission_options` (deadlines can differ per circle after a time-zone change); circles with `has_window = false`, a full day or no open window are shown disabled with the reason.
-4. **Per-circle independent submission** (no cross-circle transaction): for each selected circle, `begin_submission` with a **new request id per circle**, upload `display` then `thumb` to that circle's returned paths, then `commit_submission`; a retry reuses the same request id; partial success is reported per circle ("Sent to Family, couldn't send to Friends: retry").
-5. **My photos today:** per circle, my submitted photos (thumbnails via short-lived signed URLs for my own objects only), slot status, remaining capacity, deadline countdown; **never** another member's photo before reveal (and none exist to show until Phase 5).
-6. **Replace, remove, delete:** replace a ready photo (the backend allows it even at the limit), remove before the deadline, delete any time (confirmation, calm wording, permanent-deletion styling), per-circle independence preserved (deleting in one circle never touches another).
-7. **Failure handling:** pending expiry (30 minutes) and late-commit messages in plain words; offline or interrupted upload resumes by repeating the same steps (idempotent); no half-visible states; clear "deadline passed" message (server clock only, no grace).
-8. **Storage cleanup consumer (mandatory before photos ship):** a Supabase **Edge Function** that drains `storage_cleanup_queue` through the Storage API with the service role (a key that lives only in Edge Function secrets), idempotent (a missing object counts as done), bounded retries and back-off, never logs paths or tokens; driven by the existing per-minute pg_cron tick through `pg_net` using a **purpose-limited scheduler token** held in Vault (never a service key, per CLAUDE.md). It must also cover avatar paths if avatars ever exist. **[Needs approval]** (hosted changes): deploy the function, set its secrets, create the Vault token, add the cron call (a reviewed migration); also reopens the pg_net exposure review scheduled for Phase 7 as a prerequisite note.
-9. **Signed URLs** for viewing my own photos: the client signs with its own JWT, so Storage RLS stays the single enforcement point; **[Needs decision, D14]** the TTL is chosen by the caller, so the server cannot enforce the 300 s default. Recommendation: keep client signing with a 300 s request for Phase 4 (own photos only, low risk), document the residual risk, and move signing into an Edge Function with a fixed TTL before Phase 5 reveals other members' photos.
+| Package | Exact range | Use | Needed? |
+|---|---|---|---|
+| `expo-image-picker` | `~58.0.10` | **both** the system camera (`launchCameraAsync`) **and** the photo library (`launchImageLibraryAsync`) | **Yes** |
+| `expo-image-manipulator` | `~58.0.16` | resize, orientation, WebP/JPEG encode, EXIF drop (context API: `ImageManipulator.manipulate(...)`, `renderAsync`, `saveAsync`; the old `manipulateAsync` is deprecated and will not be used) | **Yes** |
+| `expo-camera` | `~58.0.14` | custom in-app viewfinder (`CameraView`) | **No (recommended against, [Decision 1])** |
+| `expo-file-system` | `~58.0.15` | only if reading file bytes through `fetch(uri)` proves unreliable | **Only if the spike requires it** |
 
-## 4. Dependencies and hosted changes (all need your approval)
-| Item | Why |
-|---|---|
-| `expo-camera` | live capture |
-| `expo-image-picker` | gallery selection |
-| `expo-image-manipulator` | resize, rotate, WebP, EXIF removal |
-| possibly `expo-file-system` | read the processed file as bytes for upload **[Verify]** whether `fetch(uri).arrayBuffer()` with the existing client suffices (preferred: no extra package) |
-| Edge Function deploy, secrets, Vault token, `pg_net` cron call | the cleanup consumer (section 3.8) |
-| Optional migration 13 | JPEG fallback if iOS cannot write WebP (section 2) |
-App config additions: camera and photo-library permission strings (iOS `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`; Android permissions) via the config plugins.
+Config plugin (no native folders are edited by hand, CNG as per AGENTS.md): `expo-image-picker` with a custom `photosPermission` and `cameraPermission` string and `microphonePermission: false` (this blocks the Android `RECORD_AUDIO` permission; we never record audio). Per the v58 docs: launching the image library needs **no runtime permission** (the system picker returns only the photos the user selects), the camera always needs permission, and on Android the system can kill the activity after the picker returns, so the app must call `getPendingResultAsync()` on launch (implemented; verified later on the Android gate). Installation only with `npx expo install` after your approval.
 
-## 5. Architecture
-`src/features/submissions/` with `api.ts` (the only Supabase calls: options, begin, commit, remove, delete, upload, sign), pure modules with unit tests (image sizing and budget math, request-id handling per circle, per-circle upload state machine, deadline and capacity wording, caption validation, EXIF-absence checker over bytes), hooks, components; thin routes under `src/app/(app)/`. State per submission (`idle`, `processing`, `begun`, `uploading`, `committing`, `done`, `failed:<reason>`) is explicit and retryable per circle. No module-level caches; clear on sign-out. Reduced-motion and accessibility rules unchanged. No changes to the First Light design system beyond camera and thumbnail components.
+## 3. User experience (proposed; all colors, spacing and type from First Light tokens, dark mode, large text, reduced motion, VoiceOver labels)
+**Entry.** Home gains a "Today" card per account: "Add a photo" plus a one-line status ("2 of 4 photos left today in Family"). Tapping opens a sheet: **Take a photo** (system camera) and **Choose from library**.
+**Capture / pick.** Camera permission is requested only when the user taps "Take a photo", with an honest rationale string; denial shows a calm explanation and a button to open Settings. Library selection needs no permission and shows only what the user picks (more private). One photo at a time (the daily limit is small; multi-select adds partial-failure complexity for no beta value).
+**Preview.** Full-width photo, back button ("Retake" or "Choose another"), optional caption field with live counter (limit read from the server value, default 100), primary button "Choose circles". The photo is processed in the background while the user types (a spinner only if processing is still running when they continue).
+**Destination picker.** A list of every circle the user belongs to: name, member count, and for each: remaining capacity ("3 of 4 left"), and the deadline in the user's local time ("Reveals tomorrow 8:00 AM; photos can be added until then"). Nothing is preselected (the choice is explicit, as the product requires). Circles with no open window, a full day, or a deleting state are shown disabled with the reason. A full circle that still allows **replacement** shows "Replace one of your photos". Primary button: "Send to 2 circles".
+**Sending.** A progress sheet lists one row per circle with its own state: Preparing, Uploading, Sent, Couldn't send (reason in plain words, with Retry). Partial success is explicit ("Sent to Family. Couldn't send to Friends: tap to retry"); the user may leave the screen only after a confirm if uploads are still running.
+**My photos today.** Per circle: grid of my thumbnails (slot order), the remaining count and the deadline; each photo opens a viewer with Replace, Remove (before the deadline) and Delete (any time, permanent-deletion styling and wording, confirmation, one circle at a time so independence is visible). Other members' photos are never shown.
+**Errors in plain words:** "The deadline for Family has passed", "This upload took too long, try again", "You're offline; we'll keep your photo until you reconnect or leave this screen".
 
-## 6. Security requirements
-Upload paths come only from `begin_submission` (never constructed by the client); the client never supplies user, circle-membership or time for authorization; no EXIF or GPS leaves the device (tested on real output); captions length-checked on the client and server; no photo, path or token in logs; signed URLs short-lived and never stored; capture permissions requested just in time with an honest rationale; failed or abandoned uploads leave the previous photo untouched (backend guarantee, tested); the cleanup function holds the only service credential and is itself denied to clients; `anon` and `authenticated` still cannot delete Storage objects; an independent `security-reviewer` pass on the submission layer, the Edge Function and the Storage-API tests before deployment.
+## 4. Image processing, compression and metadata removal (once per photo, on device)
+Pipeline: pick/capture, then decode with downsampling (`maxWidth/maxHeight` load options, so a 12 to 48 MP original is never fully in memory), apply orientation, resize with no upscaling, encode, then verify the bytes, then upload. Two outputs per photo: `display` and `thumb`. The original is never uploaded and never leaves the device.
 
-## 7. Tests (mandatory acceptance gates marked **G**)
-- **AUTO (Node):** sizing and budget math, request-id per circle, upload state machine transitions and retry, deadline and capacity text, caption rules, **EXIF/GPS-absence checker run on real device output (G)**.
-- **SQL:** unchanged 633 stay green; any new migration gets tests first.
-- **API integration (owner-run script extended), real Storage REST (G):** begin, upload, commit by the author; the author reads their own object; **other member before reveal: list, download and createSignedUrl all denied (G)**; late joiner; rejoiner for gap dates; former and removed member; author after circle deletion and after an account-deletion request; a deleted post's objects; upload outside the window, after expiry and for another user's path denied; overwrite after commit denied; client DELETE denied; wrong MIME and over-size refused; cross-circle independence (delete in one circle leaves the other). Positive reveal access for other members is a **Phase 5 gate** (no finalized story can exist yet).
-- **Concurrency:** existing submission scenarios re-run; plus parallel per-circle submissions of one photo.
-- **DEVICE (iPhone, manual, G):** camera and gallery permission flows (grant, deny, revoke), capture and pick, WebP and size on device, multi-circle send with one circle failing, offline mid-upload then resume, deadline passed, replace, remove, delete, dark mode, large text, VoiceOver. **Android remains a deferred pre-beta gate.**
-- **Cleanup consumer:** queue drained end to end in the hosted project (synthetic objects), idempotent re-run, failure back-off, account deletion queues and then removes a user's objects (the Phase 3 gap closed), nothing silently discarded.
+| Profile | display box | quality | typical display + thumb | notes |
+|---|---|---|---|---|
+| **Lean (recommended)** | fits 1080 x 1440 | WebP 0.65 | about 120 KB + 20 KB | sharp on phones, good for story playback |
+| Standard | fits 1080 x 1440 | WebP 0.75 | about 200 KB + 30 KB | |
+| High | fits 1440 x 1920 | WebP 0.80 | about 350 KB + 50 KB | fastest to fill storage |
 
-## 8. Sequence and effort (about 10 to 13 working days)
+thumb for all profiles: longest edge 360 px, quality 0.60. Adaptive guard: if display exceeds 300 KB, re-encode at quality 0.55, then 0.45; hard ceiling 900 KB (bucket limit is 1 MiB); a photo that cannot meet the ceiling is refused with a clear message.
+**Metadata:** (1) the picker is called with `exif: false` for camera shots; for library picks `exif: true` is requested **only** to read the original capture date, which is then used for `p_captured_at` (the server clamps it into the window) and discarded in memory, never logged or uploaded; (2) re-encoding through the manipulator creates a new file; (3) a **byte-level checker** (pure module, unit-tested) scans every output for `Exif` markers (JPEG APP1), the WebP `EXIF` and `XMP ` chunks, and GPS tags, and **refuses to upload if any is found**; (4) the checker is run in the device spike on real iPhone output as a hard gate. Residual risk recorded: the server cannot verify bytes; a modified client could upload non-WebP data under a WebP label, which only breaks that user's own photo for others, so the Phase 5 renderer must tolerate undecodable images.
+
+## 5. WebP compatibility and JPEG fallback
+**Fact (docs, v58):** `SaveFormat.WEBP` is listed for Android and iOS. **[Verify]** that iOS really produces WebP: the spike saves a real HEIC photo as WebP and checks the first 12 bytes are `RIFF....WEBP` and that `expo-image` renders it. (The check is on bytes, not on the file extension, because a library can write JPEG data into a `.webp` name.)
+**If WebP works:** no migration; Phase 4 ships as designed.
+**If iOS cannot write WebP (fallback, [Decision 6]):** migration 14 (section 8): bucket allows `image/jpeg` as well, `begin_submission` gets a `p_format` argument (`'webp'` default, `'jpeg'`), paths end `.webp` or `.jpg` accordingly, the Storage policies and `commit_submission` accept either, existing tests stay green and new tests cover JPEG. The client probes once per install (try WebP, check magic bytes, else JPEG) so Android keeps WebP. JPEG costs about 25 to 35 percent more storage at equal quality; the Lean profile compensates (JPEG q0.70).
+
+## 6. Storage capacity, 12 beta users
+Assumptions: 12 users, 4 photos per user per day (the maximum), each photo stored once **per destination circle** (D: independent per-circle records), 1 GB Free-plan storage **[Verify in the dashboard; plan limits can change]**, photos kept permanently (D5), thumbnails included.
+
+| Profile | per copy | circles per photo | copies/day | MB/day | days to fill 1 GB (full use) | days at 50 percent use |
+|---|---|---|---|---|---|---|
+| Lean | 140 KB | 1 | 48 | 6.7 | 149 | 298 |
+| Lean | 140 KB | 2 | 96 | 13.4 | 74 | 149 |
+| Lean | 140 KB | 3 | 144 | 20.2 | 50 | 99 |
+| Standard | 230 KB | 2 | 96 | 22.1 | 45 | 90 |
+| High | 400 KB | 2 | 96 | 38.4 | 26 | 52 |
+
+A realistic beta (2 circles, about half the photos) lasts **roughly 5 months on Lean, 3 months on Standard, 7 weeks on High**. Egress and database size are negligible at this scale. Controls: weekly usage check (owner-run read-only query script, no migration), warning at 70 percent (about the point to pause adding testers), and any upgrade needs your explicit approval; nothing is purchased by this plan.
+
+## 7. Storage cleanup Edge Function (mandatory before any photo ships)
+**Why an Edge Function:** deleting rows from `storage.objects` with SQL leaves the files behind (Supabase blocks it without an override), so deletion must go through the Storage API, which needs a service credential; that credential may only exist inside Edge Function secrets (CLAUDE.md).
+**Design.**
+1. **Trigger:** the existing one-minute `scheduler_tick` calls a private function `private.invoke_cleanup()` when due queue rows exist. It reads two Vault secrets (the function URL, because the project reference must never be committed, and a random 32-byte **purpose-limited scheduler token**) and issues one `net.http_post` with only that token in a header. **No service or secret key ever appears in a header.**
+2. **Authentication:** the function is deployed with JWT verification off and instead requires `x-scheduler-token`, compared in constant time with a secret of the same value; POST only; request body ignored; fixed batch cap (50 rows) and a 20-second time budget.
+3. **Claim:** it calls three private database functions, executable only by the service role and added to the privilege audit allow-list: `claim_cleanup_batch(n)` (selects due rows with `for update skip locked`, sets a 5-minute lease `claimed_until`), `complete_cleanup(ids)` (deletes the rows), `fail_cleanup(id, error_class)` (increments attempts, schedules the retry). The function cannot choose paths: it only deletes what the queue returned.
+4. **Delete:** one Storage API remove call per bucket batch. A missing object counts as success (**idempotent**). A crash after the remove but before `complete` just repeats harmlessly on the next lease.
+5. **Retries:** exponential back-off `min(2^attempts minutes, 60 minutes)`, up to 10 attempts, then the row is marked dead (`dead_at`) and kept for the owner to inspect, never silently dropped. The heartbeat marks "not ok" when any row is dead or the oldest due row is older than 30 minutes.
+6. **Logging:** counts and error classes only; never paths, tokens or URLs.
+7. **Also covers:** account deletion (the worker already queues the user's photo paths; the end-to-end test proves objects disappear) and, if avatars arrive later, their paths.
+**Alternative if you prefer no Edge Function [Decision 2]:** an owner-run script (`scripts/cleanup-storage.mjs`, hidden prompt for the service key, same claim/complete functions) run manually or weekly. Zero hosted components, but deletion (including "delete my account") is then only as prompt as you are, which is weak for a privacy promise. Recommended only as a stop-gap for a very small private test.
+
+## 8. Proposed database migrations (reviewed CLI migrations only; each with pgTAP tests first; none applied until you approve)
+| # | Name | Content | When |
+|---|---|---|---|
+| 13 | `cleanup_consumer` | queue columns `claimed_until`, `last_error_class`, `dead_at`; the three service-role-only functions above with explicit grants and the audit allow-list; `private.invoke_cleanup()`; `scheduler_tick` calls it and reports dead/oldest-due in the heartbeat; pg_net exposure note (no client-callable SQL builder, header carries only the scheduler token). Vault secrets are created by you at hidden prompts, not in a migration. | always |
+| 14 | `jpeg_fallback` | bucket `image/jpeg` added; `begin_submission(... p_format)`; extension-aware path function; Storage policy and `commit_submission` accept either extension | **only if** the iOS WebP spike fails |
+No other schema change is expected (captions, limits, windows, replace and delete exist). The generated types are regenerated after each migration.
+
+## 9. Signed URLs, interruptions, replacement and partial failure
+**Signed URLs [Decision 4].** Phase 4 shows only **my own** photos. Options: (A) client calls `createSignedUrls` with its own JWT, 300 s lifetime: authorization is Storage RLS, but the lifetime is chosen by the client and cannot be enforced by the server (a modified client could ask for a day). (B) an Edge Function signs with a server-fixed 60 to 300 s lifetime after its own check: strongest, costs another function and a round trip. (C) no URL at all: `expo-image` loads the authenticated object endpoint with the user's `Authorization` header; nothing shareable exists, but the on-device disk cache holds the images (cleared on sign-out) and **[Verify]** header support and caching behavior. **Recommendation:** A for Phase 4 (own photos only, low risk, simplest), documented residual risk, URLs held in memory only, never logged; **B before Phase 5**, when other members' photos appear.
+**Interruption.** Per-circle state machine `idle, processing, begun, uploading, committing, done, failed(reason)`. Processed files live in the cache directory. A retry reuses the **same `request_id`** (idempotent `begin_submission` returns the same post and paths), re-uploads (upsert allowed only to the author's own pending path) and commits again. If the app is killed, the in-memory outbox is lost; the pending post expires after 30 minutes and its objects are queued for deletion; the user simply re-sends. A persistent outbox is rejected for the beta (extra storage of private photos on device, little value for 12 users). A late commit after expiry or the deadline is refused by the server and shown as such (server clock only, no grace).
+**Replacement.** A new post is begun (capacity rule allows it at the limit) and uploaded to **new** paths; the old photo stays visible until the commit succeeds; on success the old objects are queued for cleanup; on any failure the old photo is untouched (backend guarantee, tested).
+**Partial failure.** One independent request per circle, never a cross-circle transaction; results reported per row; failed circles retry individually; deleting in one circle never affects another.
+
+## 10. The eight decisions
+### Decision 1: capture approach and dependencies
+- **Options:** (a) `expo-image-picker` for camera and library plus `expo-image-manipulator` (2 packages); (b) add `expo-camera` for an in-app viewfinder (3 packages); (c) library only.
+- **Recommendation: (a).** The system camera is reliable, needs one fewer native module, lets the OS handle orientation, HDR and permissions, and is enough for the beta. Add `expo-camera` later only if you want a custom, BeReal-style viewfinder.
+- **Security:** (a) smallest permission surface: library needs no permission, camera is just-in-time, no microphone; (b) adds continuous camera access in app code.
+- **Cost:** none either way (open-source SDK modules).
+- **Trade-offs:** (a) less UI control (no overlays, no front/back flash styling); (b) 2 to 3 more days and more device-specific bugs.
+### Decision 2: cleanup consumer
+- **Options:** (a) Edge Function driven by the existing tick (section 7); (b) owner-run script; (c) defer (not allowed to ship photos; would only permit a closed no-photo test).
+- **Recommendation: (a).** Genuine, timely deletion is part of the privacy promise; the design is bounded, idempotent and uses a token that can do nothing else.
+- **Security:** (a) introduces the first service-role-holding component and the first `pg_net` call; mitigated by token-only header, claim-only database functions, no path control, no logging of sensitive values; independent `security-reviewer` pass before deploy. (b) the key sits on your laptop only at a hidden prompt.
+- **Cost:** Free plan covers Edge Function invocations and pg_net at this volume (one call per minute only when work is due). No purchase.
+- **Trade-offs:** (a) hosted changes you must approve (function deploy, 3 secrets, Vault entries); (b) manual and easy to forget.
+### Decision 3: storage plan and quality profile
+- **Options:** Lean, Standard or High profile (section 4 and 6); weekly usage check.
+- **Recommendation: Lean**, 70 percent warning, no purchase without your approval.
+- **Security:** none (smaller files do not change access control).
+- **Cost:** Lean about 13 MB/day for the realistic beta, about 5 months in 1 GB; higher profiles shorten that to 3 months or 7 weeks. Paid storage is outside current approvals.
+- **Trade-offs:** Lean is a little softer on large displays; story playback is full-screen on a phone, where it is fine **[Verify on device]**.
+### Decision 4: signed URLs (D14)
+- **Options:** A client-signed 300 s, B Edge Function signing, C authenticated fetch with no URL (section 9).
+- **Recommendation:** A now (own photos only), B before Phase 5.
+- **Security:** A has a non-enforceable lifetime (low risk for own photos, higher for others' photos); B and C are stronger.
+- **Cost:** none.
+- **Trade-offs:** A is the least code; B adds a function and latency; C needs caching verification.
+### Decision 5: captions
+- **Options:** keep 100 characters; raise toward 500 (table limit); disable.
+- **Recommendation:** 100, shown on the preview and in My photos today, optional.
+- **Security:** captions are user text shown to friends only after reveal; always rendered as plain text, never as markup or links; length checked on client and server.
+- **Cost:** none. **Trade-offs:** short captions keep the story layout predictable (Phase 5).
+### Decision 6: WebP, with JPEG fallback
+- **Options:** (a) WebP only; (b) WebP with approved JPEG fallback migration 14 if iOS cannot write WebP; (c) JPEG everywhere.
+- **Recommendation: (b).** Smallest storage when it works; the fallback is pre-approved so a failed spike does not stall you.
+- **Security:** a second MIME type widens the bucket allow-list slightly; policies and tests cover both; the byte checker covers both.
+- **Cost:** JPEG would add 25 to 35 percent storage on iOS only if the fallback triggers. **Trade-offs:** one extra migration and tests, about 1 to 2 days, only if needed.
+### Decision 7: gallery photos
+- **Options:** (a) allow any library photo, with capture time clamped into the window by the server (current backend rule); (b) only photos taken today; (c) camera only.
+- **Recommendation: (a),** matching "share what happened today" loosely and the already-built backend; the circle sees only the submitted day.
+- **Security:** old photos may contain information the user no longer remembers; EXIF and GPS are always stripped and verified. **Cost:** none.
+- **Trade-offs:** (b) needs trustworthy capture time (EXIF can be absent or edited) and frustrates users; (c) removes the library flow.
+### Decision 8: permission wording
+- **Options:** my draft below, or your wording. Camera: "Ourviyo uses the camera so you can take photos to share with your circles." Photos: "Ourviyo accesses the photos you choose so you can share them with your circles." Microphone: not requested.
+- **Recommendation:** the draft (honest, specific, short).
+- **Security/Cost:** none; store reviewers read these strings. **Trade-offs:** fixed in the native build, so changing them later needs a new build.
+
+## 11. Security requirements (checklist)
+Upload paths come only from `begin_submission`; no client-supplied user, membership or time is trusted; no EXIF/GPS leaves the device (byte checker and device test); no photo, path, URL or token in logs; signed URLs never stored; `anon` and `authenticated` still cannot delete objects; the cleanup function is the only service-role holder, authenticates a scheduler token, cannot choose paths and cannot be driven by clients; new functions revoke PUBLIC/anon/authenticated/service_role then grant only intended roles with audit allow-list updates; independent `security-reviewer` pass on the submission layer, the function and the Storage-API tests before deployment.
+
+## 12. Testing and acceptance criteria (G = mandatory gate)
+- **Unit (Node):** sizing and budget math, adaptive quality, request id per circle, per-circle state machine and retry, deadline and capacity wording, caption rules, **EXIF/WebP/JPEG byte checker including real device output (G)**.
+- **SQL (pgTAP):** all 633 stay green; migration 13 (and 14 if needed) tests first: claim lease and skip-locked behavior, retry back-off, dead rows, grants and audit allow-list, token never in logs, scheduler heartbeat.
+- **Real Storage REST, owner-run (G):** author begin, upload, commit and read own; **other member before reveal denied for list, download and createSignedUrl (G)**; late joiner; rejoiner; former and removed member; author after circle deletion and after account deletion request; upload outside the window, after expiry, to another user's path, overwrite after commit, client DELETE, wrong MIME and over-size all denied; replacement keeps the old photo on failure; cross-circle independence. Positive access for other members is a Phase 5 gate (no finalized story can exist yet).
+- **Cleanup end to end (G):** synthetic objects removed through the hosted function; idempotent re-run; forced failure shows back-off and dead row; account deletion removes the user's objects.
+- **Concurrency:** existing 12 scenarios re-run, plus parallel per-circle submissions of one photo.
+- **iPhone (manual, G):** camera and library flows (grant, deny, revoke in Settings), WebP bytes and size on device, multi-circle send with one circle failing, offline mid-upload then retry, deadline passed, replace, remove, delete, dark mode, large text, VoiceOver. **Android stays a deferred pre-beta gate and is recorded as not tested.**
+- **Acceptance:** all above pass; lint, typecheck, unit tests and both bundles pass; docs updated; no unresolved security-review blocker; clean pushed tree; no hosted change applied without a recorded approval.
+
+## 13. Sequence and effort (about 10 to 13 working days from approval)
 | Step | Work | Days |
 |---|---|---|
-| 4.0 | Your decisions and approvals (section 9) | owner |
-| 4.1 | Spike on a real iPhone: install the three packages; WebP write, EXIF removal, bytes upload via the existing client, signed URL | 1 |
-| 4.2 | (If needed) migration 13 JPEG fallback with tests and review | 1 |
-| 4.3 | Cleanup consumer: Edge Function, Vault token, cron call, tests, review, deploy | 2 to 3 |
+| 4.0 | Your decisions and approvals | owner |
+| 4.1 | iPhone spike: install the two packages, WebP bytes, EXIF checker, upload bytes with the existing client, signed URL | 1 |
+| 4.2 | (only if needed) migration 14 JPEG fallback with tests | 1 |
+| 4.3 | Cleanup consumer: migration 13 tests and review, function, secrets (you, hidden prompts), deploy, end-to-end proof | 2 to 3 |
 | 4.4 | Processing and submission engine (pure modules and API layer) with unit tests | 2 |
-| 4.5 | Screens: capture, preview and caption, destination picker, My photos today, replace, remove, delete | 3 |
-| 4.6 | Storage-API integration tests (G), concurrency additions, iPhone test plan and run, docs, security review, commit | 2 to 3 |
+| 4.5 | Screens: sheet, preview and caption, destination picker, progress, My photos today, replace, remove, delete | 3 |
+| 4.6 | Storage REST tests (G), concurrency additions, iPhone plan and run, docs, security review, commit | 2 to 3 |
 
-## 9. Decisions needed from you
-1. Approve the three packages (and `expo-file-system` only if the spike proves it necessary).
-2. Approve the Edge Function, its secrets, the Vault scheduler token and the cron call (hosted changes), and the pg_net note.
-3. **Storage capacity plan:** display-size target (recommend about 120 KB), weekly usage check, and what happens at about 80 percent of the 1 GB (no purchase is made without your approval).
-4. D14 signed-URL approach for Phase 4 (recommend client signing at 300 s for own photos only; Edge-Function signing before Phase 5).
-5. Caption length (keep 100), and whether captions are shown in "My photos today".
-6. If iOS cannot write WebP: approve the JPEG fallback migration (recommended).
-7. Gallery photos: confirm the policy that any photo (including an old one) may be submitted, with capture time clamped into the window (already the backend rule).
-8. Permission rationale wording (I will draft it for your review).
-
-## 10. Acceptance criteria
-A member can capture or pick a photo, add an optional caption, choose circles, and see it sent independently to each (with per-circle failure shown and retryable); the same photo is processed once (WebP or approved fallback, within the size budget, EXIF and GPS proven absent on real output); limits, deadlines and capacity come only from the server and are shown per circle in local time; replace, remove and delete behave per the backend rules with confirmation; nothing of another member's is ever shown; every Storage-API denial test passes (G); the cleanup consumer drains the queue end to end and account deletion removes the user's objects (G); all existing 633 database assertions, 60 unit tests, 61 API assertions and 12 concurrency scenarios stay green and are extended; lint, typecheck and both bundles pass; iPhone checklist run and recorded honestly; Android recorded as a deferred gate; docs updated; independent security review has no unresolved blockers; clean pushed tree.
-
-## 11. Deferred to later phases
-Highlight story, manifests, finalization, reveal and viewing others' photos (5); reminders and notifications, quiet hours (6); Android device testing, D13 deliverables, store submission, captcha and abuse limits, pg_net exposure review, build-time secret-key check, production project (7).
+## 14. Deferred
+Highlight story, manifests, finalization and viewing others' photos (5); reminders and notifications (6); Android device testing, D13 deliverables, captcha and abuse limits, production project, build-time secret-key check, store submission (7).
