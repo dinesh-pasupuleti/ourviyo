@@ -1,7 +1,7 @@
 # Ourviyo: Email sign-in codes (Brevo + Supabase) and the hosted Auth change
 
-Status 2026-12-01: **nothing here has been applied to the hosted project.** The local `supabase/config.jsonc` and
-`supabase/templates/otp_code.html` hold the intended state. Never run a bare `supabase config push`. SMTP credentials are typed only
+Status 2026-12-01: **APPLIED to ourviyo-dev** after the owner configured custom SMTP (Brevo) and approved the 4-entry delta. `supabase config push --remote=<ref> --yes` wrote only: `auth.email.otp_length` (6), `auth.email.otp_expiry` (600), and the Confirm-signup and Magic-Link template subjects and bodies; no secret was sent, the six SMTP properties were left as the owner set them, and `supabase config diff` afterwards shows **0 updates** (only the 6 SMTP properties appear, as remote-only, because the file intentionally does not declare them). The local `supabase/config.jsonc` and
+`supabase/templates/otp_code.html` hold the applied state. Never run a bare `supabase config push`. SMTP credentials are typed only
 by the owner, directly into the Supabase dashboard: never into chat, files, logs or `EXPO_PUBLIC_*` variables.
 
 ## 1. Can Brevo deliver sign-in codes without buying a domain? Plausible, unproven (the test in section 4 decides)
@@ -39,7 +39,7 @@ by the owner, directly into the Supabase dashboard: never into chat, files, logs
 ## 4. Delivery test (owner, after sections 2 and 3)
 Open the app, request a code to each of: your Gmail, an Outlook or Hotmail address, an iCloud or Yahoo address, and (with their permission) each tester. For each, record: seconds to arrive, inbox versus spam, and in "Show original" the lines `spf=`, `dkim=`, `dmarc=`. **Pass:** every code lands in the inbox on all three provider types within 60 seconds with DKIM or DMARC pass. Write the results below before inviting testers.
 
-Results: _not yet run_.
+Results: _not yet run_ (the first test is the owner's own address; record each provider here).
 
 ## 5. Abuse and operational notes (from the security review)
 - The 30-emails-per-hour project limit is shared: anyone who can request codes for random addresses can exhaust it and block every tester for an hour, and can harm sender reputation. Acceptable for a private invite-only beta; **captcha and stricter limits are a Phase 7 gate before any public launch.**

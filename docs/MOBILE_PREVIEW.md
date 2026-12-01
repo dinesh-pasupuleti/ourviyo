@@ -32,10 +32,16 @@ A QR code appears. Your Mac and iPhone must be on the **same Wi-Fi**. (If they c
 3. You should see: the **Welcome** screen (dawn wash, ring-and-sunrise mark, "ourviyo", "Little moments, opened together at 8."), then **Continue with email**, then the **email** screen (try an invalid address to see the inline error), then **send a code** to your own address to reach the **code-entry** screen.
 4. Light and dark: change iPhone Settings, Display; the app follows it. Try large text (Settings, Accessibility, Display and Text Size) and Reduce Motion.
 
-## What works before SMTP and the hosted change
-- Welcome, email entry and validation, the code-entry screen layout, resend countdown: yes.
-- Receiving a usable code: **no, and it cannot be tested with the built-in sender**: Supabase refuses template changes on a free project until custom SMTP is configured, so Brevo must be connected first. Until the hosted change is applied, the hosted code length is 8 and the default email contains a link, not a code. Using the built-in sender, only your own project-team address can receive mail, at about 2 emails per hour.
-- Onboarding, Home and Settings need a signed-in session, so they appear only after real sign-in is possible (sections 2 and 3 of `docs/EMAIL_SETUP.md`).
+## Sign in and finish onboarding (now possible: SMTP and the 6-digit code template are live)
+1. In Expo Go, **Continue with email**, enter your address, **Send code**. The email "Your Ourviyo sign-in code" should arrive within a minute with a **6-digit code** (no link). Check spam if not; note which folder and how long it took in `docs/EMAIL_SETUP.md` section 4.
+2. Type or paste the code. It auto-submits after the sixth digit. A wrong or expired code shows a generic message and clears the boxes; **Resend code** unlocks after 60 seconds.
+3. **Profile screen:** enter your display name; your device time zone is shown for you to confirm ("Yes, that's right") or change with the search picker; tick "I confirm that I am 18 or older"; **Continue**.
+4. You land on **Home** (no fake data; it explains circles). **Settings**: your name, your time zone (a change is refused for 24 hours after the last one; the first change right after onboarding is allowed), **Sign out**.
+5. Also try: close and reopen Expo Go (you stay signed in), airplane mode then reopen (you should see the offline retry screen, not the login), sign out then back in.
+
+If you signed in earlier with the old link email, your address already exists as an unconfirmed account; that is fine, the new code works for it.
+
+If something fails, tell me the exact on-screen message and the time; I can check the project's Auth logs with you.
 
 ## Notes
 - Expo Go shows the Expo Go icon and a generic launch screen, not the Ourviyo icon and splash; those need a development or release build (later).
