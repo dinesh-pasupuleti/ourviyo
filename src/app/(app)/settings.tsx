@@ -74,6 +74,7 @@ export default function Settings() {
         <ThemedText type="caption" themeColor="textSecondary">Permanently removes your account and data. It cannot be undone.</ThemedText>
         <Button label="Delete account" variant="dangerQuiet" size="sm" onPress={() => router.push('/delete-account')} />
       </View>
+      {__DEV__ ? <Button label="Photo spike (dev only)" variant="secondary" size="sm" onPress={() => router.push('/photo-spike')} /> : null}
       <Button
         label="Sign out"
         variant="secondary"

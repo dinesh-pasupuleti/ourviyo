@@ -43,7 +43,15 @@
         }
       ],
       "expo-secure-store",
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Ourviyo accesses the photos you choose so you can share them with your circles.",
+          "cameraPermission": "Ourviyo uses the camera so you can take photos to share with your circles.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
