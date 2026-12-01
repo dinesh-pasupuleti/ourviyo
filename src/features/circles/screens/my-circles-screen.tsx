@@ -21,6 +21,7 @@ import { confirmAcceptTransfer, confirmDeclineTransfer } from '../confirmations.
 import { useIncomingTransfers, useMyCircles, useMyId } from '../hooks.ts';
 import { describeExpiry, mapAcceptOutcome } from '../transfer.ts';
 import { useActionRunner } from '../use-action-runner.ts';
+import { TodayCard } from '@/features/photos/screens/today-card';
 
 const STEPS = [
   ['Share through the day', 'Add a few photos to the circles you choose.'],
@@ -93,6 +94,7 @@ export function MyCirclesScreen() {
       ) : null}
       {list && list.length > 0 ? (
         <>
+          <TodayCard />
           <View style={styles.list}>
             {list.map((c) => (
               <CircleCard key={c.id} circle={c} isOwner={c.ownerId === me} onPress={() => router.push(`/circles/${c.id}`)} />

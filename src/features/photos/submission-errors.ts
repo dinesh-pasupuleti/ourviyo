@@ -1,0 +1,90 @@
+/**
+ * Server error codes the submission RPCs can raise (begin_submission, commit_submission, get_submission_state) and what
+ * each means for the user. A single typed table: the unit tests assert every code has a message and that every code raised
+ * by the capture-eligibility migration is listed.
+ */
+export type FailureKind =
+  | 'capture_time'
+  | 'deadline'
+  | 'capacity'
+  | 'not_member'
+  | 'circle_gone'
+  | 'rate_limited'
+  | 'expired'
+  | 'conflict'
+  | 'invalid'
+  | 'already_sent'
+  | 'sign_in'
+  | 'server'
+  | 'network'
+  | 'upload_denied'
+  | 'upload_rejected'
+  | 'unknown_outcome'
+  | 'abandoned';
+
+export type Stage = 'begin' | 'upload' | 'commit' | 'reconcile';
+export type Resume = 'begin' | 'upload' | 'commit' | 'reconcile';
+
+export type CodeInfo = {
+  kind: FailureKind;
+  message: string;
+  retryable: boolean;
+  /** Retry needs a NEW request id (the old request can no longer succeed as it is). */
+  restart?: boolean;
+  /** The user should be offered the camera instead. */
+  offerCamera?: boolean;
+  /** Retry must re-upload both files (the server could not find them). */
+  resetUploads?: boolean;
+  /** Overrides the stage the retry resumes from. */
+  resume?: Resume;
+};
+
+const CAMERA = 'Take a new photo with the camera instead.';
+
+export const SERVER_ERROR_TABLE = {
+  // capture time (begin_submission; library photos)
+  capture_time_missing: { kind: 'capture_time', message: `This photo has no capture time, so we can't tell if it was taken today. ${CAMERA}`, retryable: false, offerCamera: true },
+  capture_time_invalid: { kind: 'capture_time', message: `We couldn't read when this photo was taken. ${CAMERA}`, retryable: false, offerCamera: true },
+  capture_time_ambiguous: { kind: 'capture_time', message: `We couldn't tell exactly when this photo was taken, because the clocks changed around then. ${CAMERA}`, retryable: false, offerCamera: true },
+  capture_outside_window: { kind: 'capture_time', message: `This photo wasn't taken within today's window for this circle. Only photos taken today can be added from your library. ${CAMERA}`, retryable: false, offerCamera: true },
+  capture_in_future: { kind: 'capture_time', message: "This photo's time is in the future. Check your phone's date and time, or take a new photo with the camera.", retryable: false, offerCamera: true },
+  invalid_capture_source: { kind: 'invalid', message: 'Something went wrong with this photo. Please start again.', retryable: false },
+  // windows and deadlines
+  no_open_window: { kind: 'deadline', message: "Photos can't be added to this circle right now.", retryable: false },
+  window_closed: { kind: 'deadline', message: 'The deadline for this circle has passed, so this photo could not be added.', retryable: false },
+  // capacity and replacement
+  daily_limit_reached: { kind: 'capacity', message: "You've already added all your photos for today in this circle.", retryable: false },
+  replacement_target_gone: { kind: 'conflict', message: 'The photo you wanted to replace is no longer there.', retryable: false },
+  replacement_in_progress: { kind: 'conflict', message: 'Another replacement is already in progress for this photo. Try again in a moment.', retryable: true },
+  // membership, circle and account
+  not_authorized: { kind: 'not_member', message: "You're no longer a member of this circle, so this photo was not added.", retryable: false },
+  not_found: { kind: 'circle_gone', message: 'This circle is no longer available.', retryable: false },
+  not_authenticated: { kind: 'sign_in', message: 'Please sign in again to send this photo.', retryable: false },
+  not_onboarded: { kind: 'invalid', message: 'Finish setting up your profile first.', retryable: false },
+  // pending post lifecycle
+  pending_expired: { kind: 'expired', message: 'This upload took too long. Tap retry to start it again.', retryable: true, restart: true },
+  not_pending: { kind: 'expired', message: 'This upload is no longer waiting to be completed. Tap retry to start it again.', retryable: true, restart: true },
+  objects_missing: { kind: 'server', message: "Your photo didn't finish uploading. Tap retry to upload it again.", retryable: true, resetUploads: true, resume: 'upload' },
+  idempotency_conflict: { kind: 'conflict', message: 'This send got mixed up with an earlier attempt. Tap retry to start it again.', retryable: true, restart: true },
+  already_committed: { kind: 'already_sent', message: 'A photo was already sent for this request.', retryable: false },
+  // input validation
+  invalid_request: { kind: 'invalid', message: 'Something went wrong with this photo. Please start again.', retryable: false },
+  invalid_dimensions: { kind: 'invalid', message: "This photo's size isn't allowed. Try another one.", retryable: false },
+  invalid_caption: { kind: 'invalid', message: "This caption can't be used. Please shorten or change it.", retryable: false },
+  // limits and server trouble
+  rate_limited: { kind: 'rate_limited', message: 'Too many attempts in a short time. Please wait a minute and try again.', retryable: true },
+  config_missing: { kind: 'server', message: 'Ourviyo is having trouble right now. Please try again in a moment.', retryable: true },
+} as const satisfies Record<string, CodeInfo>;
+
+export type ServerErrorCode = keyof typeof SERVER_ERROR_TABLE;
+export const SERVER_ERROR_CODES = Object.keys(SERVER_ERROR_TABLE) as ServerErrorCode[];
+
+export function isServerErrorCode(code: string): code is ServerErrorCode {
+  return Object.prototype.hasOwnProperty.call(SERVER_ERROR_TABLE, code);
+}
+
+export const UNKNOWN_CODE_INFO: CodeInfo = { kind: 'server', message: 'Something went wrong. Please try again.', retryable: true };
+
+export function infoForCode(code: string): CodeInfo {
+  return isServerErrorCode(code) ? SERVER_ERROR_TABLE[code] : UNKNOWN_CODE_INFO;
+}

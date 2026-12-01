@@ -60,11 +60,22 @@ def query(sql, readonly=False):
     return None, f"{m.group(1)} {m.group(2)}".strip() if m else msg[:300]
 
 
+TRANSIENT = re.compile(r"unexpected status 5\d\d|unparseable|502|503|504|bad gateway|timed out", re.I)
+
+
 def must(sql, readonly=False):
-    rows, err = query(sql, readonly)
-    if err:
-        raise RuntimeError("setup/verify failed: " + err)
-    return rows
+    # Read-only checks and DELETE-only cleanup statements are idempotent, so a transient platform failure (a gateway 5xx page,
+    # a timeout) is retried; setup statements that create fixtures are NOT retried, to avoid a duplicate if the first call ran.
+    low = sql.lower()
+    idempotent = readonly or "insert into" not in low and ("delete from" in low or low.lstrip().startswith("select"))
+    attempts = 4 if idempotent else 1
+    for attempt in range(1, attempts + 1):
+        rows, err = query(sql, readonly)
+        if not err:
+            return rows
+        if attempt == attempts or not TRANSIENT.search(err):
+            raise RuntimeError("setup/verify failed: " + err)
+        time.sleep(4 * attempt)
 
 
 def claims(n):

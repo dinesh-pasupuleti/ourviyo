@@ -1,0 +1,114 @@
+import { parseExifCaptureTime, type CaptureTime } from './capture-time.ts';
+import type { TempGroup } from './temp-files.ts';
+
+/**
+ * Thin, typed wrappers around the system picker (expo-image-picker). The picker itself is injected (see capture-expo.ts),
+ * so permission, cancellation and recovery mapping is unit-tested with fakes.
+ *
+ * Library photos: no permission is needed for the system picker. EXIF is requested ONLY so the original capture time can
+ * be read; the exif object is parsed and dropped immediately, never stored, returned or logged.
+ * Camera photos: permission is requested just in time; EXIF is not requested and no capture time is sent (the server
+ * uses its own receive time).
+ */
+export type PickedPhoto = {
+  source: 'camera' | 'library';
+  uri: string;
+  width: number;
+  height: number;
+  capture: CaptureTime;
+  /** True when the photo came back through Android's pending-result recovery (treated as a library photo). */
+  recovered: boolean;
+};
+
+export type CaptureOutcome =
+  | { kind: 'photo'; photo: PickedPhoto }
+  | { kind: 'cancelled' }
+  | { kind: 'permission_denied'; canAskAgain: boolean; message: string }
+  | { kind: 'permission_restricted'; message: string }
+  | { kind: 'error'; message: string };
+
+export type PortPermission = { granted: boolean; canAskAgain: boolean; status: string };
+export type PortAsset = { uri: string; width: number; height: number; exif?: Record<string, unknown> | null; type?: string | null };
+export type PortResult = { canceled: true } | { canceled: false; assets: readonly PortAsset[] };
+export type PortPending = PortResult | { code: string; message: string } | null;
+export type PickerPort = {
+  requestCameraPermission(): Promise<PortPermission>;
+  /** Launches the system camera (exif off, images only, no editing). */
+  launchCamera(): Promise<PortResult>;
+  /** Launches the system library picker (images only, single selection, exif on). */
+  launchLibrary(): Promise<PortResult>;
+  /** Android only: result lost when the system killed the activity; null elsewhere or when nothing is pending. */
+  getPending(): Promise<PortPending>;
+  openSettings(): Promise<void>;
+};
+
+export const CAPTURE_MESSAGES = {
+  denied: 'Camera access is off. You can choose a photo from your library instead.',
+  deniedSettings: 'Camera access is off for Ourviyo. You can turn it on in Settings, or choose a photo from your library.',
+  restricted: 'The camera is restricted on this phone, so Ourviyo cannot use it. You can choose a photo from your library instead.',
+  unreadable: "We couldn't read that photo. Please try another one.",
+  failed: 'Something went wrong. Please try again.',
+} as const;
+
+const err = (message: string): CaptureOutcome => ({ kind: 'error', message });
+
+function fromResult(result: PortResult, source: 'camera' | 'library', recovered: boolean): CaptureOutcome {
+  if (result.canceled) return { kind: 'cancelled' };
+  const asset = result.assets[0];
+  if (!asset) return { kind: 'cancelled' };
+  if (asset.type !== undefined && asset.type !== null && asset.type !== 'image') return err(CAPTURE_MESSAGES.unreadable);
+  if (typeof asset.uri !== 'string' || asset.uri === '' || !(asset.width > 0) || !(asset.height > 0)) return err(CAPTURE_MESSAGES.unreadable);
+  // Library photos only: read the original capture time, then let the exif object go out of scope (never stored or logged).
+  const capture: CaptureTime = source === 'library' ? parseExifCaptureTime(asset.exif ?? null) : { kind: 'missing' };
+  return { kind: 'photo', photo: { source, uri: asset.uri, width: asset.width, height: asset.height, capture, recovered } };
+}
+
+export async function takePhoto(port: PickerPort): Promise<CaptureOutcome> {
+  try {
+    const perm = await port.requestCameraPermission();
+    if (!perm.granted) {
+      if (perm.status === 'restricted') return { kind: 'permission_restricted', message: CAPTURE_MESSAGES.restricted };
+      return { kind: 'permission_denied', canAskAgain: perm.canAskAgain, message: perm.canAskAgain ? CAPTURE_MESSAGES.denied : CAPTURE_MESSAGES.deniedSettings };
+    }
+    return fromResult(await port.launchCamera(), 'camera', false);
+  } catch {
+    return err(CAPTURE_MESSAGES.failed);
+  }
+}
+
+export async function chooseFromLibrary(port: PickerPort): Promise<CaptureOutcome> {
+  try {
+    return fromResult(await port.launchLibrary(), 'library', false);
+  } catch {
+    return err(CAPTURE_MESSAGES.failed);
+  }
+}
+
+/**
+ * Android: if the system killed the app while the picker was open, the selection can be recovered once at launch.
+ * The picker does not say which one was used, so the result is treated as a library photo (stricter server rules).
+ * Returns null when nothing is pending. A recovered camera photo may therefore be refused for a missing capture time.
+ */
+export async function recoverPendingPhoto(port: PickerPort): Promise<CaptureOutcome | null> {
+  try {
+    const pending = await port.getPending();
+    if (pending === null) return null;
+    if ('code' in pending) return err(CAPTURE_MESSAGES.failed);
+    if (pending.canceled) return null;
+    return fromResult(pending, 'library', true);
+  } catch {
+    return null;
+  }
+}
+
+export function openAppSettings(port: PickerPort): Promise<void> {
+  return port.openSettings().catch(() => undefined);
+}
+
+/**
+ * Registers the picker's file for cleanup. Camera captures are copies the picker made in the cache directory (app-owned,
+ * deleted when the group is disposed). Library photos are never registered for deletion.
+ */
+export function trackPickedPhoto(group: TempGroup, photo: PickedPhoto): void {
+  group.add(photo.uri, photo.source === 'camera' ? 'app' : 'user');
+}
