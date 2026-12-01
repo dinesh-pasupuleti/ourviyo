@@ -352,6 +352,15 @@
     // },
 
     // Multi-factor-authentication is available to Supabase Pro plan.
+    // OTP-only enforcement (docs/AUTH_PASSWORD_PATH.md): rejects password token issuance. Declared DISABLED here; it is
+    // enabled only by the separately approved hosted change (flip "enabled" to true, diff, push).
+    "hook": {
+      "custom_access_token": {
+        "enabled": false,
+        "uri": "pg-functions://postgres/private/custom_access_token_hook"
+      }
+    },
+
     "mfa": {
       // Control how many MFA factors can be enrolled at once per user.
       "max_enrolled_factors": 10,

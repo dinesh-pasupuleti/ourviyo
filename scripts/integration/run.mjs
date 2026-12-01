@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Real API integration test: actual Auth sessions and PostgREST calls for synthetic users. OWNER-RUN.
 //   node --env-file=.env.local scripts/integration/run.mjs
-// Needs migration 8 deployed. Reads EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY from .env.local and asks for
+// Needs migrations through 8 deployed (and, unless --before-hardening is given, the OTP-only hook enabled). Reads EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY from .env.local and asks for
 // the privileged (service-role) key at a HIDDEN prompt: it is held in memory only, never printed, logged or written.
 // The privileged key is used only to create/delete confirmed synthetic users (zz-int-*@example.invalid); every
 // assertion runs as an ordinary signed-in user with the anon key. Cleanup runs even on failure.
@@ -47,18 +47,37 @@ function cleanup() {
 }
 
 const stamp = randomBytes(3).toString('hex');
-const users = ['a', 'b', 'c'].map((n) => ({ n, email: `zz-int-${n}-${stamp}@example.invalid`, password: randomBytes(18).toString('base64url'), client: newClient(ANON), id: '' }));
+const HARDENED = !process.argv.includes('--before-hardening'); // password sign-in must be refused once the OTP-only hook is enabled
+const users = ['a', 'b', 'c'].map((n) => ({ n, email: `zz-int-${n}-${stamp}@example.invalid`, client: newClient(ANON), id: '' }));
 try {
   const existing = await admin.auth.admin.listUsers({ perPage: 200 });
   const leftovers = (existing.data?.users ?? []).filter((u) => (u.email ?? '').startsWith('zz-int-'));
   if (leftovers.length) { console.error('Leftover synthetic users exist; run cleanup first (cleanup.sql).'); process.exit(2); }
 
   for (const u of users) {
-    const r = await admin.auth.admin.createUser({ email: u.email, password: u.password, email_confirm: true, user_metadata: { timezone: 'UTC' } });
-    check(`create synthetic user ${u.n}`, !r.error, err(r)); u.id = r.data?.user?.id ?? '';
-    const s = await u.client.auth.signInWithPassword({ email: u.email, password: u.password });
-    check(`user ${u.n} signs in with a real session`, !s.error && !!s.data.session, err(s));
+    // password-free synthetic workflow: the account has no password; the session comes from an email code obtained via
+    // admin generateLink (no email is sent) and verified with verifyOtp exactly like the app does
+    const r = await admin.auth.admin.createUser({ email: u.email, email_confirm: true, user_metadata: { timezone: 'UTC' } });
+    check(`create synthetic user ${u.n} (no password)`, !r.error, err(r)); u.id = r.data?.user?.id ?? '';
+    const link = await admin.auth.admin.generateLink({ type: 'magiclink', email: u.email });
+    const s = await u.client.auth.verifyOtp({ email: u.email, token: link.data?.properties?.email_otp ?? '', type: 'email' });
+    check(`user ${u.n} signs in with a real session via email code`, !s.error && !!s.data.session, err(s));
   }
+
+  // password-path regression (OTP-only model): a password account must NOT be able to obtain a session
+  const pwEmail = `zz-int-pw-${stamp}@example.invalid`; const pwSecret = randomBytes(18).toString('base64url');
+  const pwUser = await admin.auth.admin.createUser({ email: pwEmail, password: pwSecret, email_confirm: true });
+  if (HARDENED) {
+    const pwTry = await newClient(ANON).auth.signInWithPassword({ email: pwEmail, password: pwSecret });
+    check('password sign-in is refused (OTP-only hardening active)', !!pwTry.error && !pwTry.data?.session, pwTry.data?.session ? 'A SESSION WAS ISSUED' : err(pwTry));
+    check('the refusal is the hardening message, not a generic failure', /disabled|email code|hook/i.test(pwTry.error?.message ?? ''), err(pwTry));
+    const link2 = await admin.auth.admin.generateLink({ type: 'magiclink', email: pwEmail });
+    const otpLogin = await newClient(ANON).auth.verifyOtp({ email: pwEmail, token: link2.data?.properties?.email_otp ?? '', type: 'email' });
+    check('the same account still signs in normally with an email code', !otpLogin.error && !!otpLogin.data?.session, err(otpLogin));
+  } else {
+    console.log('SKIP  password regression (run with the hardening enabled, i.e. without --before-hardening)');
+  }
+  void pwUser;
   const [A, B, C] = users;
   const anon = newClient(ANON);
 

@@ -62,7 +62,7 @@ try {
   await anon.auth.signOut({ scope: 'local' });
 
   const late = await newClient(ANON).auth.signInWithPassword({ email, password: attackerPassword });
-  if (late.error) { verdict = 'SAFE: the attacker password was wiped by OTP confirmation (no pre-hijack through this path)'; }
+  if (late.error) { verdict = /disabled|email code|hook/i.test(late.error.message ?? '') ? 'SAFE: password sign-in is refused by the OTP-only hook (hardening active)' : 'SAFE: the attacker password does not work after OTP confirmation (no pre-hijack through this path)'; }
   else { verdict = 'VULNERABLE: the attacker password STILL WORKS after the owner confirmed with a code (account pre-hijacking is possible)'; }
   console.log(`5. password sign-in with the attacker's password after the owner confirmed: ${late.error ? 'refused (' + late.error.code + ')' : 'SUCCEEDED'}`);
 } catch (e) {

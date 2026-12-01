@@ -88,3 +88,23 @@ Caller identity only from `auth.uid()`; no client-supplied user for authorizatio
 | 3.5 | Settings: rename, photo limit, delete; leave, remove, transfer | 1.5 |
 | 3.6 | Integration script extension, iOS device checklist, docs, review, commit | 1.5 |
 Android device testing stays a deferred pre-beta release gate (owner decision 2026-12-01).
+
+## 14. Approved decisions and expanded scope (owner authorization 2026-12-02; supersedes sections 7, 10 and 11 where they differ)
+- **Visibility:** current members see display name, avatar path (no upload feature), role and join date of the current period only; never email, time zone, preferences or auth data.
+- **Invitations:** defaults 7 days and 10 uses; options 1, 7, 30 days and 1, 5, 10 uses; codes and shareable links (deep link only prefills, never redeems; Expo Go link behaviour is not claimed; manual code entry is the working fallback); secrets shown once, never logged or persisted.
+- **Ownership transfer requires recipient acceptance** (request, accept, decline, cancel; owner stays responsible until acceptance). **Proposed expiry: 7 days** (matches the invitation default; short enough that stale requests cannot linger, long enough for a friend to open the app; a bounded value is required so abandoned requests cannot block a circle). In-app discovery only, no push. The existing immediate `transfer_ownership` RPC must not remain a consent bypass: **revoke its client grant (keep the private implementation for the acceptance step)** in the migration that adds the lifecycle.
+- **Account deletion is built now** (not a placeholder): explanation, owner prerequisite (a pending transfer does not count; the user can transfer or delete circles), explicit confirmation, request, session revocation, retryable idempotent workers, honest status. Review finding: `request_account_deletion` and the workers exist and are tested, but **nothing executes `private.process_deletion_jobs` automatically** (the tick is deliberately unscheduled), and **no worker removes Storage objects** (the cleanup queue has no consumer). Therefore the stage must schedule the tick (a reviewed migration using `cron.schedule`, plus a verified self-expiring probe) and must record that Storage-object removal needs the Phase 4 Edge Function worker before any upload ships (no objects can exist yet, so nothing is left behind today). Completion is reported only after the Auth user is actually removed. Auth-account removal runs inside the database worker (`delete from auth.users`, already tested), so no privileged key reaches the app. Recent-authentication: the session was created by a code within the access-token lifetime check or the request is refused until a fresh code is verified (design in the stage review).
+- **Destructive actions:** confirmation for leaving, removing, revoking an invitation, transferring, accepting ownership, deleting a circle and deleting an account; permanent deletions are visually distinct; no typed confirmation unless the security or UX review requires it (the earlier proposal to type the circle name is replaced by a two-step confirmation; the existing backend still requires the name, which the app supplies after confirmation, to prevent accidental API use).
+- **Limits unchanged:** 20 members including the owner, 5 circles per user, photo limits 1, 4, 6 (default 4), changes effective from the next unfrozen date.
+
+### Migration split (each independently tested first, rehearsed, security-reviewed, dry-run verified, applied to `ourviyo-dev` only)
+| # | Content | Status |
+|---|---|---|
+| 9 | OTP-only hook function (Stage 3A) | **deployed 2026-12-02**; hook enablement awaiting approval |
+| 10 | `get_circle_members`, `rename_circle`, onboarding and 18+ gate on `create_circle` and `redeem_invite` | next |
+| 11 | Ownership-transfer lifecycle: `ownership_transfer_requests` table (RLS, partial unique index for one active request per circle, 7-day expiry, status), request, accept, decline, cancel RPCs, invalidation on removal, leave, circle or account deletion, revoke client grant on immediate transfer | planned |
+| 12 | Account-deletion support: scheduled worker tick, status read RPC, recent-authentication check, completion reporting | planned |
+
+### Order of work
+3A hook (done; approval needed to enable) -> 3B migrations 10 to 12 with tests -> 3C data layer -> 3D to 3G screens -> integration scripts, iPhone multi-account test plan -> final report. Android stays a deferred pre-beta gate; Android bundle compilation continues.
+

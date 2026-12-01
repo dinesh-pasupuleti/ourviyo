@@ -31,3 +31,25 @@ Result: _not yet run_.
 Complementary, lower value: raise the minimum password length in hosted settings (a one-property config change, needs approval) only if the trigger is rejected; revisit the paid leaked-password check with the Phase 7 plan decision.
 
 **Gate:** the trigger (or a `VERDICT: SAFE` result plus explicit owner acceptance) is a **mandatory gate before any person other than the owner is invited**. Today every account belongs to the owner, so there is no current exposure to other people's data.
+
+## Stage 3A decision (2026-12-02): reject password token issuance with the Custom Access Token Hook (supported mechanism), not an `auth.users` trigger
+**Evidence gathered (read-only):** all 3 existing accounts, including OTP-created ones, have a non-empty password hash (the Auth server stores a random hash for OTP sign-ups), so blanking passwords would rewrite every account's stored credential with unverifiable effects on the Auth server; no existing session was issued by a password login (amr methods: otp only); `auth.users.encrypted_password` is nullable; the only application trigger on `auth.users` is the profile trigger.
+
+**Options compared:**
+| Option | Verdict |
+|---|---|
+| Disable password sign-in in hosted Auth | no such switch exists; disabling sign-ups would also break OTP sign-up |
+| Leaked-password protection | Pro plan only; addresses weak passwords, not takeover |
+| `BEFORE` trigger blanking `encrypted_password` on `auth.users` | works in principle but rewrites managed rows and credentials of OTP accounts, depends on undocumented Auth-server behaviour, and interacts with future Auth upgrades: **rejected** unless the hook fails verification |
+| **Custom Access Token Hook rejecting `authentication_method = 'password'`** | **chosen.** Supported, listed as available on Free, no managed-table writes, deny-list so an unexpected method can never lock users out |
+
+**Hook specification (from the official docs, via a web-fetch review):** input `{user_id, claims, authentication_method}`; `authentication_method` includes `password`, `otp`, `magiclink`, `recovery`, `token_refresh`, `email/signup`, ...; a SQL hook rejects by returning `{"error": {"http_code": 403, "message": "..."}}`; Postgres hooks have a 2-second limit and run in a transaction; grants: execute to `supabase_auth_admin`, usage on the schema, revoke from `authenticated`, `anon`, public; docs advise against security definer. **Documented unknowns:** whether email-OTP reports as `otp` or `magiclink` (irrelevant: both are allowed), what the Auth server does on hook error or timeout (inferred: all token issuance fails, so the function is a trivial pure function with no table access), and use of a non-`public` schema (the URI has a schema placeholder; it is verified live by the owner-run test below).
+
+**Deployed (migration 9, `20261202090000_otp_only_hook`):** `private.custom_access_token_hook(jsonb)`: stable, security invoker, empty search path, pure (no queries), owner `postgres`, executable only by `postgres` and `supabase_auth_admin`; `supabase_auth_admin` has usage on `private`; no client role gained anything. 41 new assertions (all other methods pass through byte-identical, malformed events never raise, exact grantees, no dependency on any table). Live suite 490 of 490. **The function is inert until the hook is enabled.**
+
+**Pending approval (hosted Auth change, exact delta, nothing else):** `auth.hook.custom_access_token.enabled` false to true, and `auth.hook.custom_access_token.uri = pg-functions://postgres/private/custom_access_token_hook` (the local file declares it disabled; the other 6 diff entries are the intentionally unmanaged SMTP properties). **Rollback:** set `enabled` back to false and push (logins recover immediately); a failed hook would block all sign-ins, which is why it is verified immediately after enabling.
+
+**Verification after enabling (owner-run, in this order):** (1) `node --env-file=.env.local scripts/integration/password-probe.mjs` must print `VERDICT: SAFE: password sign-in is refused by the OTP-only hook`; (2) the real app: request a code and sign in on the iPhone (OTP must still work, including session restore and a token refresh); (3) `node --env-file=.env.local scripts/integration/run.mjs` (now password-free; includes the password-path regression: a password account cannot obtain a session, yet signs in with an email code). Existing password-derived sessions: none exist (verified), so no revocation is needed; any session obtained before the hook was enabled stays valid until it expires or is signed out, which is acceptable because none were password-derived. **No external tester is invited until all three pass.**
+
+**Maintenance:** re-run the probe after any Supabase Auth upgrade announcement and after any change to hooks; keep the function pure; the pgTAP file `180_otp_only_hook.test.sql` guards its shape and privileges.
+
