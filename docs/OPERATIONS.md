@@ -13,6 +13,12 @@ Facts only; commands that need a secret are run by the owner in their own termin
 
 **Dead rows.** A row is dead after 10 attempts (`last_error_class` says why: `storage_error`, `timeout`, `storage_exception`, `invalid_path`, `attempts_exhausted`). Dead rows are kept and never retried automatically. Inspect them with the service role (`select id, last_error_class, attempts, dead_at from storage_cleanup_queue where dead_at is not null`; paths are private data, do not paste them anywhere). After fixing the cause call `public.requeue_dead_cleanup(array[<ids>])` (service role only; resets attempts and makes them due now). An `invalid_path` row will simply die again: delete it by hand if it is junk.
 
-**Orphans.** Every tenth minute the tick queues objects in `photos` older than 3 hours that belong to no pending or ready post (at most 100 per run, 500 per hour). A rising count of `reason = 'orphan'` rows means uploads are being abandoned or a commit rolled back after upload; investigate before raising any cap.
+**Orphans.** Every tenth minute the tick queues objects in `photos` older than 3 hours that belong to no pending or ready post (at most 100 per run, 100 per sweep (the sweep runs every tenth minute)). A rising count of `reason = 'orphan'` rows means uploads are being abandoned or a commit rolled back after upload; investigate before raising any cap.
 
 **Known limits.** pg_net's request queue is readable by client roles on this platform (`docs/DEV_ENVIRONMENT.md` section 9), so the function URL and the nonce sit there briefly. The nonce is single-use and only starts one cleanup pass; the URL is not an authorization secret. A crash after an object is removed but before the row is acknowledged repeats harmlessly (a missing object counts as success).
+
+## Erasure obligation for dead-letter rows
+A dead row belonging to a deleted account or deleted contribution means a photo file still exists after the user asked for deletion. Treat requeuing (`requeue_dead_cleanup`) and confirming removal as an erasure obligation with a deadline of 30 days; the heartbeat stays red until dead rows are cleared.
+
+## Known behavior of the cleanup function
+It acknowledges each row immediately after removing its object. A request that is cut off part-way leaves only the rows it had not reached leased (reclaimed after 5 minutes); each claim counts an attempt, so repeated cut-offs can dead-letter rows and turn the heartbeat red: requeue them. It returns `{"ok":true}` only; counts are in the function log.

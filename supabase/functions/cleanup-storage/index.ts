@@ -10,6 +10,8 @@ import { createClient } from '@supabase/supabase-js';
 const TIME_BUDGET_MS = 20_000;
 const PER_CALL_TIMEOUT_MS = 5_000;
 const NONCE = /^[0-9a-f]{64}$/;
+// defence in depth: the same immutable path shape the database enforces, re-checked before any deletion
+const PATH = /^[0-9a-f-]{36}\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(display|thumb)\.(webp|jpg)$/;
 
 type Row = { claim_id: string; id: number; path: string };
 
@@ -35,7 +37,7 @@ function isNotFound(error: unknown): boolean {
   if (!isRecord(error)) return false;
   const status = error.status ?? error.statusCode;
   if (status === 404 || status === '404') return true;
-  return typeof error.message === 'string' && /not.?found/i.test(error.message);
+  return false; // only an HTTP 404 on the object counts; message text such as "Bucket not found" must NOT be treated as success
 }
 
 class CallTimeout extends Error {}
@@ -77,34 +79,32 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
     return reply(500, { error: 'server_error' });
   }
 
-  const done: number[] = [];
+  let deleted = 0;
+  let acknowledged = 0;
   let failed = 0;
   let skipped = 0;
-  let claimId = '';
   for (const row of rows) {
-    claimId = row.claim_id;
     if (Date.now() - started > TIME_BUDGET_MS) { skipped += 1; continue; }   // left leased; reclaimed after the lease expires
     let errorClass: string | null = null;
-    try {
+    if (!PATH.test(row.path)) errorClass = 'invalid_path';
+    else try {
       const res = await withTimeout(admin.storage.from('photos').remove([row.path]), PER_CALL_TIMEOUT_MS);   // exactly ONE path per call
       if (res.error && !isNotFound(res.error)) errorClass = 'storage_error';
     } catch (e) {
       errorClass = e instanceof CallTimeout ? 'timeout' : 'storage_exception';
     }
     if (errorClass === null) {
-      done.push(row.id);
+      deleted += 1;
+      // acknowledge EACH row immediately, so a worker stopped part-way never leaves finished rows unacknowledged
+      const c = await admin.rpc('complete_cleanup', { p_claim: row.claim_id, p_ids: [row.id] });
+      if (c.error || typeof c.data !== 'number') console.error('cleanup-storage: error_class=complete_ack_failed');
+      else acknowledged += c.data;
     } else {
       failed += 1;
       const f = await admin.rpc('fail_cleanup', { p_claim: row.claim_id, p_id: row.id, p_error_class: errorClass });
       if (f.error) console.error('cleanup-storage: error_class=fail_ack_failed');
     }
   }
-  let acknowledged = 0;
-  if (done.length > 0) {
-    const c = await admin.rpc('complete_cleanup', { p_claim: claimId, p_ids: done });
-    if (c.error || typeof c.data !== 'number') console.error('cleanup-storage: error_class=complete_ack_failed');
-    else acknowledged = c.data;
-  }
-  console.log(`cleanup-storage: claimed=${rows.length} deleted=${done.length} acknowledged=${acknowledged} failed=${failed} skipped=${skipped}`);
-  return reply(200, { claimed: rows.length, deleted: done.length, acknowledged, failed, skipped });
+  console.log(`cleanup-storage: claimed=${rows.length} deleted=${deleted} acknowledged=${acknowledged} failed=${failed} skipped=${skipped}`);
+  return reply(200, { ok: true });   // counts go to the log only: a caller holding a stolen nonce learns nothing about the queue
 });
