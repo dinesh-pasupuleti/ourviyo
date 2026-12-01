@@ -9,6 +9,8 @@
 -- Zone-less library times resolve in the window's FROZEN zone (member_day_windows.tz), so a traveller whose zone froze
 -- before the trip resolves by the old zone; an explicit offset is always preferred. DST: a local time that does not exist
 -- (gap) or exists twice (fold) in that zone is refused as capture_time_ambiguous.
+-- The zone-less local time arrives as TEXT in exactly the shape YYYY-MM-DD[T ]HH:MI:SS[.ffffff] (no zone suffix, no keywords such as
+-- now or today): a typed timestamp parameter would let PostgREST and Postgres accept words, zone suffixes (silently dropped) and other formats.
 -- Also adds list_my_contributions (own ready posts, older days) and get_submission_state (reconcile an ambiguous response).
 set local role postgres;
 
@@ -35,7 +37,7 @@ drop function private.commit_submission_core(uuid, timestamptz, uuid, integer, i
 -- ===== 3. begin_submission ================================================================================================
 -- The new arguments have defaults so a camera begin is the same call as before.
 create function private.begin_submission_core(p_uid uuid, p_as_of timestamptz, p_circle uuid, p_request uuid, p_replaces uuid,
-                                              p_source text default 'camera', p_local timestamp default null, p_offset integer default null)
+                                              p_source text default 'camera', p_local text default null, p_offset integer default null)
 returns table (post_id uuid, status text, local_date date, display_path text, thumb_path text, expires_at timestamptz)
 language plpgsql security definer set search_path = '' set lock_timeout = '5s' set statement_timeout = '15s'
 as $$
@@ -54,6 +56,7 @@ declare
   v_captured timestamptz;
   v_csource text;
   v_n integer;
+  v_local timestamp;
 begin
   if p_uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
   if p_request is null or p_circle is null then raise exception 'invalid_request' using errcode = '22023'; end if;
@@ -88,22 +91,28 @@ begin
     if p_local is null then
       raise exception 'capture_time_missing' using errcode = '22023';
     end if;
-    if p_local in ('infinity'::timestamp, '-infinity'::timestamp) then raise exception 'capture_time_invalid' using errcode = '22023'; end if;
+    -- exactly YYYY-MM-DD[T ]HH:MI:SS[.f{1,6}]: no zone suffix, no keywords (now, today, epoch ...), no other format
+    if p_local !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?$' then raise exception 'capture_time_invalid' using errcode = '22023'; end if;
     begin
+      v_local := p_local::timestamp;
+      -- the cast normalizes impossible values (hour 24 becomes the next day); refuse anything that did not round-trip
+      if pg_catalog.to_char(v_local, 'YYYY-MM-DD HH24:MI:SS') <> pg_catalog.replace(pg_catalog.substr(p_local, 1, 19), 'T', ' ') then
+        raise exception 'capture_time_invalid' using errcode = '22023';
+      end if;
       if p_offset is not null then
         if p_offset not between -840 and 840 or p_offset % 15 <> 0 then raise exception 'capture_time_invalid' using errcode = '22023'; end if;
-        v_captured := (p_local at time zone 'UTC') - pg_catalog.make_interval(mins => p_offset);
+        v_captured := (v_local at time zone 'UTC') - pg_catalog.make_interval(mins => p_offset);
         v_csource := 'library_exif_offset';
       else
         -- resolve in the window's frozen zone. The real instant lies within 14 hours of the local time read as UTC, so sample the
         -- zone's offsets hourly across +-16 h and keep only the candidates that convert back to the same local time:
         -- 0 = the local time does not exist (DST gap), 2 = it exists twice (fold), 1 = unambiguous.
         select pg_catalog.count(distinct c.cand), pg_catalog.min(c.cand) into v_n, v_captured
-          from (select (p_local at time zone 'UTC') - o.tzoff as cand
+          from (select (v_local at time zone 'UTC') - o.tzoff as cand
                   from (select distinct ((s at time zone v_win.tz) - (s at time zone 'UTC')) as tzoff
-                          from pg_catalog.generate_series((p_local at time zone 'UTC') - interval '16 hours',
-                                                          (p_local at time zone 'UTC') + interval '16 hours', interval '1 hour') s) o
-                 where (((p_local at time zone 'UTC') - o.tzoff) at time zone v_win.tz) = p_local) c;
+                          from pg_catalog.generate_series((v_local at time zone 'UTC') - interval '16 hours',
+                                                          (v_local at time zone 'UTC') + interval '16 hours', interval '1 hour') s) o
+                 where (((v_local at time zone 'UTC') - o.tzoff) at time zone v_win.tz) = v_local) c;
         if v_n <> 1 then raise exception 'capture_time_ambiguous' using errcode = '22023'; end if;
         v_csource := 'library_exif_local';
       end if;
@@ -161,13 +170,13 @@ begin
 end $$;
 
 create function private.api_begin_submission(p_circle uuid, p_request uuid, p_replaces uuid default null, p_source text default 'camera',
-                                             p_local timestamp default null, p_offset integer default null)
+                                             p_local text default null, p_offset integer default null)
 returns table (post_id uuid, status text, local_date date, display_path text, thumb_path text, expires_at timestamptz)
 language sql security definer set search_path = ''
 as $$ select * from private.begin_submission_core((select auth.uid()), null, p_circle, p_request, p_replaces, p_source, p_local, p_offset) $$;
 
 create function public.begin_submission(p_circle uuid, p_request uuid, p_replaces uuid default null, p_capture_source text default 'camera',
-                                        p_captured_local timestamp default null, p_captured_offset_minutes integer default null)
+                                        p_captured_local text default null, p_captured_offset_minutes integer default null)
 returns table (post_id uuid, status text, local_date date, display_path text, thumb_path text, expires_at timestamptz)
 language sql security invoker set search_path = ''
 as $$ select * from private.api_begin_submission(p_circle, p_request, p_replaces, p_capture_source, p_captured_local, p_captured_offset_minutes) $$;
@@ -265,10 +274,12 @@ language sql stable security invoker set search_path = ''
 as $$ select * from private.api_get_submission_state(p_request) $$;
 
 -- ===== 6. list_my_contributions: own ready posts, any day ====================================================================
--- Keyset: (local_date, committed_at) descending; pass the last row's values as p_before_date and p_before_committed.
+-- Keyset: (local_date, committed_at, id) descending; pass the last row's three values together as p_before_date, p_before_committed
+-- and p_before_id (all three or none, else invalid_request). The id is the final tie-break, so rows that share a commit time are never skipped.
+-- circle_name is returned only while the caller is a CURRENT member (null for a former or removed member).
 -- Accessibility = the author-accessible conditions (circle alive, account not being deleted), so former and removed members
 -- still see their own retained posts and soft-deleted circles show nothing.
-create function private.list_my_contributions_core(p_uid uuid, p_as_of timestamptz, p_before_date date, p_limit integer, p_before_committed timestamptz)
+create function private.list_my_contributions_core(p_uid uuid, p_as_of timestamptz, p_before_date date, p_limit integer, p_before_committed timestamptz, p_before_id uuid)
 returns table (post_id uuid, circle_id uuid, circle_name text, local_date date, slot smallint, caption text, width integer, height integer,
                captured_at timestamptz, committed_at timestamptz, can_remove boolean, can_replace boolean)
 language plpgsql stable security definer set search_path = ''
@@ -276,8 +287,11 @@ as $$
 declare v_now timestamptz := coalesce(p_as_of, pg_catalog.clock_timestamp());
 begin
   if p_uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  if (p_before_date is null) <> (p_before_committed is null) or (p_before_date is null) <> (p_before_id is null) then
+    raise exception 'invalid_request' using errcode = '22023';
+  end if;
   return query
-    select d.id, d.circle_id, c.name, d.local_date, d.slot, d.caption, d.width, d.height, d.captured_at, d.committed_at,
+    select d.id, d.circle_id, case when cm.user_id is not null then c.name end, d.local_date, d.slot, d.caption, d.width, d.height, d.captured_at, d.committed_at,
            (cm.user_id is not null and w.closes_at is not null and v_now < w.closes_at) as can_remove,
            (cm.user_id is not null and s.status = 'open' and coalesce(w.has_window, false) and w.opens_at <= v_now and v_now < w.closes_at
             and d.local_date >= cm.first_eligible_date) as can_replace
@@ -288,37 +302,35 @@ begin
       left join public.member_day_windows w on w.story_id = d.story_id and w.user_id = d.user_id
       left join public.circle_memberships cm on cm.circle_id = d.circle_id and cm.user_id = d.user_id and cm.left_at is null
      where d.user_id = p_uid and d.status = 'ready'
-       and (p_before_date is null
-            or d.local_date < p_before_date
-            or (d.local_date = p_before_date and p_before_committed is not null and d.committed_at < p_before_committed))
+       and (p_before_date is null or (d.local_date, d.committed_at, d.id) < (p_before_date, p_before_committed, p_before_id))
      order by d.local_date desc, d.committed_at desc, d.id desc
      limit least(greatest(coalesce(p_limit, 30), 1), 50);
 end $$;
-create function private.api_list_my_contributions(p_before_date date, p_limit integer, p_before_committed timestamptz)
+create function private.api_list_my_contributions(p_before_date date, p_limit integer, p_before_committed timestamptz, p_before_id uuid)
 returns table (post_id uuid, circle_id uuid, circle_name text, local_date date, slot smallint, caption text, width integer, height integer,
                captured_at timestamptz, committed_at timestamptz, can_remove boolean, can_replace boolean)
 language sql stable security definer set search_path = ''
-as $$ select * from private.list_my_contributions_core((select auth.uid()), null, p_before_date, p_limit, p_before_committed) $$;
-create function public.list_my_contributions(p_before_date date default null, p_limit integer default 30, p_before_committed timestamptz default null)
+as $$ select * from private.list_my_contributions_core((select auth.uid()), null, p_before_date, p_limit, p_before_committed, p_before_id) $$;
+create function public.list_my_contributions(p_before_date date default null, p_limit integer default 30, p_before_committed timestamptz default null, p_before_id uuid default null)
 returns table (post_id uuid, circle_id uuid, circle_name text, local_date date, slot smallint, caption text, width integer, height integer,
                captured_at timestamptz, committed_at timestamptz, can_remove boolean, can_replace boolean)
 language sql stable security invoker set search_path = ''
-as $$ select * from private.api_list_my_contributions(p_before_date, p_limit, p_before_committed) $$;
+as $$ select * from private.api_list_my_contributions(p_before_date, p_limit, p_before_committed, p_before_id) $$;
 
 -- ===== 7. grants (re-applied after every create: the default-deny event trigger resets them) ===============================
 revoke all on function
-  private.begin_submission_core(uuid, timestamptz, uuid, uuid, uuid, text, timestamp, integer),
-  private.api_begin_submission(uuid, uuid, uuid, text, timestamp, integer),
-  public.begin_submission(uuid, uuid, uuid, text, timestamp, integer),
+  private.begin_submission_core(uuid, timestamptz, uuid, uuid, uuid, text, text, integer),
+  private.api_begin_submission(uuid, uuid, uuid, text, text, integer),
+  public.begin_submission(uuid, uuid, uuid, text, text, integer),
   private.commit_submission_core(uuid, timestamptz, uuid, integer, integer, text),
   private.api_commit_submission(uuid, integer, integer, text), public.commit_submission(uuid, integer, integer, text),
   private.api_get_submission_state(uuid), public.get_submission_state(uuid),
-  private.list_my_contributions_core(uuid, timestamptz, date, integer, timestamptz),
-  private.api_list_my_contributions(date, integer, timestamptz), public.list_my_contributions(date, integer, timestamptz)
+  private.list_my_contributions_core(uuid, timestamptz, date, integer, timestamptz, uuid),
+  private.api_list_my_contributions(date, integer, timestamptz, uuid), public.list_my_contributions(date, integer, timestamptz, uuid)
   from public, anon, authenticated, service_role;
 grant execute on function
-  private.api_begin_submission(uuid, uuid, uuid, text, timestamp, integer), public.begin_submission(uuid, uuid, uuid, text, timestamp, integer),
+  private.api_begin_submission(uuid, uuid, uuid, text, text, integer), public.begin_submission(uuid, uuid, uuid, text, text, integer),
   private.api_commit_submission(uuid, integer, integer, text), public.commit_submission(uuid, integer, integer, text),
   private.api_get_submission_state(uuid), public.get_submission_state(uuid),
-  private.api_list_my_contributions(date, integer, timestamptz), public.list_my_contributions(date, integer, timestamptz)
+  private.api_list_my_contributions(date, integer, timestamptz, uuid), public.list_my_contributions(date, integer, timestamptz, uuid)
   to authenticated;

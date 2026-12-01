@@ -6,7 +6,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(71);
+select plan(99);
 
 create function pg_temp.zv_u(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000240' || lpad(to_hex(n), 4, '0'))::uuid $$;
 create function pg_temp.zv_k(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000241' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -29,7 +29,7 @@ create function pg_temp.zv_try(p_sql text) returns text language plpgsql as $f$
 declare r text;
 begin execute p_sql into r; return coalesce(r, 'null'); exception when others then return 'ERR ' || sqlstate || ' ' || sqlerrm; end $f$;
 -- begin through the core with an explicit instant; returns 'post|status' or 'ERR <sqlstate> <message>'
-create function pg_temp.zv_b(p_u int, p_req int, p_asof timestamptz, p_circle int, p_src text default 'camera', p_local timestamp default null,
+create function pg_temp.zv_b(p_u int, p_req int, p_asof timestamptz, p_circle int, p_src text default 'camera', p_local text default null,
                              p_off int default null, p_rep uuid default null) returns text language plpgsql as $f$
 declare v text;
 begin
@@ -82,6 +82,17 @@ update public.profiles set timezone = 'Asia/Tokyo' where id = pg_temp.zv_u(7);  
 select pg_temp.zv_circle(7, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[9]);                     -- two circles, one user: London window ...
 update public.profiles set timezone = 'Pacific/Auckland' where id = pg_temp.zv_u(9);
 select pg_temp.zv_circle(8, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[9]);                     -- ... and an Auckland window
+insert into auth.users (id, email, raw_user_meta_data) values
+  (pg_temp.zv_u(15), 'zv-15@example.invalid', '{"timezone":"Australia/Lord_Howe"}'), (pg_temp.zv_u(16), 'zv-16@example.invalid', '{"timezone":"Australia/Lord_Howe"}'),
+  (pg_temp.zv_u(17), 'zv-17@example.invalid', '{"timezone":"Africa/Casablanca"}'), (pg_temp.zv_u(18), 'zv-18@example.invalid', '{"timezone":"Africa/Casablanca"}'),
+  (pg_temp.zv_u(19), 'zv-19@example.invalid', '{"timezone":"Asia/Kolkata"}'), (pg_temp.zv_u(20), 'zv-20@example.invalid', '{"timezone":"Asia/Kathmandu"}');
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;
+select pg_temp.zv_circle(11, date '2026-10-04', timestamptz '2026-10-04 06:00:00+00', array[15]);                  -- Lord Howe spring-forward (30-minute shift)
+select pg_temp.zv_circle(12, date '2026-04-05', timestamptz '2026-04-05 06:00:00+00', array[16]);                  -- Lord Howe fall-back
+select pg_temp.zv_circle(13, date '2026-02-15', timestamptz '2026-02-15 12:00:00+00', array[17]);                  -- Casablanca: clocks go back for Ramadan
+select pg_temp.zv_circle(14, date '2026-03-22', timestamptz '2026-03-22 12:00:00+00', array[18]);                  -- Casablanca: clocks go forward after Ramadan
+select pg_temp.zv_circle(15, date '2026-06-15', timestamptz '2026-06-15 06:00:00+00', array[19]);                  -- Kolkata +05:30
+select pg_temp.zv_circle(16, date '2026-06-15', timestamptz '2026-06-15 06:00:00+00', array[20]);                  -- Kathmandu +05:45
 -- windows: u1 UTC 06-15 00:00Z..06-16 00:00Z; NOW = 06-15 12:00Z
 
 -- ===== gallery photos taken today ============================================================================================
@@ -148,6 +159,45 @@ select is(pg_temp.zv_b(7, 50, '2026-06-15 12:00:00+00', 6, 'library', '2026-06-1
 select is(pg_temp.zv_b(9, 51, '2026-06-15 06:00:00+00', 7, 'library', '2026-06-14 20:00:00', 0), 'ERR P0001 capture_outside_window', '36 the same photo (20:00Z the day before) is rejected by the circle whose window froze in London (opens 23:00Z)');
 select is(pg_temp.zv_b(9, 52, '2026-06-15 06:00:00+00', 8, 'library', '2026-06-14 20:00:00', 0) ~ '\|pending$', true, '37 and accepted by the circle whose window froze in Auckland (opened 12:00Z): eligibility is per destination circle');
 
+-- ===== text format of the zone-less local time (M1) ============================================================================
+create function pg_temp.zv_invalid(p_values text[]) returns bigint language sql as $$
+  select count(*) from unnest(p_values) v where pg_temp.zv_b(1, 90, '2026-06-15 12:00:00+00', 1, 'library', v, 0) = 'ERR 22023 capture_time_invalid' $$;
+select is(pg_temp.zv_invalid(array['2026-06-15T10:00:00Z', '2026-06-15 10:00:00+05:30', '2026-06-15 10:00:00 UTC', '2026-06-15 10:00:00-08', '2026-06-15 10:00:00z']), 5::bigint, '72 a trailing Z, an offset or a zone name on the local time is refused (it would otherwise be silently dropped)');
+select is(pg_temp.zv_invalid(array['now', 'today', 'yesterday', 'tomorrow', 'epoch', 'allballs', 'infinity', '-infinity']), 8::bigint, '73 the keywords now, today, yesterday, tomorrow, epoch and infinity are refused');
+select is(pg_temp.zv_invalid(array['2026-06-15', '2026-06-15 10:00', '2026-06-15t10:00:00', ' 2026-06-15 10:00:00', '2026-06-15 10:00:00 ', '15/06/2026 10:00:00', '2026-06-15 10:00:00.',
+                                   '2026-06-15 24:00:00', '2026-02-30 10:00:00', '2026-06-15 10:60:00', '', '2026-6-15 10:00:00', '20260615T100000']), 13::bigint,
+          '74 other formats, a missing seconds part, impossible dates or times (24:00, Feb 30, minute 60) and the empty string are refused');
+select is(pg_temp.zv_invalid(array['2026-06-15 10:00:00.1234567', '2026-06-15 10:00:00.12345678']), 2::bigint, '75 a fraction of seven or more digits is refused');
+create temp table zv_f1 as select pg_temp.zv_b(1, 91, '2026-06-15 12:00:00+00', 1, 'library', '2026-06-15T10:00:00.123456', 0) as v;
+select is((select v from zv_f1) ~ '\|pending$'
+          and (select captured_at = timestamptz '2026-06-15 10:00:00.123456+00' from public.daily_posts where request_id = pg_temp.zv_r(91)), true, '76 a six-digit fraction with a T separator is accepted and kept to the microsecond');
+create temp table zv_f2 as select pg_temp.zv_b(1, 92, '2026-06-15 12:00:00+00', 1, 'library', '2026-06-15 10:00:00.5') as v;
+select is((select v from zv_f2) ~ '\|pending$'
+          and (select captured_at = timestamptz '2026-06-15 10:00:00.5+00' from public.daily_posts where request_id = pg_temp.zv_r(92)), true, '77 a one-digit fraction in the zone-less form is accepted');
+select pg_temp.zv_clear(1);
+select is(pg_temp.zv_b(1, 93, '2026-06-15 12:00:00+00', 1, 'library', '2026-06-14 23:59:59.999999', 0), 'ERR P0001 capture_outside_window', '78 one microsecond before the window opens is rejected');
+select is(pg_temp.zv_b(1, 94, '2026-06-15 12:00:00+00', 1, 'library', '2026-06-15 00:00:00.000000', 0) ~ '\|pending$', true, '79 and exactly at opens_at with an explicit zero fraction is accepted');
+select pg_temp.zv_clear(1);
+select is(pg_temp.zv_b(1, 95, '2026-06-15 23:59:30+00', 1, 'library', '2026-06-15 23:59:59.999999', 0) ~ '\|pending$', true, '80 one microsecond before closes_at is accepted');
+select pg_temp.zv_clear(1);
+
+-- ===== DST edge zones and fractional-hour offsets ==============================================================================================
+select is(pg_temp.zv_b(15, 100, '2026-10-04 06:00:00+00', 11, 'library', '2026-10-04 02:15:00'), 'ERR 22023 capture_time_ambiguous', '81 Lord Howe (30-minute DST): 02:15 on the spring-forward day does not exist (02:00 jumps to 02:30)');
+select is(pg_temp.zv_b(15, 101, '2026-10-04 06:00:00+00', 11, 'library', '2026-10-04 02:45:00') ~ '\|pending$' and pg_temp.zv_cap(101) = '10-03 15:45:00|library_exif_local', true, '82 Lord Howe: 02:45 is +11:00 (15:45Z the day before)');
+select is(pg_temp.zv_b(15, 102, '2026-10-04 06:00:00+00', 11, 'library', '2026-10-04 01:45:00') ~ '\|pending$' and pg_temp.zv_cap(102) = '10-03 15:15:00|library_exif_local', true, '83 Lord Howe: 01:45 is +10:30 (15:15Z)');
+select is(pg_temp.zv_b(16, 103, '2026-04-05 06:00:00+00', 12, 'library', '2026-04-05 01:45:00'), 'ERR 22023 capture_time_ambiguous', '84 Lord Howe: 01:45 on the fall-back day exists twice (01:30 to 02:00 repeats)');
+select is(pg_temp.zv_b(16, 104, '2026-04-05 06:00:00+00', 12, 'library', '2026-04-05 00:45:00') ~ '\|pending$' and pg_temp.zv_cap(104) = '04-04 13:45:00|library_exif_local', true, '85 Lord Howe: 00:45 is before the fold (+11:00, 13:45Z the day before)');
+select is(pg_temp.zv_b(16, 105, '2026-04-05 06:00:00+00', 12, 'library', '2026-04-05 02:15:00') ~ '\|pending$' and pg_temp.zv_cap(105) = '04-04 15:45:00|library_exif_local', true, '86 Lord Howe: 02:15 is after the fold (+10:30, 15:45Z)');
+select is(pg_temp.zv_b(17, 106, '2026-02-15 12:00:00+00', 13, 'library', '2026-02-15 02:30:00'), 'ERR 22023 capture_time_ambiguous', '87 Casablanca (clocks go back for Ramadan): 02:30 on 15 February exists twice');
+select is(pg_temp.zv_b(17, 107, '2026-02-15 12:00:00+00', 13, 'library', '2026-02-15 01:30:00') ~ '\|pending$' and pg_temp.zv_cap(107) = '02-15 00:30:00|library_exif_local', true, '88 Casablanca: 01:30 is unambiguous (+01:00)');
+select is(pg_temp.zv_b(18, 108, '2026-03-22 12:00:00+00', 14, 'library', '2026-03-22 02:30:00'), 'ERR 22023 capture_time_ambiguous', '89 Casablanca (clocks go forward after Ramadan): 02:30 on 22 March does not exist');
+select is(pg_temp.zv_b(18, 109, '2026-03-22 12:00:00+00', 14, 'library', '2026-03-22 03:30:00') ~ '\|pending$' and pg_temp.zv_cap(109) = '03-22 02:30:00|library_exif_local'
+          and pg_temp.zv_b(18, 110, '2026-03-22 12:00:00+00', 14, 'library', '2026-03-22 01:30:00') ~ '\|pending$' and pg_temp.zv_cap(110) = '03-22 01:30:00|library_exif_local', true, '90 Casablanca: 01:30 (+00:00) and 03:30 (+01:00) resolve');
+select is(pg_temp.zv_b(19, 111, '2026-06-15 06:00:00+00', 15, 'library', '2026-06-15 10:00:00') ~ '\|pending$' and pg_temp.zv_cap(111) = '06-15 04:30:00|library_exif_local', true, '91 Kolkata (+05:30): a zone-less 10:00 is 04:30Z');
+select is(pg_temp.zv_b(19, 112, '2026-06-15 06:00:00+00', 15, 'library', '2026-06-15 10:00:00', 330) ~ '\|pending$' and pg_temp.zv_cap(112) = '06-15 04:30:00|library_exif_offset', true, '92 and so is 10:00 with an explicit +330 minute offset');
+select is(pg_temp.zv_b(20, 113, '2026-06-15 06:00:00+00', 16, 'library', '2026-06-15 10:00:00') ~ '\|pending$' and pg_temp.zv_cap(113) = '06-15 04:15:00|library_exif_local', true, '93 Kathmandu (+05:45): a zone-less 10:00 is 04:15Z');
+select is(pg_temp.zv_b(20, 114, '2026-06-15 06:00:00+00', 16, 'library', '2026-06-15 10:00:00', 345) ~ '\|pending$' and pg_temp.zv_cap(114) = '06-15 04:15:00|library_exif_offset', true, '94 and so is 10:00 with an explicit +345 minute offset (a multiple of 15)');
+
 -- ===== idempotency over the capture inputs ===========================================================================================
 select pg_temp.zv_clear(1);
 create temp table zv_i as select pg_temp.zv_b(1, 60, '2026-06-15 12:00:00+00', 1, 'library', '2026-06-15 10:00:00', 0) as v;
@@ -183,14 +233,14 @@ select is((select count(*) from pg_proc p where p.pronamespace in ('public'::reg
 select is(to_regprocedure('public.begin_submission(uuid,uuid,uuid)')::text || to_regprocedure('public.commit_submission(uuid,integer,integer,timestamptz,text)')::text
           || to_regprocedure('private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid)')::text || to_regprocedure('private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,timestamptz,text)')::text, null, '51 the old signatures no longer exist');
 select is((select string_agg(r || ':' || (select count(*) from unnest(array[
-              'public.begin_submission(uuid,uuid,uuid,text,timestamp,integer)', 'public.commit_submission(uuid,integer,integer,text)', 'public.get_submission_state(uuid)', 'public.list_my_contributions(date,integer,timestamptz)',
-              'private.api_begin_submission(uuid,uuid,uuid,text,timestamp,integer)', 'private.api_commit_submission(uuid,integer,integer,text)', 'private.api_get_submission_state(uuid)', 'private.api_list_my_contributions(date,integer,timestamptz)',
-              'private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid,text,timestamp,integer)', 'private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,text)', 'private.list_my_contributions_core(uuid,timestamptz,date,integer,timestamptz)'
+              'public.begin_submission(uuid,uuid,uuid,text,text,integer)', 'public.commit_submission(uuid,integer,integer,text)', 'public.get_submission_state(uuid)', 'public.list_my_contributions(date,integer,timestamptz,uuid)',
+              'private.api_begin_submission(uuid,uuid,uuid,text,text,integer)', 'private.api_commit_submission(uuid,integer,integer,text)', 'private.api_get_submission_state(uuid)', 'private.api_list_my_contributions(date,integer,timestamptz,uuid)',
+              'private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid,text,text,integer)', 'private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,text)', 'private.list_my_contributions_core(uuid,timestamptz,date,integer,timestamptz,uuid)'
             ]) f where has_function_privilege(r, f::regprocedure, 'execute'))::text, ',' order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
           'anon:0,authenticated:8,service_role:0', '52 authenticated executes the eight public and api functions; anon, service_role and everyone for the cores: none');
 select is((select string_agg(p.proname || ':' || p.prosecdef::text, ',' order by p.proname) from pg_proc p where p.oid in (
-            'public.begin_submission(uuid,uuid,uuid,text,timestamp,integer)'::regprocedure, 'public.commit_submission(uuid,integer,integer,text)'::regprocedure,
-            'public.get_submission_state(uuid)'::regprocedure, 'public.list_my_contributions(date,integer,timestamptz)'::regprocedure)),
+            'public.begin_submission(uuid,uuid,uuid,text,text,integer)'::regprocedure, 'public.commit_submission(uuid,integer,integer,text)'::regprocedure,
+            'public.get_submission_state(uuid)'::regprocedure, 'public.list_my_contributions(date,integer,timestamptz,uuid)'::regprocedure)),
           'begin_submission:false,commit_submission:false,get_submission_state:false,list_my_contributions:false', '53 the public functions are security invoker');
 
 -- ===== direct API call (real clock, role authenticated) ==============================================================================
@@ -203,7 +253,7 @@ select is((select v from zv_pub) = 'pending' and (select slot from public.daily_
 select is(pg_temp.zv_as(5, format($$select status || ',' || captured_at_source from public.get_submission_state(%L::uuid)$$, pg_temp.zv_r(81))), 'pending,camera_server', '57 get_submission_state returns the caller''s post for the request');
 select is(pg_temp.zv_as(8, format($$select count(*)::text from public.get_submission_state(%L::uuid)$$, pg_temp.zv_r(81))) || ',' || pg_temp.zv_as(5, format($$select count(*)::text from public.get_submission_state(%L::uuid)$$, pg_temp.zv_r(999))), '0,0',
           '58 another user''s request and an unknown request return no row');
-select is(has_function_privilege('anon', 'public.get_submission_state(uuid)', 'execute')::text || ',' || has_function_privilege('anon', 'public.list_my_contributions(date,integer,timestamptz)', 'execute')::text, 'false,false', '59 anon cannot call the new read RPCs');
+select is(has_function_privilege('anon', 'public.get_submission_state(uuid)', 'execute')::text || ',' || has_function_privilege('anon', 'public.list_my_contributions(date,integer,timestamptz,uuid)', 'execute')::text, 'false,false', '59 anon cannot call the new read RPCs');
 
 -- ===== list_my_contributions =======================================================================================================
 select pg_temp.zv_circle(10, date '2026-06-13', timestamptz '2026-06-17 12:00:00+00', array[6, 8]);
@@ -226,28 +276,53 @@ select pg_temp.zv_ready(6, 6, date '2026-06-17', 'pending', 2, null);
 select pg_temp.zv_ready(7, 6, date '2026-06-14', 'expired', null, null);
 select pg_temp.zv_ready(8, 6, date '2026-06-14', 'deleted', null, null);
 select pg_temp.zv_ready(9, 8, date '2026-06-17', 'ready', 1, '2026-06-17 08:00:00+00');
-create function pg_temp.zv_list(p_u int, p_asof timestamptz, p_date date default null, p_limit int default 30, p_before timestamptz default null) returns text language sql as $$
+select pg_temp.zv_ready(10, 8, date '2026-06-16', 'ready', 1, '2026-06-16 08:30:00+00');
+select pg_temp.zv_ready(11, 8, date '2026-06-16', 'ready', 2, '2026-06-16 08:30:00+00');
+select pg_temp.zv_ready(12, 8, date '2026-06-16', 'ready', 3, '2026-06-16 08:30:00+00');
+create function pg_temp.zv_list(p_u int, p_asof timestamptz, p_date date default null, p_limit int default 30, p_before timestamptz default null, p_id uuid default null) returns text language sql as $$
   select coalesce(string_agg(right(post_id::text, 1) || ':' || local_date::text || ':' || can_remove::text || ':' || can_replace::text, ',' order by local_date desc, committed_at desc), 'none')
-    from private.list_my_contributions_core(pg_temp.zv_u(p_u), p_asof, p_date, p_limit, p_before) $$;
+    from private.list_my_contributions_core(pg_temp.zv_u(p_u), p_asof, p_date, p_limit, p_before, p_id) $$;
 select is((select count(*) from public.daily_posts where user_id = pg_temp.zv_u(6) and status <> 'ready'), 3::bigint, '60 setup: the caller also has a pending, an expired and a deleted post');
-select is((select string_agg(local_date::text || '/' || right(post_id::text, 1), ',') from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 50, null)),
+select is((select string_agg(local_date::text || '/' || right(post_id::text, 1), ',') from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 50, null, null)),
           '2026-06-17/5,2026-06-16/4,2026-06-14/3,2026-06-13/2,2026-06-13/1', '61 own ready posts from older days, newest first (same day: latest commit first); pending, expired and deleted excluded');
 select is(pg_temp.zv_list(6, '2026-06-17 12:00:00+00'), '5:2026-06-17:true:true,4:2026-06-16:false:false,3:2026-06-14:false:false,2:2026-06-13:false:false,1:2026-06-13:false:false',
           '62 can_remove and can_replace are true only while the member-day window is open');
 select is(pg_temp.zv_list(6, '2026-06-18 00:00:00+00') like '5:2026-06-17:false:false%', true, '63 at the closing instant of the day they turn false');
-create temp table zv_pg as select * from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 2, null);
+create temp table zv_pg as select * from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 2, null, null);
 select is((select string_agg(local_date::text, ',' order by local_date desc) from zv_pg), '2026-06-17,2026-06-16', '64 the first page holds the two newest');
-create temp table zv_pg2 as select * from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', (select local_date from zv_pg order by local_date, committed_at limit 1), 2, (select committed_at from zv_pg order by local_date, committed_at limit 1));
-create temp table zv_pg3 as select * from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', (select local_date from zv_pg2 order by local_date, committed_at limit 1), 2, (select committed_at from zv_pg2 order by local_date, committed_at limit 1));
+create temp table zv_pg2 as select * from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', (select local_date from zv_pg order by local_date, committed_at, post_id limit 1), 2, (select committed_at from zv_pg order by local_date, committed_at, post_id limit 1), (select post_id from zv_pg order by local_date, committed_at, post_id limit 1));
+create temp table zv_pg3 as select * from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', (select local_date from zv_pg2 order by local_date, committed_at, post_id limit 1), 2, (select committed_at from zv_pg2 order by local_date, committed_at, post_id limit 1), (select post_id from zv_pg2 order by local_date, committed_at, post_id limit 1));
 select is((select string_agg(right(post_id::text, 1), ',' order by local_date desc, committed_at desc) from zv_pg2) || '|' || (select string_agg(right(post_id::text, 1), ',') from zv_pg3), '3,2|1', '65 the keyset cursor (date, committed_at) continues exactly where the page ended');
 select is((select count(distinct post_id) from (select post_id from zv_pg union all select post_id from zv_pg2 union all select post_id from zv_pg3) x), 5::bigint, '66 pages never overlap or skip a row');
-select is((select count(*) from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 0, null))::text || ',' || (select count(*) from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 1000, null))::text
-          || ',' || (select count(*) from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, null, null))::text, '1,5,5', '67 the limit is clamped to 1..50 (null means 30)');
+select is((select count(*) from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 0, null, null))::text || ',' || (select count(*) from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 1000, null, null))::text
+          || ',' || (select count(*) from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, null, null, null))::text, '1,5,5', '67 the limit is clamped to 1..50 (null means 30)');
 select is(pg_temp.zv_as(8, $$select count(*)::text from public.list_my_contributions(null, 50, null)$$) || ',' || pg_temp.zv_as(2, $$select count(*)::text from public.list_my_contributions(null, 50, null)$$)
-          || ',' || pg_temp.zv_as(6, $$select count(*)::text from public.list_my_contributions(null, 50, null)$$), '1,0,5', '68 through the public wrapper each user sees only their own posts (a stranger sees none)');
+          || ',' || pg_temp.zv_as(6, $$select count(*)::text from public.list_my_contributions(null, 50, null)$$), '4,0,5', '68 through the public wrapper each user sees only their own posts (a stranger sees none)');
+create function pg_temp.zv_pages(p_u int, p_size int) returns text language plpgsql as $f$
+declare r record; v_out text := ''; v_date date; v_c timestamptz; v_id uuid; v_page text; v_n int;
+begin
+  loop
+    v_page := ''; v_n := 0;
+    for r in select * from private.list_my_contributions_core(pg_temp.zv_u(p_u), '2026-06-17 12:00:00+00', v_date, p_size, v_c, v_id) loop
+      v_page := v_page || case when v_n > 0 then ',' else '' end || right(r.post_id::text, 4);
+      v_date := r.local_date; v_c := r.committed_at; v_id := r.post_id; v_n := v_n + 1;
+    end loop;
+    exit when v_n = 0;
+    v_out := v_out || case when v_out <> '' then '|' else '' end || v_page;
+  end loop;
+  return v_out;
+end $f$;
+select is(pg_temp.zv_pages(8, 1), '0009|000c|000b|000a', '95 with three posts sharing one commit time the (date, committed_at, id) cursor pages one row at a time without skipping or repeating any');
+select is(pg_temp.zv_pages(8, 2), '0009,000c|000b,000a', '96 and a page boundary inside the tied rows loses nothing');
+select is(pg_temp.zv_try(format($$select count(*)::text from private.list_my_contributions_core(%L, '2026-06-17 12:00:00+00', date '2026-06-17', 5, null, null)$$, pg_temp.zv_u(8)))
+          || '|' || pg_temp.zv_try(format($$select count(*)::text from private.list_my_contributions_core(%L, '2026-06-17 12:00:00+00', date '2026-06-17', 5, timestamptz '2026-06-17 08:00:00+00', null)$$, pg_temp.zv_u(8)))
+          || '|' || pg_temp.zv_try(format($$select count(*)::text from private.list_my_contributions_core(%L, '2026-06-17 12:00:00+00', null, 5, null, gen_random_uuid())$$, pg_temp.zv_u(8))),
+          'ERR 22023 invalid_request|ERR 22023 invalid_request|ERR 22023 invalid_request', '97 a partial cursor (any of date, committed_at, id missing) is refused');
+select is((select string_agg(distinct coalesce(circle_name, 'NULL'), ',') from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 50, null, null)), 'zt10', '98 a current member sees the circle name');
 update public.circle_memberships set left_at = now(), left_reason = 'left' where circle_id = pg_temp.zv_k(10) and user_id = pg_temp.zv_u(6);
 select is(pg_temp.zv_list(6, '2026-06-17 12:00:00+00'), '5:2026-06-17:false:false,4:2026-06-16:false:false,3:2026-06-14:false:false,2:2026-06-13:false:false,1:2026-06-13:false:false',
           '69 a former member still sees their retained posts but can neither remove nor replace');
+select is((select string_agg(distinct coalesce(circle_name, 'NULL'), ',') from private.list_my_contributions_core(pg_temp.zv_u(6), '2026-06-17 12:00:00+00', null, 50, null, null)), 'NULL', '99 a former or removed member gets no circle name (the posts stay listed)');
 update public.profiles set deletion_requested_at = now() where id = pg_temp.zv_u(8);
 select is(pg_temp.zv_list(8, '2026-06-17 12:00:00+00'), 'none', '70 an account with a deletion request lists nothing');
 update public.profiles set deletion_requested_at = null where id = pg_temp.zv_u(8);

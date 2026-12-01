@@ -37,12 +37,12 @@ insert into zz_allowed_execute values ('private.api_set_photo_limit(uuid,smallin
 insert into zz_allowed_execute values ('private.api_cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
 
 -- Migration 5 (submissions)
-insert into zz_allowed_execute values ('public.begin_submission(uuid,uuid,uuid,text,timestamp,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.begin_submission(uuid,uuid,uuid,text,text,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.commit_submission(uuid,integer,integer,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.remove_submission(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.delete_contribution(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_submission_options()'::regprocedure, 'authenticated');
-insert into zz_allowed_execute values ('private.api_begin_submission(uuid,uuid,uuid,text,timestamp,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_begin_submission(uuid,uuid,uuid,text,text,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_commit_submission(uuid,integer,integer,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_remove_submission(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_delete_contribution(uuid)'::regprocedure, 'authenticated');
@@ -77,8 +77,8 @@ insert into zz_allowed_execute values ('private.api_get_cleanup_status()'::regpr
 -- Migration 18 (capture eligibility): begin/commit signatures replaced above; new read RPCs
 insert into zz_allowed_execute values ('public.get_submission_state(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_submission_state(uuid)'::regprocedure, 'authenticated');
-insert into zz_allowed_execute values ('public.list_my_contributions(date,integer,timestamptz)'::regprocedure, 'authenticated');
-insert into zz_allowed_execute values ('private.api_list_my_contributions(date,integer,timestamptz)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_my_contributions(date,integer,timestamptz,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_my_contributions(date,integer,timestamptz,uuid)'::regprocedure, 'authenticated');
 
 -- Migration 7 (deletion_and_jobs)
 insert into zz_allowed_execute values ('public.delete_circle(uuid,text)'::regprocedure, 'authenticated');
