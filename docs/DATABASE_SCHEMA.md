@@ -1,6 +1,6 @@
-# Ourviyo: Database Schema (PROPOSED, NOT APPLIED)
+# Ourviyo: Database Schema (APPLIED to ourviyo-dev in Phase 1C; production not created)
 
-No Supabase project or migration exists yet. This is a design for Phase 1C (implementation, after the cloud environment is set up in Phase 1B), derived from the approved decisions in `docs/PRD.md` and the architecture in `docs/ARCHITECTURE.md`. Everything is **[Delegated]** unless it restates an approved decision. Table names and columns may be refined during Phase 1 without product approval, provided approved behavior is preserved.
+**Status: implemented by migrations `20261201090000` to `20261201150000` (see `docs/ROADMAP.md`, Phase 1C status). Where the SQL differs from the design below, the SQL is authoritative; the deviations are listed in the roadmap.** Original design note: this was a design for Phase 1C (implementation, after the cloud environment is set up in Phase 1B), derived from the approved decisions in `docs/PRD.md` and the architecture in `docs/ARCHITECTURE.md`. Everything is **[Delegated]** unless it restates an approved decision. Table names and columns may be refined during Phase 1 without product approval, provided approved behavior is preserved.
 
 ## Tables
 

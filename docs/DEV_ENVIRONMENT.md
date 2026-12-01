@@ -34,7 +34,7 @@ Two active free projects are allowed per owner or admin **[Verified]**, so dev p
 - Review the diff in Git. Then, against `ourviyo-dev` only: `supabase db push --dry-run`, review the listed migrations, then `supabase db push`.
 - After each push: `supabase db advisors --remote --fail-on error` (security and performance), `supabase db lint --remote`, and `supabase test db --remote` (section 5).
 - Confirm history parity with `supabase migration list` (local files against the remote history table).
-- Types are generated with `supabase gen types --remote`; where they are saved needs approval (Phase 1C, likely `src/`).
+- Types are generated with `supabase gen types --remote --lang typescript --schema public` into `src/types/database.types.ts` (authorized in Phase 1C).
 - **No undocumented schema changes.** If the dashboard was used, run drift detection (`supabase db diff --remote`, which builds a shadow database from `supabase/migrations` and so needs a container runtime, section 6) and capture the result as a migration or revert it.
 - `supabase db reset --remote` wipes the target and is allowed only against `ourviyo-dev` with explicit approval each time. It is never run against production.
 - Production (Phase 7): migrations are applied from CI after a manual approval step, following Supabase's environments guide (GitHub Actions with a project-scoped secret for the access token and database password), not from a laptop.
@@ -78,6 +78,12 @@ Phase 1A proved it works (OrbStack 2.2.5, Supabase CLI 3.4.0, Postgres 17.12, Au
 
 ## 8. Production environment (Phase 7)
 A separate project, created only with explicit approval after the plan, backup and cost review. It gets its own database password and keys, migrations applied from CI with manual approval, no synthetic test runs, scheduled database export plus a **separate** Storage export (Free has no backups, and database backups exclude Storage objects **[Verified]**), and the checks in `docs/ARCHITECTURE.md` section 13.
+
+## 8b. Phase 1C workflow tools (added 2026-12-01)
+- **`scripts/pgtap-wrap.py` and `scripts/pgtap-result.py`:** a multi-statement `supabase db query -f` request runs in one session and one transaction (verified). The wrapper concatenates optional `--migration` files (rehearsal) and pgTAP test files into one request that always ends in an exception carrying a counter report, so nothing persists: `python3 -I scripts/pgtap-wrap.py [--trace] [--migration f]... tests... > $TMP/x.sql; supabase db query --remote=<ref> --yes -f $TMP/x.sql | python3 -I scripts/pgtap-result.py`. `--trace` reports the failing assertions (pgTAP keeps only counters). Uses the CLI's own consented path: no password. `scripts/test-db.sh` (psql + prove, owner's terminal) remains the independent runner.
+- **`scripts/concurrency/run.py`:** parallel real requests with a server-clock barrier and a held transaction so contention is guaranteed and waits are bounded. Synthetic users `zz-conc-*@example.invalid`; cleanup is guarded (refuses more than 40 users), removes fake storage rows with the Storage delete-guard flag, queue rows and circles, restores `app_config`, and runs in `finally`; `--cleanup-only` recovers an interrupted run. Retries a scenario once on a platform 5xx.
+- **Temporary scheduler jobs** must self-expire; `supabase/verification/scheduler_cleanup_probe_*.sql` is the verified pattern (start, check after 4-5 minutes, cleanup).
+- Database function and policy tests that need a real client (PostgREST auth, Storage REST) are **Phase 2 and Phase 4 gates**; see `docs/ROADMAP.md`.
 
 ## 9. Phase 1B status (updated 2026-11-28)
 **Environment [Approved]:** organization Ourviyo, project `ourviyo-dev`, Free plan, Singapore (`ap-southeast-1`), Nano compute, GitHub integration not connected, automatic RLS not enabled at creation. The project reference and URL are deliberately **not recorded in this public repository**; the owner holds them, and the linked reference is checked locally (`supabase/.temp/project-ref`, git-ignored).
