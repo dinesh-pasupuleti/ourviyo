@@ -2,10 +2,15 @@ import { mapAuthError, type AuthFailure } from '../auth/errors.ts';
 
 type PgErrorLike = { code?: unknown; message?: unknown; details?: unknown };
 
+/** The raw error code an RPC raised (its message), or '' when there is none. */
+export function errorCode(err: unknown): string {
+  const e = (typeof err === 'object' && err !== null ? err : {}) as PgErrorLike;
+  return typeof e.message === 'string' ? e.message : '';
+}
+
 /** Maps database errors raised by the circle RPCs to calm, specific messages. */
 export function mapCircleError(err: unknown): AuthFailure {
-  const e = (typeof err === 'object' && err !== null ? err : {}) as PgErrorLike;
-  const m = typeof e.message === 'string' ? e.message : '';
+  const m = errorCode(err);
   const unknown = (message: string): AuthFailure => ({ kind: 'unknown', message });
   switch (m) {
     case 'not_authorized': return unknown("You don't have access to that.");
@@ -21,6 +26,7 @@ export function mapCircleError(err: unknown): AuthFailure {
     case 'invalid_target': return unknown('Choose another member.');
     case 'confirmation_mismatch': return unknown('The confirmation did not match.');
     case 'owns_circles': return unknown('You still own circles. Transfer ownership or delete them first.');
+    case 'reauth_required': return unknown('For your security, please confirm it is you with a new email code first.');
     default: return mapAuthError(err);
   }
 }

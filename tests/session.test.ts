@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { initialSessionState, routeFor, sessionReducer, type SessionEvent, type SessionState } from '../src/features/auth/session.ts';
 import type { Profile } from '../src/features/profile/types.ts';
 
-const profile = (over: Partial<Profile> = {}): Profile => ({ id: 'u1', display_name: 'Asha', timezone: 'UTC', onboarded_at: '2026-07-01T00:00:00Z', age_confirmed_at: '2026-07-01T00:00:00Z', timezone_changed_at: null, avatar_path: null, created_at: '2026-07-01T00:00:00Z', ...over });
+const profile = (over: Partial<Profile> = {}): Profile => ({ id: 'u1', display_name: 'Asha', timezone: 'UTC', onboarded_at: '2026-07-01T00:00:00Z', age_confirmed_at: '2026-07-01T00:00:00Z', timezone_changed_at: null, avatar_path: null, created_at: '2026-07-01T00:00:00Z', deletion_requested_at: null, ...over });
 const run = (events: SessionEvent[], s: SessionState = initialSessionState) => events.reduce(sessionReducer, s);
 
 test('first launch: initializing shows the splash, then an empty session goes to auth', () => {
@@ -67,6 +67,12 @@ test('route protection table: only one group is ever allowed per state', () => {
     [{ status: 'signedIn', userId: 'u', profile: { kind: 'error', offline: false } }, 'retry'],
     [{ status: 'signedIn', userId: 'u', profile: { kind: 'ready', profile: profile({ onboarded_at: null }) } }, 'onboarding'],
     [{ status: 'signedIn', userId: 'u', profile: { kind: 'ready', profile: profile() } }, 'app'],
+    [{ status: 'signedIn', userId: 'u', profile: { kind: 'ready', profile: profile({ deletion_requested_at: '2026-12-01T00:00:00Z' }) } }, 'deleting'],
   ];
   for (const [s, r] of states) assert.equal(routeFor(s), r);
+});
+test('an account being deleted can only reach the deleting screen, even if it is not onboarded', () => {
+  for (const p of [profile({ deletion_requested_at: '2026-12-01T00:00:00Z' }), profile({ onboarded_at: null, deletion_requested_at: '2026-12-01T00:00:00Z' })]) {
+    assert.equal(routeFor(run([{ type: 'RESTORED', userId: 'u1' }, { type: 'PROFILE_LOADED', profile: p }])), 'deleting');
+  }
 });

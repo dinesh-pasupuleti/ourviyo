@@ -35,6 +35,9 @@ function RootNavigator() {
       <Stack.Protected guard={route === 'retry'}>
         <Stack.Screen name="retry" />
       </Stack.Protected>
+      <Stack.Protected guard={route === 'deleting'}>
+        <Stack.Screen name="deleting" />
+      </Stack.Protected>
     </Stack>
   );
 }

@@ -306,9 +306,32 @@ def s_lock_order():
     return not bad and r["owners"] == 1 and r["consistent"] == 1, f"results={[x[:40] for x in res]} owners={r['owners']} consistent={r['consistent']} bad={bad}"
 
 
+def s_transfer_race():
+    """Accept, cancel, remove-the-recipient and leave race on ONE pending ownership request: no deadlock (40P01), no lock
+    timeout (55P03), exactly one open owner, owner_id consistent, and the request ends resolved exactly once; if it was
+    accepted the recipient is the owner, otherwise the requester still is."""
+    setup_users(4)
+    circle, code = circle_and_invite(1, uses=5)
+    for n in (2, 3):
+        assert as_user(n, f"select (select status from public.redeem_invite('{code}')) as s")[0]["s"] == "ok"
+    req = as_user(1, f"select private.api_request_ownership_transfer('{circle}'::uuid, '{uid(2)}'::uuid)::text as id")[0]["id"]
+    res = race([(2, f"select public.accept_ownership_transfer('{req}'::uuid)"),
+                (1, f"select public.cancel_ownership_transfer('{circle}'::uuid)::text"),
+                (1, f"select public.remove_member('{circle}'::uuid, '{uid(2)}'::uuid)::text"),
+                (3, f"select public.leave_circle('{circle}'::uuid)::text")])
+    r = must(f"""select (select count(*) from public.circle_memberships where circle_id = '{circle}' and role = 'owner' and left_at is null) as owners,
+                        (select owner_id::text from public.circles where id = '{circle}') as owner_id,
+                        (select user_id::text from public.circle_memberships where circle_id = '{circle}' and role = 'owner' and left_at is null) as owner_member,
+                        (select status from public.ownership_transfer_requests where id = '{req}') as status""", readonly=True)[0]
+    bad = [x for x in res if "40P01" in x or "55P03" in x or "deadlock" in x.lower() or "unexpected status" in x]
+    expected_owner = uid(2) if r["status"] == "accepted" else uid(1)
+    ok = (not bad and r["owners"] == 1 and r["owner_id"] == r["owner_member"] == expected_owner and r["status"] != "pending")
+    return ok, f"results={[x[:34] for x in res]} status={r['status']} owners={r['owners']} owner_ok={r['owner_id'] == expected_owner} bad={bad}"
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
-                                         s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order)}
+                                         s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race)}
 
 
 def main():

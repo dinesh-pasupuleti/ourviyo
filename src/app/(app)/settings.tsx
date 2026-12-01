@@ -69,6 +69,11 @@ export default function Settings() {
         <ThemedText type="caption" themeColor="textSecondary">Privacy and terms</ThemedText>
         <ThemedText type="caption" themeColor="textSecondary">The privacy policy and terms will be published before the beta opens to more people.</ThemedText>
       </View>
+      <View style={styles.block}>
+        <ThemedText type="caption" themeColor="textSecondary">Delete account</ThemedText>
+        <ThemedText type="caption" themeColor="textSecondary">Permanently removes your account and data. It cannot be undone.</ThemedText>
+        <Button label="Delete account" variant="dangerQuiet" size="sm" onPress={() => router.push('/delete-account')} />
+      </View>
       <Button
         label="Sign out"
         variant="secondary"

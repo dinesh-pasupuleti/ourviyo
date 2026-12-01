@@ -131,6 +131,41 @@ try {
   check('B can leave the circle', !(await B.client.rpc('leave_circle', { p_circle: circle.data })).error);
   check('after leaving, B no longer sees the circle', (await B.client.from('circles').select('id')).data?.length === 0);
 
+  // ===== Phase 3: members, rename, ownership transfer with consent, account deletion ======================================
+  const c2 = await A.client.rpc('create_circle', { p_name: 'Phase 3 circle' });
+  const code2 = (await A.client.rpc('create_invite', { p_circle: c2.data, p_ttl_hours: 24, p_max_uses: 5 })).data;
+  await B.client.rpc('redeem_invite', { p_code: code2 });
+  const members = await B.client.rpc('get_circle_members', { p_circle: c2.data });
+  check('a member lists members with names and roles only', members.data?.length === 2 && members.data.every((m) => Object.keys(m).sort().join() === 'avatar_path,display_name,joined_at,role,user_id') && members.data[0].role === 'owner', err(members));
+  check('a stranger gets an empty member list (no enumeration)', (await C.client.rpc('get_circle_members', { p_circle: c2.data })).data?.length === 0);
+  check('a member cannot rename; the owner can', !!(await B.client.rpc('rename_circle', { p_circle: c2.data, p_name: 'Hijack' })).error && !(await A.client.rpc('rename_circle', { p_circle: c2.data, p_name: 'Renamed circle' })).error);
+  check('names with bidirectional-override characters are refused', !!(await A.client.rpc('rename_circle', { p_circle: c2.data, p_name: 'a\u202Eb' })).error);
+  check('the immediate transfer RPC no longer exists', !!(await A.client.rpc('transfer_ownership', { p_circle: c2.data, p_new_owner: B.id })).error);
+  const req1 = await A.client.rpc('request_ownership_transfer', { p_circle: c2.data, p_to: B.id });
+  check('the owner requests a transfer; ownership does not change yet', !req1.error && (await A.client.from('circles').select('owner_id').eq('id', c2.data).single()).data?.owner_id === A.id, err(req1));
+  check('the recipient sees the incoming request; a stranger sees nothing', (await B.client.rpc('get_incoming_transfer_requests')).data?.length === 1 && (await C.client.rpc('get_incoming_transfer_requests')).data?.length === 0);
+  check('someone else cannot accept it', !!(await C.client.rpc('accept_ownership_transfer', { p_request: req1.data })).error && !!(await A.client.rpc('accept_ownership_transfer', { p_request: req1.data })).error);
+  check('the recipient declines; ownership unchanged', !(await B.client.rpc('decline_ownership_transfer', { p_request: req1.data })).error && (await A.client.from('circles').select('owner_id').eq('id', c2.data).single()).data?.owner_id === A.id);
+  const req2 = await A.client.rpc('request_ownership_transfer', { p_circle: c2.data, p_to: B.id });
+  check('the owner cancels a new request', !req2.error && !(await A.client.rpc('cancel_ownership_transfer', { p_circle: c2.data })).error);
+  const req3 = await A.client.rpc('request_ownership_transfer', { p_circle: c2.data, p_to: B.id });
+  const acc = await B.client.rpc('accept_ownership_transfer', { p_request: req3.data });
+  check('the recipient accepts; ownership moves', !acc.error && acc.data === 'accepted' && (await B.client.from('circles').select('owner_id').eq('id', c2.data).single()).data?.owner_id === B.id, err(acc));
+  check('the former owner lost owner powers', !!(await A.client.rpc('rename_circle', { p_circle: c2.data, p_name: 'Nope' })).error);
+
+  // account deletion, genuinely end to end: fresh session -> request -> scheduled worker removes the Auth user
+  check('account deletion refuses an owner', /owns_circles/.test((await B.client.rpc('request_account_deletion')).error?.message ?? ''));
+  const gone = await A.client.rpc('request_account_deletion');
+  check('a member requests deletion with a fresh session', !gone.error, err(gone));
+  check('every session of that account was revoked and the token loses read access', (await A.client.from('circles').select('id')).data?.length === 0);
+  let removed = false;
+  for (let i = 0; i < 20 && !removed; i++) { // the per-minute tick processes the job
+    const u = await admin.auth.admin.getUserById(A.id);
+    removed = !!u.error || !u.data?.user;
+    if (!removed) await new Promise((r) => setTimeout(r, 15000));
+  }
+  check('the scheduled worker removed the Auth user (waited up to 5 minutes)', removed);
+
   // session lifecycle
   await C.client.auth.signOut({ scope: 'local' });
   check('after sign-out the client is unauthenticated and cannot read profiles', !(await C.client.from('profiles').select('id')).data?.length);

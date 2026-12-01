@@ -5,7 +5,7 @@ import type { Result } from '../auth/api';
 import { mapProfileError } from './errors.ts';
 import type { Profile } from './types.ts';
 
-const COLUMNS = 'id, display_name, timezone, onboarded_at, age_confirmed_at, timezone_changed_at, avatar_path, created_at';
+const COLUMNS = 'id, display_name, timezone, onboarded_at, age_confirmed_at, timezone_changed_at, avatar_path, created_at, deletion_requested_at';
 
 /**
  * Loads the caller's own profile (RLS allows only their row). If the row is missing (the sign-up trigger skipped
@@ -16,7 +16,7 @@ export async function fetchMyProfile(userId: string): Promise<Result<Profile>> {
     const { data, error } = await getSupabase().from('profiles').select(COLUMNS).eq('id', userId).maybeSingle();
     if (error) return { ok: false, failure: mapAuthError(error) };
     if (!data) {
-      return { ok: true, value: { id: userId, display_name: '', timezone: 'UTC', onboarded_at: null, age_confirmed_at: null, timezone_changed_at: null, avatar_path: null, created_at: new Date(0).toISOString() } };
+      return { ok: true, value: { id: userId, display_name: '', timezone: 'UTC', onboarded_at: null, age_confirmed_at: null, timezone_changed_at: null, avatar_path: null, created_at: new Date(0).toISOString(), deletion_requested_at: null } };
     }
     return { ok: true, value: data };
   } catch (e) {

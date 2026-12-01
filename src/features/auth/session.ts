@@ -36,7 +36,7 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
   }
 }
 
-export type RouteTarget = 'splash' | 'auth' | 'onboarding' | 'app' | 'retry';
+export type RouteTarget = 'splash' | 'auth' | 'onboarding' | 'app' | 'retry' | 'deleting';
 
 /** The single source of truth for which route group a user may be in. */
 export function routeFor(state: SessionState): RouteTarget {
@@ -45,6 +45,8 @@ export function routeFor(state: SessionState): RouteTarget {
   switch (state.profile.kind) {
     case 'loading': return 'splash';
     case 'error': return 'retry';
-    case 'ready': return state.profile.profile.onboarded_at ? 'app' : 'onboarding';
+    case 'ready':
+      if (state.profile.profile.deletion_requested_at) return 'deleting'; // the account is closed: nothing else is reachable
+      return state.profile.profile.onboarded_at ? 'app' : 'onboarding';
   }
 }
