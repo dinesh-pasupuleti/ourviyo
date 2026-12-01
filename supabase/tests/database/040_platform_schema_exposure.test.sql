@@ -24,7 +24,7 @@
 --     client-callable function may build SQL from caller input.
 --   * pg_net request headers carry only a purpose-limited scheduler token, never a service or secret key,
 --     because queued headers sit in a table every role can read; responses kept there must hold nothing sensitive.
---   * GraphQL is not installed (pg_graphql is absent); tests 7 to 9 fail if that changes, so the exposure
+--   * GraphQL is not installed (pg_graphql is absent); tests 8 to 10 fail if that changes, so the exposure
 --     is reassessed (pg_graphql reflects schemas on the API search path and is off by default for introspection).
 --
 -- Anything NOT in the exact lists below fails this test and needs a reviewed change to this file.
@@ -34,7 +34,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(10);
+select plan(11);
 
 -- 1. Schema privileges (USAGE and CREATE) held by client roles on platform and private schemas: exact set.
 select is(
@@ -140,7 +140,8 @@ select is_empty(
   '5 no column in cron, net, vault or private carries its own privileges'
 );
 
--- 6. Sequences: nothing reachable outside net; inside net, exactly the three sequence privileges per role.
+-- 6. Sequences, object level: the exact privileges client roles hold. pg_cron leaves SELECT to PUBLIC on its two
+--    sequences (unreachable without USAGE on cron); pg_net grants ALL (USAGE, SELECT, UPDATE) to PUBLIC.
 select is(
   (select coalesce(array_agg(x.k order by x.k), '{}'::text[])
      from (select r.role_name || '|' || s.nspname || '.' || c.relname || '|' || pr.priv as k
@@ -150,24 +151,42 @@ select is(
              cross join unnest(array['USAGE', 'SELECT', 'UPDATE']) as pr(priv)
             where s.nspname in ('cron', 'net', 'vault', 'private') and c.relkind = 'S'
               and has_sequence_privilege(r.role_name, c.oid, pr.priv)) x),
-  (select coalesce(array_agg(r.role_name || '|' || s.nspname || '.' || c.relname || '|' || pr.priv
-                             order by r.role_name || '|' || s.nspname || '.' || c.relname || '|' || pr.priv), '{}'::text[])
+  (select array_agg(r.role_name || '|' || e.rel || '|' || e.priv order by r.role_name || '|' || e.rel || '|' || e.priv)
      from (values ('anon'), ('authenticated')) r(role_name)
-     cross join pg_class c
-     join pg_namespace s on s.oid = c.relnamespace
-     cross join unnest(array['USAGE', 'SELECT', 'UPDATE']) as pr(priv)
-    where s.nspname = 'net' and c.relkind = 'S'),
-  '6 only the net sequences are reachable, with exactly USAGE, SELECT and UPDATE (pg_net grants ALL to PUBLIC)'
+     cross join (values
+       ('cron.jobid_seq', 'SELECT'),
+       ('cron.runid_seq', 'SELECT'),
+       ('net.http_request_queue_id_seq', 'USAGE'),
+       ('net.http_request_queue_id_seq', 'SELECT'),
+       ('net.http_request_queue_id_seq', 'UPDATE')) e(rel, priv)),
+  '6 client sequence privileges are exactly the reviewed set (cron: SELECT only; net: USAGE, SELECT, UPDATE)'
 );
 
--- 7 to 9. GraphQL is not installed, so the Data API's GraphQL endpoint is inert. Introspection is off by default in
+-- 7. Sequences, reachable (schema USAGE and the privilege): only the net sequence.
+select is(
+  (select coalesce(array_agg(x.k order by x.k), '{}'::text[])
+     from (select r.role_name || '|' || s.nspname || '.' || c.relname || '|' || pr.priv as k
+             from (values ('anon'), ('authenticated')) r(role_name)
+             cross join pg_class c
+             join pg_namespace s on s.oid = c.relnamespace
+             cross join unnest(array['USAGE', 'SELECT', 'UPDATE']) as pr(priv)
+            where s.nspname in ('cron', 'net', 'vault', 'private') and c.relkind = 'S'
+              and has_schema_privilege(r.role_name, s.oid, 'usage')
+              and has_sequence_privilege(r.role_name, c.oid, pr.priv)) x),
+  (select array_agg(r.role_name || '|net.http_request_queue_id_seq|' || e.priv order by r.role_name || '|net.http_request_queue_id_seq|' || e.priv)
+     from (values ('anon'), ('authenticated')) r(role_name)
+     cross join (values ('USAGE'), ('SELECT'), ('UPDATE')) e(priv)),
+  '7 the only reachable sequence is net.http_request_queue_id_seq'
+);
+
+-- 8 to 10. GraphQL is not installed, so the Data API's GraphQL endpoint is inert. Introspection is off by default in
 -- pg_graphql, so "no types returned" would prove nothing; instead assert the exact, valid error response that
 -- Supabase's placeholder returns when the extension is absent. If pg_graphql is ever installed, these fail and
 -- the GraphQL exposure must be reassessed (schemas on the API search path, introspection, grants).
 select is(
   (select count(*) from pg_extension where extname = 'pg_graphql'),
   0::bigint,
-  '7 pg_graphql is not installed'
+  '8 pg_graphql is not installed'
 );
 
 set local role anon;
@@ -192,20 +211,20 @@ select is(
   (current_setting('zz.gql_anon')::jsonb ->> 'data') is null
     and (current_setting('zz.gql_anon')::jsonb #>> '{errors,0,message}') = 'pg_graphql extension is not enabled.',
   true,
-  '8 as anon the GraphQL endpoint returns the valid "pg_graphql extension is not enabled." error and no data'
+  '9 as anon the GraphQL endpoint returns the valid "pg_graphql extension is not enabled." error and no data'
 );
 select is(
   (current_setting('zz.gql_auth')::jsonb ->> 'data') is null
     and (current_setting('zz.gql_auth')::jsonb #>> '{errors,0,message}') = 'pg_graphql extension is not enabled.',
   true,
-  '9 as authenticated the GraphQL endpoint returns the valid "pg_graphql extension is not enabled." error and no data'
+  '10 as authenticated the GraphQL endpoint returns the valid "pg_graphql extension is not enabled." error and no data'
 );
 
--- 10. Platform roles keep working (postgres runs the scheduler, service_role serves Edge Functions).
+-- 11. Platform roles keep working (postgres runs the scheduler, service_role serves Edge Functions).
 select ok(
   has_schema_privilege('postgres', 'net', 'usage') and has_schema_privilege('service_role', 'net', 'usage')
   and has_schema_privilege('postgres', 'cron', 'usage'),
-  '10 postgres and service_role keep USAGE on net, and postgres keeps USAGE on cron'
+  '11 postgres and service_role keep USAGE on net, and postgres keeps USAGE on cron'
 );
 
 select * from finish();

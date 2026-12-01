@@ -176,7 +176,7 @@ All deletion paths are idempotent, retryable, queue-driven and run by service-ro
 ## 11. Scheduler and notifications
 
 ### Scheduler [Delegated, subject to verification]
-- Preferred: a one-minute `pg_cron` SQL tick. **Verified:** the official docs show an every-minute schedule (`'* * * * *'`) invoking an Edge Function through `pg_net`, sub-minute schedules on Postgres 15.1.1.61 or later, and a recommendation of at most 8 concurrent jobs, each under 10 minutes. **Not confirmed:** whether `pg_cron` is restricted on the Free plan (none found); confirm when the extension is enabled. Fall back to 5 minutes only if the interval is unsupported. The tick runs under an advisory lock so ticks cannot overlap and performs indexed "what is due" queries. It calls an Edge Function (through `pg_net`) **only when there is work**, to avoid unnecessary invocations. The request carries only a **purpose-limited scheduler token** held in Vault, which the function checks itself; it never carries a service or secret key, because queued pg_net headers sit in a table that client roles can reach by platform default (see section 6).
+- Preferred: a one-minute `pg_cron` SQL tick. **Verified:** the official docs show an every-minute schedule (`'* * * * *'`) invoking an Edge Function through `pg_net`, sub-minute schedules on Postgres 15.1.1.61 or later, and a recommendation of at most 8 concurrent jobs, each under 10 minutes. **Verified 2026-12-01 on the Free plan:** `pg_cron` is enabled by migration and runs a one-minute job at a 60-second cadence (see `docs/DEV_ENVIRONMENT.md` section 9). Fall back to 5 minutes only if the interval is unsupported. The tick runs under an advisory lock so ticks cannot overlap and performs indexed "what is due" queries. It calls an Edge Function (through `pg_net`) **only when there is work**, to avoid unnecessary invocations. The request carries only a **purpose-limited scheduler token** held in Vault, which the function checks itself; it never carries a service or secret key, because queued pg_net headers sit in a table that client roles can reach by platform default (see section 6).
 - Work: freeze due dates; finalize due stories; send due notifications; sweep pending uploads and deletion queues; write a heartbeat (`job_runs`) with an alert if ticks stop; and a daily **job-history cleanup** that deletes `cron.job_run_details` rows older than 7 days **[Delegated]**. Every run is recorded there (1,440 rows a day at one-minute scheduling); the default retention is unverified, so the cleanup is mandatory.
 - Idempotency: unique keys, status transitions, leases (`locked_until`), bounded retries with backoff. Reveal access never depends on the scheduler, but finalization does, so an outage delays reveal (fail closed).
 
@@ -221,11 +221,11 @@ All deletion paths are idempotent, retryable, queue-driven and run by service-ro
 | Expo | `expo-localization` time zone caveats (section 4) and push service limits (section 11) |
 
 ### Remaining uncertainties [Unverified]
-- Whether `pg_cron` is restricted on the Free plan (no restriction found).
+- ~~Whether `pg_cron` is restricted on the Free plan~~ **resolved 2026-12-01: it is not**; it was enabled by migration on the Free `ourviyo-dev` project and ran a one-minute job (see `docs/DEV_ENVIRONMENT.md` section 9).
 - Whether signed-URL downloads count as cached (CDN) egress. The estimates below assume uncached.
-- The default retention of `cron.job_run_details`.
+- ~~The default retention of `cron.job_run_details`~~ **resolved 2026-12-01: there is no automatic pruning**; 663 rows accumulated in about eleven hours at one run per minute (1,440 rows a day), so the daily cleanup in section 11 is mandatory.
 - Whether the Expo push message format has a collapse or dedupe field.
-- Whether `supabase test db --remote` and `supabase db diff --remote` need a local container runtime (the local runs were verified in Phase 1A; the remote runs are checked in Phase 1B).
+- `supabase test db --remote` **needs a container runtime** (verified 2026-11-30), so pgTAP runs through `psql` and `prove` instead (`docs/DEV_ENVIRONMENT.md` section 9). Whether `supabase db diff --remote` needs one is still unverified (it builds a shadow database, so it very likely does).
 - Free-plan pooler connection limits.
 - EAS build limits, and Apple Developer and Google Play fees (D12).
 - Pro-plan storage quota (only its egress and backup features were verified).

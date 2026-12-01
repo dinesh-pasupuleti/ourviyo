@@ -37,7 +37,7 @@ Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touchin
 1. Plan, get approval, then implement.
 2. Do not install dependencies, create cloud resources, deploy, commit or push without explicit approval.
    Development is **cloud-first** (`docs/DEV_ENVIRONMENT.md`): a Supabase Free project `ourviyo-dev` with synthetic data only, schema changes only through reviewed CLI migrations (never the dashboard), and a separate production project later. Never put the database password, an access token or a secret/service-role key in Git, logs, prompts or the agent's environment; the owner runs commands that need them. Never run `supabase db reset`, `projects`, `config push`, `secrets` or `link` against any remote without explicit approval, and never run tests against anything but the allow-listed dev project.
-3. Before declaring a task done run `npx expo lint` and `npm run typecheck`, plus relevant tests once a test setup exists (none yet).
+3. Before declaring a task done run `npx expo lint` and `npm run typecheck`, plus, for database changes, the Docker-free pgTAP runner `scripts/test-db.sh` (the owner runs it in their own terminal because it needs the database password; see `docs/DEV_ENVIRONMENT.md`). Any temporary scheduler job must self-expire (10 minutes by default) and be checked and cleaned up in the same session.
 4. Known issue: `npm audit` reports 3 moderate findings (minimatch via expo -> @expo/fingerprint). Do NOT run `npm audit fix --force` (it downgrades Expo to SDK 52).
 
 ## Agents (`.claude/agents/`)

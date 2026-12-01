@@ -1,24 +1,31 @@
--- Scheduler verification, step 2 of 3 (PREPARED, NOT RUN). READ ONLY.
+-- Scheduler verification, step 2 of 3. READ ONLY: one SELECT returning one JSON document.
+-- (`supabase db query` returns only the LAST statement's result, so this is a single statement.)
 -- Run about 3 to 4 minutes after scheduler_start.sql:
---   supabase db query --remote --read-only -f supabase/verification/scheduler_check.sql
-
--- The job, as registered.
-select jobid, jobname, schedule, active, database, username
-  from cron.job where jobname = 'ourviyo_probe_1min';
-
--- Recent runs and the gap between consecutive runs (target: about 60 s; at least 3 runs).
-select runid, status, return_message, start_time, end_time,
-       end_time - start_time as duration,
-       start_time - lag(start_time) over (order by start_time) as gap_from_previous
-  from cron.job_run_details
- where jobid = (select jobid from cron.job where jobname = 'ourviyo_probe_1min')
- order by start_time desc
- limit 6;
-
--- pg_net: the outbound request should have a response (HTTP 200 expected from the public URL).
-select id, status_code, error_msg, created
-  from net._http_response order by created desc limit 3;
-
--- Size of the run history (informs the daily cleanup rule) and Vault access (expected 0 secrets).
-select count(*) as job_run_details_rows from cron.job_run_details;
-select count(*) as vault_secrets from vault.secrets;
+--   supabase db query --remote=<ref> --read-only -f supabase/verification/scheduler_check.sql
+-- Never returns response bodies or headers.
+select jsonb_pretty(jsonb_build_object(
+  'job', (select jsonb_build_object('jobid', jobid, 'schedule', schedule, 'active', active,
+                                     'username', username, 'command', command)
+            from cron.job where jobname = 'ourviyo_probe_1min'),
+  -- most recent runs, with the gap (seconds) from the previous run; target about 60
+  'runs', (select coalesce(jsonb_agg(jsonb_build_object('status', r.status, 'start', r.start_time,
+                                                        'duration_ms', round(extract(epoch from (r.end_time - r.start_time)) * 1000),
+                                                        'gap_s', r.gap) order by r.start_time desc), '[]'::jsonb)
+             from (select status, start_time, end_time,
+                          round(extract(epoch from (start_time - lag(start_time) over (order by start_time)))::numeric, 1) as gap
+                     from cron.job_run_details
+                    where jobid = (select jobid from cron.job where jobname = 'ourviyo_probe_1min')
+                    order by start_time desc limit 6) r),
+  'run_count', (select count(*) from cron.job_run_details
+                 where jobid = (select jobid from cron.job where jobname = 'ourviyo_probe_1min')),
+  'succeeded', (select count(*) from cron.job_run_details
+                 where jobid = (select jobid from cron.job where jobname = 'ourviyo_probe_1min') and status = 'succeeded'),
+  -- pg_net: the one outbound request should have a response (HTTP 200 expected); no body or headers returned
+  'net_responses', (select coalesce(jsonb_agg(to_jsonb(x) - 'content' - 'headers' order by x.created desc), '[]'::jsonb)
+                      from (select * from net._http_response order by created desc limit 3) x),
+  'net_queue_rows', (select count(*) from net.http_request_queue),
+  'job_run_details_rows_total', (select count(*) from cron.job_run_details),
+  'cron_jobs_total', (select count(*) from cron.job),
+  'vault_secrets', (select count(*) from vault.secrets),
+  'checked_at', now()
+)) as scheduler_check;
