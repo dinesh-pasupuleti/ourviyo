@@ -298,6 +298,25 @@ export type Database = {
           },
         ]
       }
+      cleanup_nonces: {
+        Row: {
+          expires_at: string
+          issued_at: string
+          nonce_hash: string
+        }
+        ComputedFields: never
+        Insert: {
+          expires_at: string
+          issued_at: string
+          nonce_hash: string
+        }
+        Update: {
+          expires_at?: string
+          issued_at?: string
+          nonce_hash?: string
+        }
+        Relationships: []
+      }
       daily_contributions: {
         Row: {
           circle_id: string
@@ -522,6 +541,33 @@ export type Database = {
         }
         Relationships: []
       }
+      image_access_rate: {
+        Row: {
+          calls: number
+          user_id: string
+          window_start: string
+        }
+        ComputedFields: never
+        Insert: {
+          calls?: number
+          user_id: string
+          window_start: string
+        }
+        Update: {
+          calls?: number
+          user_id?: string
+          window_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "image_access_rate_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       invite_attempts: {
         Row: {
           attempted_at: string
@@ -557,6 +603,7 @@ export type Database = {
           finished_at: string | null
           id: number
           job: string
+          note: string | null
           ok: boolean | null
           started_at: string
         }
@@ -565,6 +612,7 @@ export type Database = {
           finished_at?: string | null
           id?: never
           job: string
+          note?: string | null
           ok?: boolean | null
           started_at: string
         }
@@ -572,6 +620,7 @@ export type Database = {
           finished_at?: string | null
           id?: never
           job?: string
+          note?: string | null
           ok?: boolean | null
           started_at?: string
         }
@@ -780,27 +829,42 @@ export type Database = {
         Row: {
           attempts: number
           bucket: string
+          claim_id: string | null
+          claimed_until: string | null
           created_at: string
+          dead_at: string | null
           id: number
+          last_error_class: string | null
           next_attempt_at: string
           path: string
+          reason: string
         }
         ComputedFields: never
         Insert: {
           attempts?: number
           bucket?: string
+          claim_id?: string | null
+          claimed_until?: string | null
           created_at?: string
+          dead_at?: string | null
           id?: never
+          last_error_class?: string | null
           next_attempt_at?: string
           path: string
+          reason?: string
         }
         Update: {
           attempts?: number
           bucket?: string
+          claim_id?: string | null
+          claimed_until?: string | null
           created_at?: string
+          dead_at?: string | null
           id?: never
+          last_error_class?: string | null
           next_attempt_at?: string
           path?: string
+          reason?: string
         }
         Relationships: []
       }
@@ -928,6 +992,13 @@ export type Database = {
         Args: { p_request: string }
         Returns: string
       }
+      authorize_image_access: {
+        Args: { p_post_ids: string[]; p_variant: string }
+        Returns: {
+          path: string
+          post_id: string
+        }[]
+      }
       begin_submission: {
         Args: { p_circle: string; p_replaces?: string; p_request: string }
         Returns: {
@@ -944,6 +1015,14 @@ export type Database = {
         Returns: undefined
       }
       cancel_pending_limit: { Args: { p_circle: string }; Returns: number }
+      claim_cleanup: {
+        Args: { p_nonce: string }
+        Returns: {
+          claim_id: string
+          id: number
+          path: string
+        }[]
+      }
       commit_submission: {
         Args: {
           p_caption?: string
@@ -953,6 +1032,10 @@ export type Database = {
           p_width: number
         }
         Returns: string
+      }
+      complete_cleanup: {
+        Args: { p_claim: string; p_ids: number[] }
+        Returns: number
       }
       complete_onboarding: {
         Args: {
@@ -979,6 +1062,10 @@ export type Database = {
         Returns: undefined
       }
       delete_contribution: { Args: { p_post: string }; Returns: undefined }
+      fail_cleanup: {
+        Args: { p_claim: string; p_error_class: string; p_id: number }
+        Returns: string
+      }
       get_circle_members: {
         Args: { p_circle: string }
         Returns: {
@@ -999,6 +1086,15 @@ export type Database = {
           request_id: string
           to_display_name: string
           to_user_id: string
+        }[]
+      }
+      get_cleanup_status: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          dead: number
+          due: number
+          leased: number
+          oldest_due_seconds: number
         }[]
       }
       get_contributor_profiles: {
@@ -1067,6 +1163,7 @@ export type Database = {
         Args: { p_circle: string; p_to: string }
         Returns: string
       }
+      requeue_dead_cleanup: { Args: { p_ids: number[] }; Returns: number }
       revoke_invite: { Args: { p_invite: string }; Returns: undefined }
       set_photo_limit: {
         Args: { p_circle: string; p_limit: number }
