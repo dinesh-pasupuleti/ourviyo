@@ -5,7 +5,7 @@
  * in the circle's frozen zone, or an explicit "missing" / "invalid".
  */
 export type CaptureTime =
-  | { kind: 'instant'; iso: string }
+  | { kind: 'instant'; iso: string; local: string; offsetMinutes: number }
   | { kind: 'local'; local: string }
   | { kind: 'missing' }
   | { kind: 'invalid'; reason: string };
@@ -43,8 +43,10 @@ export function parseExifCaptureTime(exif: Record<string, unknown> | null | unde
   if (!o) return { kind: 'invalid', reason: 'capture time offset has an unexpected format' };
   const minutes = Number(o[2]) * 60 + Number(o[3]);
   if (Number(o[3]) > 59 || minutes > 14 * 60) return { kind: 'invalid', reason: 'capture time offset is out of range' };
-  const utc = wall - (o[1] === '-' ? -minutes : minutes) * 60_000;
-  return { kind: 'instant', iso: new Date(utc).toISOString() };
+  if (minutes % 15 !== 0) return { kind: 'invalid', reason: 'capture time offset is not a multiple of 15 minutes' };
+  const offsetMinutes = o[1] === '-' ? -minutes : minutes;
+  const utc = wall - offsetMinutes * 60_000;
+  return { kind: 'instant', iso: new Date(utc).toISOString(), local, offsetMinutes };
 }
 
 /** Client-side pre-check for an exact instant only (the server repeats it authoritatively). */

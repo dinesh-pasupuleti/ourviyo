@@ -34,3 +34,18 @@ Expo Go is a stand-in for the final app (its bundled native modules are the same
 
 ## Status (updated 2026-12-02)
 **Owner-reported:** the system camera and gallery selection work on the physical iPhone. **Still needed:** the result rows of the spike screen (WebP real bytes, display and thumbnail sizes, `REFUSED` rows if any, capture time parsed for library and camera photos, orientation, large-photo behavior). Until they are recorded, WebP encoding, compression, metadata removal and capture timestamps are **not confirmed**, and migration 18 (capture eligibility) waits for them.
+
+## Owner-verified result, case A (2026-12-02, one physical iPhone sample; recorded as reported)
+| Item | Result |
+|---|---|
+| Source and input | gallery; HEIC, 2268x4032, 973.5 KB; 55 metadata keys, nested metadata present |
+| Capture time | exact instant `2026-12-01T11:21:58.000Z` (library photos on this iPhone expose a usable offset) |
+| Actual encoded bytes | **WEBP** (decided from the bytes) |
+| Display | 810x1440, q0.65, **46.5 KB**, 113 ms |
+| Thumbnail | 203x360, q0.60, **5.2 KB** |
+| Combined output | 51.7 KB; total processing 172 ms |
+| Orientation | display and thumbnail previews correctly oriented |
+| Metadata | validator found none in the WebP output |
+| JPEG q0.70 comparison | **refused: it contained an APP1 (EXIF or XMP) segment.** The platform's JPEG encoder re-embeds metadata, so a JPEG fallback would not have been safe without extra stripping; the byte validator correctly caught it |
+**Decisions recorded (owner, 2026-12-02):** keep WebP and the Lean profile; do not weaken metadata validation; **do not deploy the JPEG fallback migration (19)**. Measured size is well below the Lean objective (about 51.7 KB against about 140 KB), so the storage estimates in the plan are conservative (the same photo mix would last roughly 2.5 times longer than the table shows).
+**Still outstanding (not claimed):** portrait/landscape/large (48 MP)/old photo/screenshot (no capture time)/camera/permission-denied cases of the spike, native memory under large inputs, the rest of the device matrix, and all Android verification (deferred pre-beta gate).

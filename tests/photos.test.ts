@@ -82,9 +82,9 @@ test('empty, oversized, truncated and non-image input fail explicitly', () => {
 });
 
 test('EXIF capture time: exact instant with offset, local wall clock without, explicit missing and invalid', () => {
-  assert.deepEqual(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00', OffsetTimeOriginal: '-05:00' }), { kind: 'instant', iso: '2026-12-02T13:30:00.000Z' });
-  assert.deepEqual(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00', OffsetTimeOriginal: '+05:30' }), { kind: 'instant', iso: '2026-12-02T03:00:00.000Z' });
-  assert.deepEqual(parseExifCaptureTime({ '{Exif}': { DateTimeOriginal: '2026:12:02 23:59:59', OffsetTimeOriginal: '+00:00' } }), { kind: 'instant', iso: '2026-12-02T23:59:59.000Z' });
+  assert.deepEqual(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00', OffsetTimeOriginal: '-05:00' }), { kind: 'instant', iso: '2026-12-02T13:30:00.000Z', local: '2026-12-02T08:30:00', offsetMinutes: -300 });
+  assert.deepEqual(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00', OffsetTimeOriginal: '+05:30' }), { kind: 'instant', iso: '2026-12-02T03:00:00.000Z', local: '2026-12-02T08:30:00', offsetMinutes: 330 });
+  assert.deepEqual(parseExifCaptureTime({ '{Exif}': { DateTimeOriginal: '2026:12:02 23:59:59', OffsetTimeOriginal: '+00:00' } }), { kind: 'instant', iso: '2026-12-02T23:59:59.000Z', local: '2026-12-02T23:59:59', offsetMinutes: 0 });
   assert.deepEqual(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00' }), { kind: 'local', local: '2026-12-02T08:30:00' });
   assert.deepEqual(parseExifCaptureTime(null), { kind: 'missing' });
   assert.deepEqual(parseExifCaptureTime({ DateTimeDigitized: '2026:12:02 08:30:00' }), { kind: 'missing' }); // never substitute another field
@@ -93,6 +93,7 @@ test('EXIF capture time: exact instant with offset, local wall clock without, ex
   }
   assert.equal(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00', OffsetTimeOriginal: '+15:00' }).kind, 'invalid');
   assert.equal(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00', OffsetTimeOriginal: 'EST' }).kind, 'invalid');
+  assert.equal(parseExifCaptureTime({ DateTimeOriginal: '2026:12:02 08:30:00', OffsetTimeOriginal: '+05:20' }).kind, 'invalid'); // not a 15-minute step
   assert.equal(parseExifCaptureTime({ DateTimeOriginal: 20261202 }).kind, 'invalid');
 });
 
