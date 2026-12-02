@@ -22,3 +22,9 @@ A dead row belonging to a deleted account or deleted contribution means a photo 
 
 ## Known behavior of the cleanup function
 It acknowledges each row immediately after removing its object. A request that is cut off part-way leaves only the rows it had not reached leased (reclaimed after 5 minutes); each claim counts an attempt, so repeated cut-offs can dead-letter rows and turn the heartbeat red: requeue them. It returns `{"ok":true}` only; counts are in the function log.
+
+## Weekly usage report
+Run `node scripts/ops/usage-report.mjs` once a week (read-only, no key; uses the signed-in Supabase CLI). It prints photo bytes against the verified 1 GB Free-plan storage quota, object and post counts, pending and orphan candidates, cleanup-queue health (due, dead-letter, oldest due), database size against 500 MB, 7-day growth, and capacity scenarios for 12 and 15 users at 50% and 100% utilization with 1 to 3 circles per photo. Egress (5 GB), cached egress (5 GB) and Edge Function invocations (500,000 per month) are not available through SQL: read them on the dashboard Usage page. **At 70% of storage: stop adding testers and present options to the owner. Nothing is deleted or purchased automatically; retained memories are never auto-deleted to save cost.**
+
+## Behavior note: removing a member with an in-flight upload
+Removing a member (or a member leaving) does not instantly clean their pending post. They cannot upload or commit afterwards (the object policy requires current membership; commit is refused), nobody else can read the object, and it is collected when the pending post expires (30 minutes) or by the orphan sweep. Accepted.

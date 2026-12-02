@@ -1,0 +1,835 @@
+#!/usr/bin/env node
+// Phase 4 photos END-TO-END suite. OWNER-RUN; NOT RUN yet. Needs migrations 16, 17 and 18 deployed, the `sign-images` and `cleanup-storage`
+// Edge Functions deployed, and the per-minute scheduler running (docs/PHASE4_PLAN.md).
+//   node --env-file=.env.local scripts/integration/photos-e2e.mjs
+// Reads EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY from .env.local and asks for the privileged (service-role) key at a
+// HIDDEN prompt: held in memory only, never printed, logged or written. The privileged key is used only to create and delete confirmed
+// synthetic users (zz-int-*@example.invalid), to read objects as a positive control / verification, and to remove the objects this run
+// uploaded (Storage API, never SQL). Every behavioural assertion runs as an ordinary signed-in user against the REAL Storage REST API,
+// PostgREST (RPC) and the `sign-images` Edge Function, with real tiny valid WebP bytes. Output has HTTP statuses and sanitized error
+// classes only: no keys, URLs, tokens or ids.
+//
+// Sections: A capture eligibility, A2 two windows, B full submission, C replacement, D remove/delete + cross-circle independence,
+// G account deletion, F circle deletion, E former and removed members, H membership removal during a pending submission. Physical removal
+// is verified with FOUR independent checks (Storage API per path, directory listing, database storage.objects, database dead queue rows);
+// unknown = failure. Those waits are deferred to one shared polling phase at the end so the scheduled workers run once for everything.
+//
+// FIXTURE FACTS this script relies on (read from migrations 1-18):
+//   * the submission window is the member's LOCAL calendar day [local midnight, next local midnight);
+//   * a circle's creator is eligible on the creation day; a JOINER is first eligible on the next unfrozen date, so only creators can post
+//     on the day of creation (hence each poster creates their own circle, and ownership is transferred where a member is needed);
+//   * a joiner whose local date is already past the circle's frozen date (zone UTC+14 joining a circle created in UTC-12) gets a window
+//     the same day: this is used only to give the account-deletion fixture "another member's contribution in the same circle" and is
+//     skipped with a printed reason if it cannot be built.
+import { createClient } from '@supabase/supabase-js';
+import { spawnSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const URL_ = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const ANON = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+if (!URL_ || !ANON) { console.error('Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in .env.local'); process.exit(2); }
+const BASE = URL_.replace(/\/+$/, '');
+
+function promptHidden(label) {
+  return new Promise((resolve) => {
+    process.stdout.write(label);
+    const stdin = process.stdin; let buf = '';
+    stdin.setRawMode?.(true); stdin.resume(); stdin.setEncoding('utf8');
+    const onData = (ch) => {
+      for (const c of ch) {
+        if (c === '\r' || c === '\n') { stdin.setRawMode?.(false); stdin.pause(); stdin.off('data', onData); process.stdout.write('\n'); return resolve(buf.trim()); }
+        if (c === '\u0003') { process.exit(130); }
+        if (c === '\u007f') buf = buf.slice(0, -1); else buf += c;
+      }
+    };
+    stdin.on('data', onData);
+  });
+}
+
+let pass = 0, fail = 0, skipped = 0;
+function check(name, cond, detail = '') { (cond ? pass++ : fail++); console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond || !detail ? '' : `  [${detail}]`}`); }
+const note = (s) => console.log(`      ${s}`);
+const err = (r) => (r.error ? `${r.error.code ?? ''} ${r.error.message ?? ''}`.trim() : '');
+const newClient = (key) => createClient(URL_, key, { auth: { persistSession: false, autoRefreshToken: false } });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+class Skip extends Error {}    // a part of the suite cannot be built: printed as SKIP with the reason, not a failure
+class Abort extends Error {}   // the premise of the whole run is broken: stop, clean up, report
+
+// ---------- valid tiny WebP bytes (both verified to decode as 1x1 images; same builders as storage-probe.mjs) ----------
+const LOSSY = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64');  // 1x1 lossy (VP8), 42 bytes
+const LOSSLESS = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');         // 1x1 lossless (VP8L), 34 bytes
+function isWebp(b) { return b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' && b.readUInt32LE(4) + 8 === b.length; }
+if (!isWebp(LOSSY) || !isWebp(LOSSLESS)) { console.error('internal: test WebP bytes are not well formed'); process.exit(2); }
+const DISPLAY_BYTES = LOSSY, THUMB_BYTES = LOSSLESS; // different bytes, so a wrong-variant URL is detectable
+
+// ---------- sanitizing ----------
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+const clean = (s) => String(s).replace(/https?:\/\/\S+/g, '<url>').replace(/eyJ[\w.-]+/g, '<jwt>').replace(UUID_RE, '<uuid>').replace(/\s+/g, ' ').slice(0, 110);
+function errClass(r) {
+  let j = null; try { j = JSON.parse(r.text); } catch { /* not JSON */ }
+  if (j && typeof j === 'object' && !Array.isArray(j)) return clean(`${r.status} ${j.statusCode ? `(${j.statusCode}) ` : ''}${j.error ?? ''} ${j.message ?? ''}`.trim());
+  return clean(`${r.status} ${r.text.slice(0, 60)}`);
+}
+const json = (r) => { try { return JSON.parse(r.text); } catch { return null; } };
+const enc = (p) => p.split('/').map(encodeURIComponent).join('/');
+const UUIDR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PATHR = /^[0-9a-f-]{36}\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(display|thumb)\.webp$/;
+const dirOf = (p) => p.split('/').slice(0, -1).join('/');
+const tail8 = (p) => p.split('/').slice(-2, -1)[0]?.slice(-8) ?? '?';
+const fmtLocal = (ms) => new Date(ms).toISOString().slice(0, 19);   // YYYY-MM-DDTHH:MM:SS (UTC wall clock)
+const cps = (s) => [...s].length;
+
+// ---------- raw HTTP (no client library: exact statuses) ----------
+async function http(method, path, { token, headers = {}, body, json: jbody, noApikey = false } = {}) {
+  const h = { ...headers };
+  if (!noApikey) h.apikey = ANON;
+  if (token) h.Authorization = `Bearer ${token}`;
+  let payload = body;
+  if (jbody !== undefined) { payload = JSON.stringify(jbody); h['Content-Type'] = 'application/json'; }
+  try {
+    const res = await fetch(`${BASE}${path}`, { method, headers: h, body: payload, signal: AbortSignal.timeout(30000), redirect: 'manual' });
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, headers: res.headers, buf, text: buf.toString('utf8', 0, Math.min(buf.length, 4000)) };
+  } catch (e) {
+    return { status: 0, headers: new Headers(), buf: Buffer.alloc(0), text: `network ${e?.name ?? 'error'}` };
+  }
+}
+
+// ---------- state ----------
+const circleSet = new Set();        // every synthetic circle id (also the scope of the final database cross-check)
+const touched = new Set();          // every object path this run created or tried to write (removed through the Storage API at the end)
+const postDirs = new Set();         // circle/date/user/post directories, re-listed after cleanup to prove nothing is left
+const accountSubjects = [];         // ids of synthetic accounts removed by the deletion worker (their job rows survive the account)
+const stamp = randomBytes(3).toString('hex');
+const serviceKey = await promptHidden('Privileged key (hidden, not stored): ');
+const admin = newClient(serviceKey);
+const ref = readFileSync(join(root, 'supabase', '.temp', 'project-ref'), 'utf8').trim();
+const bucket = () => admin.storage.from('photos');
+
+async function adminHttp(method, path, { json: jbody } = {}) {
+  const h = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+  let payload;
+  if (jbody !== undefined) { payload = JSON.stringify(jbody); h['Content-Type'] = 'application/json'; }
+  try {
+    const res = await fetch(`${BASE}${path}`, { method, headers: h, body: payload, signal: AbortSignal.timeout(30000), redirect: 'manual' });
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, buf, text: buf.toString('utf8', 0, Math.min(buf.length, 4000)) };
+  } catch (e) {
+    return { status: 0, buf: Buffer.alloc(0), text: `network ${e?.name ?? 'error'}` };
+  }
+}
+// Authoritative object state. 'absent' ONLY for an explicit Storage not-found answer; 200 is 'present'; everything else is 'unknown' (= failure).
+async function objState(path) {
+  const r = await adminHttp('GET', `/storage/v1/object/authenticated/photos/${enc(path)}`);
+  if (r.status === 200) return { s: 'present', code: 200 };
+  const j = json(r);
+  const said = !!j && typeof j === 'object' && (String(j.statusCode) === '404' || /not[ _-]?found/i.test(`${j.error ?? ''} ${j.message ?? ''}`));
+  if ((r.status === 404 || r.status === 400) && said) return { s: 'absent', code: r.status };
+  return { s: 'unknown', code: r.status };
+}
+async function listDir(d) {
+  const r = await adminHttp('POST', '/storage/v1/object/list/photos', { json: { prefix: d, limit: 100 } });
+  const j = json(r);
+  if (r.status !== 200 || !Array.isArray(j)) return { ok: false, code: r.status, names: [] };
+  return { ok: true, code: 200, names: j.map((f) => String(f.name)) };
+}
+async function removeObjects(extra = []) {
+  const all = new Set([...touched, ...extra]);
+  let listFailures = 0;
+  for (const d of postDirs) {
+    const l = await listDir(d);
+    if (!l.ok) listFailures++;
+    for (const n of l.names) all.add(`${d}/${n}`);
+  }
+  if (all.size === 0) return { ok: listFailures === 0, code: null, listFailures };
+  const r = await adminHttp('DELETE', '/storage/v1/object/photos', { json: { prefixes: [...all] } });
+  return { ok: r.status === 200 && listFailures === 0, code: r.status, listFailures };
+}
+
+// ---------- authoritative database cross-check (read-only SQL via the CLI; classified, retried, preflighted; unknown = failure) ----------
+const scrubDiag = (t) => String(t ?? '').replaceAll(ref, '<ref>').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<jwt>').replace(/[\w.+-]+@[\w.-]+/g, '<email>').replace(/\s+/g, ' ').trim();
+function runDbQuery(sql) {
+  const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--read-only', sql], { encoding: 'utf8', timeout: 60000 });
+  if (r.error) return { ok: false, reason: `spawn_error:${r.error.code ?? 'unknown'}` };
+  const text = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+  if (r.status !== 0) return { ok: false, reason: `${/429|too many|rate.?limit|throttl/i.test(text) ? 'throttled' : 'exit_' + r.status}: ${scrubDiag(r.stderr || r.stdout).slice(0, 160)}` };
+  const out = `${r.stdout ?? ''}`; const i = out.indexOf('{');
+  if (i < 0) return { ok: false, reason: 'no_json_in_output' };
+  try { return { ok: true, row: JSON.parse(out.slice(i)).rows?.[0] ?? null }; }
+  catch (e) { return { ok: false, reason: `json_parse_error:${scrubDiag(e.message).slice(0, 80)}` }; }
+}
+// One query, up to 3 attempts; the row must contain integers for every key in `ints`.
+function dbRow(sql, ints) {
+  let last = { ok: false, reason: 'not_run' };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = runDbQuery(sql);
+    if (res.ok) {
+      if (res.row && ints.every((k) => Number.isInteger(res.row[k]))) return { ok: true, row: res.row };
+      last = { ok: false, reason: 'unexpected_row_shape' };
+    } else last = res;
+    if (attempt < 3) spawnSync('sleep', [String(attempt * 3)]);
+  }
+  return last;
+}
+// scope = { paths, circles, users }: objects whose name is one of the paths, or lives in one of the circles, or belongs to one of the users
+// (path segment 3). Every value is validated against a strict pattern before it is interpolated (they are UUIDs and server-built paths).
+function scopePred(col, s) {
+  const arr = (xs) => `array[${xs.map((x) => `'${x}'`).join(',')}]::text[]`;
+  const parts = [];
+  const paths = (s.paths ?? []).filter((p) => PATHR.test(p)); if (paths.length) parts.push(`${col} = any(${arr(paths)})`);
+  const circles = (s.circles ?? []).filter((c) => UUIDR.test(c)); if (circles.length) parts.push(`split_part(${col}, '/', 1) = any(${arr(circles)})`);
+  const users = (s.users ?? []).filter((c) => UUIDR.test(c)); if (users.length) parts.push(`split_part(${col}, '/', 3) = any(${arr(users)})`);
+  return parts.length ? `(${parts.join(' or ')})` : 'false';
+}
+function dbState(scope) {
+  const sql = `select (select count(*) from storage.objects o where o.bucket_id = 'photos' and ${scopePred('o.name', scope)}) as objs,
+    (select count(*) from public.storage_cleanup_queue q where ${scopePred('q.path', scope)}) as queue,
+    (select count(*) from public.storage_cleanup_queue q where q.dead_at is not null and ${scopePred('q.path', scope)}) as dead,
+    (select coalesce(json_agg(right(split_part(o.name, '/', 4), 8)), '[]'::json) from (select name from storage.objects where bucket_id = 'photos' and ${scopePred('name', scope)} limit 8) o) as obj_ids,
+    (select coalesce(json_agg(right(split_part(q.path, '/', 4), 8)), '[]'::json) from (select path from public.storage_cleanup_queue where ${scopePred('path', scope)} limit 8) q) as queue_ids`;
+  const r = dbRow(sql, ['objs', 'queue', 'dead']);
+  if (!r.ok) return { ok: false, objs: -1, queue: -1, dead: -1, objIds: [], queueIds: [], reason: r.reason };
+  const row = r.row;
+  return { ok: true, objs: row.objs, queue: row.queue, dead: row.dead, objIds: Array.isArray(row.obj_ids) ? row.obj_ids : [], queueIds: Array.isArray(row.queue_ids) ? row.queue_ids : [] };
+}
+
+// Storage-API half of a verification round (per-path classification + directory listings), for a path set and its directories.
+async function apiRound(paths, dirs) {
+  const present = new Map(), unknown = new Map();
+  for (const p of paths) { const o = await objState(p); if (o.s === 'present') present.set(p, o.code); else if (o.s === 'unknown') unknown.set(p, o.code); }
+  const listed = new Set(); let listUnknown = 0, listCode = null;
+  for (const d of dirs) { const l = await listDir(d); if (!l.ok) { listUnknown++; listCode = l.code; } for (const n of l.names) listed.add(`${d}/${n}`); }
+  return { present, unknown, listed, listUnknown, listCode, checked: paths.length, dirs: dirs.size };
+}
+const apiClean = (v) => v.present.size === 0 && v.unknown.size === 0 && v.listed.size === 0 && v.listUnknown === 0;
+function report(v, db) {
+  const codes = (m) => [...new Set(m.values())].join('/');
+  note(`storage API: checked ${v.checked} paths; present=${v.present.size}${v.present.size ? ` [${[...v.present.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.present)}` : ''}; UNKNOWN=${v.unknown.size}${v.unknown.size ? ` [${[...v.unknown.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.unknown)}` : ''}`);
+  note(`directory listings: ${v.dirs} dirs; objects listed=${v.listed.size}${v.listed.size ? ` [${[...v.listed].slice(0, 8).map(tail8).join(',')}]` : ''}; listing calls that failed=${v.listUnknown}${v.listUnknown ? ` (status ${v.listCode})` : ''}`);
+  if (!db) note('database: cross-check not run yet (it runs only once the Storage API shows nothing left)');
+  else note(db.ok ? `database: storage.objects rows=${db.objs}${db.objIds.length ? ` [${db.objIds.join(',')}]` : ''}; queue rows=${db.queue}${db.queueIds.length ? ` [${db.queueIds.join(',')}]` : ''}; DEAD queue rows=${db.dead}` : `database: cross-check query FAILED (${db.reason ?? 'unknown'}) (unknown = failure)`);
+}
+
+// ---------- deferred waits: every "physically removed by the worker" expectation is polled together after the last section ----------
+const waiters = [];
+function waitFor(label, limitMs, poll, onReport) { waiters.push({ label, deadline: Date.now() + limitMs, limitMs, poll, onReport, done: false }); }
+// Four independent checks for a set of paths that must disappear: Storage API per path, directory listing, database objects, DEAD queue rows.
+function expectGone(label, limitMs, scope) {
+  const paths = [...new Set(scope.paths)];
+  const dirs = new Set(paths.map(dirOf));
+  for (const p of paths) touched.add(p);
+  for (const d of dirs) postDirs.add(d);
+  let lastDbAt = 0, last = { v: null, db: null };
+  waitFor(label, limitMs,
+    async () => {
+      const v = await apiRound(paths, dirs);
+      let db = last.db;
+      if (apiClean(v) && Date.now() - lastDbAt > 10000) { db = dbState({ ...scope, paths }); lastDbAt = Date.now(); }
+      last = { v, db };
+      return apiClean(v) && !!db?.ok && db.objs === 0 && db.dead === 0;
+    },
+    () => { if (last.v) report(last.v, last.db); });
+}
+async function runWaiters() {
+  if (waiters.length === 0) return;
+  console.log(`\n=== waiting for the scheduled workers (${waiters.length} expectations; each has its own limit) ===`);
+  const t0 = Date.now();
+  while (waiters.some((w) => !w.done)) {
+    for (const w of waiters.filter((x) => !x.done)) {
+      let ok = false;
+      try { ok = await w.poll(); } catch { ok = false; }
+      if (ok) { w.done = true; check(`${w.label} (after ${Math.round((Date.now() - t0) / 1000)} s of waiting)`, true); }
+      else if (Date.now() >= w.deadline) { w.done = true; check(`${w.label}`, false, `NOT satisfied within ${Math.round(w.limitMs / 1000)} s of the trigger; see the report below`); w.onReport?.(); }
+    }
+    if (waiters.some((w) => !w.done)) await sleep(5000);
+  }
+}
+
+// ---------- cleanup ----------
+function runCleanupSql() {
+  const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', '-f', join(root, 'scripts', 'integration', 'cleanup.sql')], { encoding: 'utf8' });
+  let ok = r.status === 0;
+  // finished deletion-job rows of removed accounts and circles (their subject no longer exists, so cleanup.sql cannot match them); ids validated
+  const jobs = [...accountSubjects.map((id) => ['account', id]), ...[...circleSet].map((id) => ['circle', id])].filter(([, id]) => UUIDR.test(id));
+  for (const [kind, id] of jobs) {
+    const j = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', `delete from public.deletion_jobs where kind = '${kind}' and subject_id = '${id}'`], { encoding: 'utf8' });
+    ok = ok && j.status === 0;
+  }
+  return ok;
+}
+async function cleanup() {
+  const rm = await removeObjects();                              // Storage API with the service credential
+  return { objectsOk: rm.ok, rmCode: rm.code, dbOk: runCleanupSql() };
+}
+async function verifyRoundAll() {
+  const paths = [...touched];
+  const v = await apiRound(paths, postDirs);
+  const db = dbState({ circles: [...circleSet], paths });
+  return { v, db, clean_: apiClean(v) && db.ok && db.objs === 0 && db.dead === 0 };
+}
+async function verifyGone() {
+  const deadline = Date.now() + 120000;
+  let r = await verifyRoundAll(), rounds = 1;
+  for (;;) {
+    if (r.clean_ && r.db.queue === 0) break;
+    if (Date.now() >= deadline) break;
+    if (r.v.present.size || r.v.listed.size) await removeObjects([...r.v.present.keys(), ...r.v.listed]);
+    await sleep(5000);
+    r = await verifyRoundAll(); rounds++;
+  }
+  return { ok: r.clean_, r, rounds, pendingQueue: r.clean_ && r.db.queue > 0 };
+}
+let cleaningUp = false;
+process.on('SIGINT', () => {
+  if (cleaningUp) return; cleaningUp = true;
+  console.log('\ninterrupted: cleaning up synthetic data...');
+  cleanup().finally(() => process.exit(130));
+});
+
+// Preflight BEFORE anything is created: the authoritative database check must work (a verifier that cannot run can never prove a clean state).
+{
+  let ok = false, why = 'not_run';
+  for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+    const r = runDbQuery("select (select count(*) from storage.objects where bucket_id = 'photos') as objs, (select count(*) from public.storage_cleanup_queue) as queue");
+    ok = r.ok && r.row && Number.isInteger(r.row.objs) && Number.isInteger(r.row.queue); why = r.ok ? (ok ? 'ok' : 'unexpected_row_shape') : r.reason;
+    if (!ok && attempt < 3) await sleep(attempt * 3000);
+  }
+  if (!ok) { console.error(`Preflight failed: the database verification query cannot run (${why}). Nothing was created. Check that the Supabase CLI is logged in (supabase projects list) and retry.`); process.exit(2); }
+  console.log('preflight: database verification query works');
+}
+// Window guard: the fixtures need today's window of three zones to stay open for the whole run (pending uploads live 30 minutes).
+{
+  const minutesLeft = (offH) => { const l = new Date(Date.now() + offH * 3600000); return 24 * 60 - (l.getUTCHours() * 60 + l.getUTCMinutes()); };
+  const left = { 'UTC': minutesLeft(0), 'UTC-12': minutesLeft(-12), 'UTC+14': minutesLeft(14) };
+  const low = Object.entries(left).filter(([, m]) => m < 30);
+  if (low.length) { console.error(`Window guard: a synthetic user's local day ends in under 30 minutes (${low.map(([z, m]) => `${z}: ${m} min`).join(', ')}). Nothing was created. Run again a little later.`); process.exit(2); }
+  console.log(`preflight: today's window stays open for at least ${Math.min(...Object.values(left))} more minutes in UTC, UTC-12 and UTC+14`);
+}
+
+// ---------- helpers ----------
+const mk = (n, tz = 'UTC') => ({ n, tz, email: `zz-int-${n}-${stamp}@example.invalid`, client: newClient(ANON), id: '', token: '' });
+async function signIn(u, client = u.client) {
+  const link = await admin.auth.admin.generateLink({ type: 'magiclink', email: u.email });
+  const s = await client.auth.verifyOtp({ email: u.email, token: link.data?.properties?.email_otp ?? '', type: 'email' });
+  return { ok: !s.error && !!s.data?.session?.access_token, token: s.data?.session?.access_token ?? '', detail: clean(err(link) || err(s)) };
+}
+async function mkCircle(u, name) {
+  const r = await u.client.rpc('create_circle', { p_name: name });
+  if (r.error || typeof r.data !== 'string') throw new Error(`create_circle failed: ${clean(err(r))}`);
+  circleSet.add(r.data);
+  return r.data;
+}
+async function joinCircle(owner, member, circle) {
+  const inv = await owner.client.rpc('create_invite', { p_circle: circle, p_ttl_hours: 1, p_max_uses: 3 });
+  const red = await member.client.rpc('redeem_invite', { p_code: inv.data });
+  return red.data?.[0]?.status === 'ok';
+}
+async function transfer(owner, to, circle) {
+  const q = await owner.client.rpc('request_ownership_transfer', { p_circle: circle, p_to: to.id });
+  const a = q.error ? null : await to.client.rpc('accept_ownership_transfer', { p_request: q.data });
+  return a?.data === 'accepted';
+}
+async function opts(u, circle) {
+  const r = await u.client.rpc('get_submission_options');
+  const o = (r.data ?? []).find((x) => x.circle_id === circle);
+  return o ? { ...o, opens: Date.parse(o.opens_at), closes: Date.parse(o.closes_at) } : null;
+}
+async function upload(token, path, bytes, { type = 'image/webp', upsert = false } = {}) {
+  touched.add(path);
+  return http('POST', `/storage/v1/object/photos/${enc(path)}`, { token, headers: { 'Content-Type': type, 'x-upsert': String(upsert), 'cache-control': 'max-age=3600' }, body: bytes });
+}
+const isDuplicate = (r) => r.status === 409 || /duplicate|already exists/i.test(r.text) || (json(r)?.statusCode === '409');
+async function intact(path, expected) {
+  const d = await bucket().download(path);
+  if (d.error || !d.data) return false;
+  return Buffer.from(await d.data.arrayBuffer()).equals(expected);
+}
+// begin_submission with named options; registers every returned path for cleanup and verification
+async function begin(u, circle, o = {}) {
+  const request = o.request ?? randomUUID();
+  const args = { p_circle: circle, p_request: request };
+  if (o.replaces) args.p_replaces = o.replaces;
+  if (o.source !== undefined) args.p_capture_source = o.source;
+  if (o.local !== undefined) args.p_captured_local = o.local;
+  if (o.offset !== undefined) args.p_captured_offset_minutes = o.offset;
+  const r = await u.client.rpc('begin_submission', args);
+  const row = r.data?.[0];
+  let post = null;
+  if (!r.error && row) {
+    post = { id: row.post_id, display: row.display_path, thumb: row.thumb_path, circle, request, owner: u, status: row.status };
+    touched.add(post.display); touched.add(post.thumb); postDirs.add(dirOf(post.display)); circleSet.add(circle);
+  }
+  return { r, post, request };
+}
+async function putBoth(u, post) {
+  const d = await upload(u.token, post.display, DISPLAY_BYTES), t = await upload(u.token, post.thumb, THUMB_BYTES);
+  return { ok: d.status === 200 && t.status === 200, d, t };
+}
+const commit = (u, post, caption = null, w = 1, h = 1) => u.client.rpc('commit_submission', { p_post: post.id, p_width: w, p_height: h, p_caption: caption });
+// begin + upload both + commit; throws with a sanitized reason when a step fails (the section reports it)
+async function readyPost(u, circle, caption = null, o = {}) {
+  const b = await begin(u, circle, o);
+  if (!b.post) throw new Error(`begin_submission failed: ${clean(err(b.r))}`);
+  const up = await putBoth(u, b.post);
+  if (!up.ok) throw new Error(`upload failed: ${errClass(up.d)} / ${errClass(up.t)}`);
+  const c = await commit(u, b.post, caption);
+  if (c.error || c.data !== 'ready') throw new Error(`commit failed: ${clean(err(c))}`);
+  return b.post;
+}
+async function sign(u, ids, variant = 'display') {
+  const r = await http('POST', '/functions/v1/sign-images', { token: u.token, json: { post_ids: ids, variant } });
+  const j = json(r);
+  return { status: r.status, urls: j && typeof j.urls === 'object' && j.urls ? j.urls : {}, expires_in: j?.expires_in, r };
+}
+const dlUrl = (url) => fetch(url, { signal: AbortSignal.timeout(30000) }).then(async (r) => ({ status: r.status, buf: Buffer.from(await r.arrayBuffer()) })).catch(() => ({ status: 0, buf: Buffer.alloc(0) }));
+async function signedBytes(u, id, variant = 'display') {
+  const s = await sign(u, [id], variant); const url = s.urls[id];
+  if (typeof url !== 'string') return { has: false, exact: false, status: s.status };
+  const d = await dlUrl(url);
+  return { has: true, exact: d.status === 200 && d.buf.equals(variant === 'display' ? DISPLAY_BYTES : THUMB_BYTES), status: s.status };
+}
+// "gets nothing" must be a real answer (200 empty or 403), never a vacuous 429 / 5xx / network error
+async function getsNothing(u, id) { const s = await sign(u, [id]); return [200, 403].includes(s.status) && !s.urls[id]; }
+const listOnce = (u, args = {}) => u.client.rpc('list_my_contributions', args);
+async function pageAll(u) {
+  const ids = []; let args = { p_limit: 1 };
+  for (let i = 0; i < 60; i++) {
+    const r = await listOnce(u, args); const row = r.data?.[0];
+    if (r.error || !row) { if (r.error) ids.push(`ERR:${clean(err(r))}`); break; }
+    ids.push(row.post_id);
+    args = { p_limit: 1, p_before_date: row.local_date, p_before_committed: row.committed_at, p_before_id: row.post_id };
+  }
+  return ids;
+}
+const stateOf = async (u, request) => (await u.client.rpc('get_submission_state', { p_request: request })).data ?? [];
+const lifetimeOf = (url) => { try { const tok = new URL(url).searchParams.get('token') ?? ''; const p = JSON.parse(Buffer.from(tok.split('.')[1] ?? '', 'base64url').toString('utf8')); return typeof p.iat === 'number' ? p.exp - p.iat : p.exp - Math.floor(Date.now() / 1000); } catch { return null; } };
+async function section(name, fn) {
+  console.log(`\n=== ${name} ===`);
+  try { await fn(); }
+  catch (e) {
+    if (e instanceof Abort) throw e;
+    if (e instanceof Skip) { skipped++; console.log(`SKIP  ${e.message}`); }
+    else { fail++; console.log(`FAIL  section aborted: ${clean(e?.message ?? e)}`); }
+  }
+}
+
+// ---------- the suite ----------
+const [A, B, C, T, E, R, X, D] = [mk('a'), mk('b'), mk('c'), mk('t'), mk('e'), mk('r'), mk('x', 'Pacific/Kiritimati'), mk('d', 'Etc/GMT+12')];
+const users = [A, B, C, T, E, R, X, D];
+const S = {};          // posts and circles shared between sections
+const endChecks = [];  // objects that must STILL exist (and be signable) after the whole wait phase
+let aborted = null;
+
+try {
+  const existing = await admin.auth.admin.listUsers({ perPage: 200 });
+  if ((existing.data?.users ?? []).some((u) => (u.email ?? '').startsWith('zz-int-'))) { console.error('Leftover synthetic users exist; run cleanup first (cleanup.sql).'); process.exit(2); }
+
+  console.log('=== setup: eight synthetic users with real sessions (A author, B member, C stranger/H, T two-windows, E former, R removed, X zone UTC+14, D deleted account zone UTC-12) ===');
+  for (const u of users) {
+    const r = await admin.auth.admin.createUser({ email: u.email, email_confirm: true, user_metadata: { timezone: u.tz } });
+    u.id = r.data?.user?.id ?? '';
+    const s = await signIn(u); u.token = s.token;
+    const on = await u.client.rpc('complete_onboarding', { p_display_name: `E2E ${u.n}`, p_time_zone: u.tz, p_age_confirmed: true });
+    check(`setup: user ${u.n} (${u.tz}) created, signed in with a real session and onboarded`, !r.error && s.ok && !on.error, clean(err(r) || s.detail || err(on)));
+  }
+  if (!users.every((u) => u.id && u.token)) throw new Abort('a synthetic user could not be created or signed in');
+  accountSubjects.push(D.id);
+
+  // =====================================================================================================================
+  await section('A. capture eligibility through PostgREST (text argument p_captured_local)', async () => {
+    const cA = S.ka = await mkCircle(A, 'E2E capture');
+    const o = await opts(A, cA);
+    if (!o || !o.has_window) throw new Abort('a freshly created circle has NO open submission window for its creator right now (expected: the creator is eligible on the creation day and the window is the local calendar day). Nothing below can run; check the clock and the story-cycle migrations.');
+    note(`window: photo_limit=${o.photo_limit}, used=${o.used}, remaining=${o.remaining}`);
+    if (o.photo_limit < 4) throw new Skip(`section A needs a photo limit of at least 4 slots and the fresh circle has ${o.photo_limit}; nothing was changed`);
+    const tIn = Math.max(Math.ceil(o.opens / 1000) * 1000, Math.floor(Date.now() / 1000) * 1000 - 120000);   // inside the window, not in the future
+    const base = fmtLocal(tIn);
+    const lib = (local, offset) => ({ source: 'library', local, offset });
+    const rejects = [
+      ['yesterday (opens_at minus 24 h, offset 0)', lib(fmtLocal(o.opens - 86400000), 0), /capture_outside_window/],
+      ['one second before opens_at (offset 0)', lib(fmtLocal(Math.floor(o.opens / 1000) * 1000 - 1000), 0), /capture_outside_window/],
+      ['zone-less local time yesterday (resolved in the frozen window zone)', lib(fmtLocal(o.opens - 86400000), undefined), /capture_outside_window/],
+      ['10 minutes in the future (beyond the 2-minute skew)', lib(fmtLocal(Date.now() + 600000), 0), /capture_in_future/],
+      ['library with no captured time at all', { source: 'library' }, /capture_time_missing/],
+      ['trailing Z', lib(`${base}Z`), /capture_time_invalid/],
+      ['trailing +05:30', lib(`${base}+05:30`), /capture_time_invalid/],
+      ["the word 'now'", lib('now'), /capture_time_invalid/],
+      ["the word 'today'", lib('today'), /capture_time_invalid/],
+      ["the word 'epoch'", lib('epoch'), /capture_time_invalid/],
+      ['empty string', lib(''), /capture_time_invalid/],
+      ['date only', lib(base.slice(0, 10)), /capture_time_invalid/],
+      ['slashes instead of dashes', lib(base.replace(/-/g, '/')), /capture_time_invalid/],
+      ['7 fractional digits', lib(`${base}.1234567`), /capture_time_invalid/],
+      ['leading space', lib(` ${base}`), /capture_time_invalid/],
+      ['impossible date (Feb 30)', lib('2026-02-30T10:00:00'), /capture_time_invalid/],
+      ['impossible month 13', lib('2026-13-01T10:00:00'), /capture_time_invalid/],
+      ['hour 24 (the cast would silently roll to the next day)', lib(`${base.slice(0, 10)}T24:00:00`), /capture_time_invalid/],
+      ['offset +841 minutes', lib(base, 841), /capture_time_invalid/],
+      ['offset -841 minutes', lib(base, -841), /capture_time_invalid/],
+      ['offset 7 (not a multiple of 15)', lib(base, 7), /capture_time_invalid/],
+      ["capture source 'gallery'", { source: 'gallery', local: base }, /invalid_capture_source/],
+      ['capture source null', { source: null, local: base }, /invalid_capture_source/],
+    ];
+    for (const [label, o2, re] of rejects) {
+      const b = await begin(A, cA, o2);
+      const st = await stateOf(A, b.request);
+      const msg = `${b.r.error?.message ?? ''} ${b.r.error?.details ?? ''}`;
+      check(`rejected: ${label}; and it left no daily_posts row`, !b.post && re.test(msg) && st.length === 0, `post=${!!b.post} err=${clean(err(b.r))} stateRows=${st.length}`);
+    }
+    const after = await opts(A, cA);
+    const listed = (await listOnce(A)).data ?? [];
+    check('all rejections together consumed no slot (options: used unchanged, remaining unchanged) and created no listed contribution', after?.used === o.used && after?.remaining === o.remaining && listed.every((x) => x.circle_id !== cA), `used ${o.used}->${after?.used} remaining ${o.remaining}->${after?.remaining}`);
+
+    // accepted cases (all four slots)
+    const cam = await begin(A, cA);
+    check('camera capture is accepted (server clock)', !!cam.post && cam.post.status === 'pending', clean(err(cam.r)));
+    const camGarbage = await begin(A, cA, { source: 'camera', local: 'not a time', offset: 9999 });
+    check('camera capture ignores any declared time and offset (garbage is not an error)', !!camGarbage.post, clean(err(camGarbage.r)));
+    const libOff = await begin(A, cA, { source: 'library', local: fmtLocal(tIn + 330 * 60000), offset: 330 });
+    check('library photo with an explicit +05:30 offset (local = instant + 330 min) is accepted for a time inside the window', !!libOff.post, clean(err(libOff.r)));
+    const libLocal = await begin(A, cA, { source: 'library', local: base });
+    check('library photo with a zone-less local time inside the window is accepted (resolved in the frozen zone UTC)', !!libLocal.post, clean(err(libLocal.r)));
+    const srcs = [];
+    for (const [n, b] of [['camera', cam], ['cameraGarbage', camGarbage], ['offset', libOff], ['local', libLocal]]) srcs.push(`${n}=${b.post ? ((await stateOf(A, b.request))[0]?.captured_at_source ?? 'none') : 'n/a'}`);
+    check('get_submission_state reports the stored capture source for each (camera_server, camera_server, library_exif_offset, library_exif_local)', srcs.join(' ') === 'camera=camera_server cameraGarbage=camera_server offset=library_exif_offset local=library_exif_local', srcs.join(' '));
+    const full = await opts(A, cA);
+    check('the four accepted pendings use four slots (used = 4, remaining = limit - 4)', full?.used === 4 && full?.remaining === o.photo_limit - 4, `used=${full?.used} remaining=${full?.remaining}`);
+    if (libOff.post) {
+      const again = await begin(A, cA, { request: libOff.request, source: 'library', local: fmtLocal(tIn + 330 * 60000), offset: 330 });
+      check('idempotent retry with the SAME request id and SAME capture inputs returns the same post and uses no extra slot', again.post?.id === libOff.post.id && (await opts(A, cA))?.used === 4, clean(err(again.r)));
+      const diffTime = await begin(A, cA, { request: libOff.request, source: 'library', local: fmtLocal(tIn + 330 * 60000 + 1000), offset: 330 });
+      check('the same request id with a different capture time (still valid) is an idempotency_conflict', !diffTime.post && /idempotency_conflict/.test(err(diffTime.r)), clean(err(diffTime.r)));
+      const diffSrc = await begin(A, cA, { request: libOff.request });
+      check('the same request id re-sent as a camera capture is an idempotency_conflict', !diffSrc.post && /idempotency_conflict/.test(err(diffSrc.r)), clean(err(diffSrc.r)));
+      const diffOff = await begin(A, cA, { request: libOff.request, source: 'library', local: base });
+      check('the same request id re-sent without the offset (different source) is an idempotency_conflict', !diffOff.post && /idempotency_conflict/.test(err(diffOff.r)), clean(err(diffOff.r)));
+    }
+    if (o.photo_limit === 4) {
+      const fifth = await begin(A, cA);
+      check('a fifth capture is refused (daily_limit_reached) and leaves no row', !fifth.post && /daily_limit_reached/.test(err(fifth.r)) && (await stateOf(A, fifth.request)).length === 0, clean(err(fifth.r)));
+    } else note(`photo limit is ${o.photo_limit}: the "limit reached" check is skipped in this section`);
+    // release the pending posts (client path): the slots come back
+    let del = 0;
+    for (const b of [cam, camGarbage, libOff, libLocal]) if (b.post && !(await A.client.rpc('delete_contribution', { p_post: b.post.id })).error) del++;
+    const freed = await opts(A, cA);
+    check('the four pending posts are released with delete_contribution and every slot comes back', del === 4 && freed?.used === 0, `deleted=${del} used=${freed?.used}`);
+  });
+
+  // =====================================================================================================================
+  await section('A2. same photo, two circles with different windows (user changes zone between creating them)', async () => {
+    const k1 = await mkCircle(T, 'E2E window one');
+    const o1 = await opts(T, k1);
+    const tz = await T.client.rpc('set_timezone', { p_time_zone: 'Pacific/Kiritimati' });
+    if (tz.error) throw new Skip(`cannot change the time zone to build circles with different windows: ${clean(err(tz))}`);
+    const k2 = await mkCircle(T, 'E2E window two');
+    const o2 = await opts(T, k2);
+    if (!o1?.has_window || !o2?.has_window) throw new Skip('could not read both windows; no different-window test');
+    note(`windows differ by opens_at: ${Math.round((o2.opens - o1.opens) / 60000)} min, closes_at: ${Math.round((o2.closes - o1.closes) / 60000)} min`);
+    if (Math.abs(o2.opens - o1.opens) < 2000) throw new Skip('the two circles ended up with identical windows (cannot construct a photo that fits only one); skipped');
+    const edge = Math.max(o1.opens, o2.opens);
+    const t = Math.floor(edge / 1000) * 1000 - 1000;                // a second before the later opening: inside the earlier window only
+    const inWin = (o) => t >= o.opens && t < o.closes;
+    const local = fmtLocal(t);
+    const b1 = await begin(T, k1, { source: 'library', local, offset: 0 });
+    const b2 = await begin(T, k2, { source: 'library', local, offset: 0 });
+    check('the same photo (same instant) is accepted exactly where its instant lies inside the window and rejected where it does not (circle 1)', !!b1.post === inWin(o1) && (b1.post || /capture_outside_window/.test(err(b1.r))), `expected ${inWin(o1)} got ${!!b1.post} ${clean(err(b1.r))}`);
+    check('the same photo (same instant) is accepted exactly where its instant lies inside the window and rejected where it does not (circle 2)', !!b2.post === inWin(o2) && (b2.post || /capture_outside_window/.test(err(b2.r))), `expected ${inWin(o2)} got ${!!b2.post} ${clean(err(b2.r))}`);
+    check('the pair really differs (one accepted, one rejected)', !!b1.post !== !!b2.post);
+    for (const b of [b1, b2]) if (b.post) await T.client.rpc('delete_contribution', { p_post: b.post.id });
+    check('the rejected circle holds no row for the rejected request', (await stateOf(T, b1.post ? b2.request : b1.request)).length === 0);
+  });
+
+  // =====================================================================================================================
+  await section('B. full submission: begin, upload (no upsert), commit, reconcile, sign, list, captions', async () => {
+    const k1 = S.k1 = await mkCircle(A, 'E2E main');
+    check('setup: B joins circle 1 as a member', await joinCircle(A, B, k1));
+    const b1 = await begin(A, k1);
+    if (!b1.post) throw new Error(`begin failed: ${clean(err(b1.r))}`);
+    const P1 = S.P1 = b1.post;
+    const d1 = await upload(A.token, P1.display, DISPLAY_BYTES);
+    check('author uploads the display WebP without upsert', d1.status === 200, errClass(d1));
+    const dup = await upload(A.token, P1.display, THUMB_BYTES);
+    check('a second upload to the same path returns "already exists"', isDuplicate(dup), errClass(dup));
+    check('the duplicate did not change the stored bytes', await intact(P1.display, DISPLAY_BYTES));
+    const t1 = await upload(A.token, P1.thumb, THUMB_BYTES);
+    check('author uploads the thumb WebP without upsert', t1.status === 200, errClass(t1));
+    const stPending = await stateOf(A, b1.request);
+    check('get_submission_state for a request that began but never committed shows pending', stPending.length === 1 && stPending[0].status === 'pending' && stPending[0].post_id === P1.id);
+    const c1 = await commit(A, P1, 'Hello \u{1F600} é');
+    check('commit succeeds with a caption that has an emoji and an accent', !c1.error && c1.data === 'ready', clean(err(c1)));
+    const stReady = await stateOf(A, b1.request);
+    check('get_submission_state reconciles to ready for the committed request (same post id)', stReady.length === 1 && stReady[0].status === 'ready' && stReady[0].post_id === P1.id);
+    check('a request id that was never begun returns no row', (await stateOf(A, randomUUID())).length === 0);
+    check("another user's request id returns no row (B asks for A's request)", (await stateOf(B, b1.request)).length === 0 && (await stateOf(C, b1.request)).length === 0);
+
+    const s1 = await sign(A, [P1.id], 'display');
+    const u1 = s1.urls[P1.id];
+    check('sign-images returns a URL for the author\'s ready post with expires_in 300', s1.status === 200 && typeof u1 === 'string' && s1.expires_in === 300, errClass(s1.r));
+    if (typeof u1 === 'string') {
+      const life = lifetimeOf(u1);
+      check('the signed URL token has a 300 second lifetime (exp - iat, or exp - now within 5 s of 300)', life === 300 || (life !== null && life >= 295 && life <= 300), `lifetime=${life}`);
+      const dl = await dlUrl(u1);
+      check('the display URL downloads the exact display bytes', dl.status === 200 && dl.buf.equals(DISPLAY_BYTES), `status=${dl.status}`);
+    }
+    check('the thumb URL downloads the exact thumb bytes (not the display bytes)', (await signedBytes(A, P1.id, 'thumb')).exact);
+    check('B (member of the same circle) gets no URL for A\'s post', await getsNothing(B, P1.id));
+    check('C (stranger) gets no URL for A\'s post', await getsNothing(C, P1.id));
+
+    // captions counted in code points (never bytes or UTF-16 units); the configured limit is 100
+    const P2 = S.P2 = await readyPost(A, k1, '\u{1F600}'.repeat(100));
+    check('a caption of exactly 100 emoji (200 UTF-16 units, 400 bytes) is accepted: code points are counted', !!P2);
+    const b3 = await begin(A, k1);
+    const P3 = S.P3 = b3.post;
+    if (!P3) throw new Error(`begin failed: ${clean(err(b3.r))}`);
+    const up3 = await putBoth(A, P3);
+    check('setup: third post uploaded', up3.ok);
+    const over1 = await commit(A, P3, '\u{1F600}'.repeat(101));
+    check('a caption of 101 emoji is refused (invalid_caption)', /invalid_caption/.test(err(over1)), clean(err(over1)));
+    const over2 = await commit(A, P3, 'a'.repeat(101));
+    check('a caption of 101 ASCII characters is refused (invalid_caption)', /invalid_caption/.test(err(over2)), clean(err(over2)));
+    check('after the refusals the post is still pending and holds its slot', (await stateOf(A, b3.request))[0]?.status === 'pending');
+    const ok3 = await commit(A, P3, 'a'.repeat(100));
+    check('a caption of exactly 100 ASCII characters is accepted', !ok3.error && ok3.data === 'ready', clean(err(ok3)));
+    check('commit is idempotent for identical input and refuses different input (already_committed)', (await commit(A, P3, 'a'.repeat(100))).data === 'ready' && /already_committed/.test(err(await commit(A, P3, 'different'))));
+    const noObj = await begin(A, k1);
+    if (noObj.post) {
+      const e = await commit(A, noObj.post, null);
+      check('commit with no objects uploaded is refused (objects_missing)', /objects_missing/.test(err(e)), clean(err(e)));
+      await A.client.rpc('delete_contribution', { p_post: noObj.post.id });
+    } else check('a fourth begin works for the objects_missing check', false, clean(err(noObj.r)));
+
+    // listing and keyset pagination (limit 1) across the posts of this circle
+    const full = await listOnce(A, { p_limit: 50 });
+    const rows = full.data ?? [];
+    const byId = new Map(rows.map((r) => [r.post_id, r]));
+    check('list_my_contributions shows all three ready posts with width, height, source circle and can_remove', [P1, P2, P3].every((p) => byId.has(p.id)) && byId.get(P1.id)?.width === 1 && byId.get(P1.id)?.height === 1 && byId.get(P1.id)?.circle_id === k1 && byId.get(P1.id)?.can_remove === true, clean(err(full)));
+    check('captions round-trip exactly (emoji + accent; 100 emoji = 100 code points)', byId.get(P1.id)?.caption === 'Hello \u{1F600} é' && cps(byId.get(P2.id)?.caption ?? '') === 100 && cps(byId.get(P3.id)?.caption ?? '') === 100);
+    check('the pending-then-deleted objects_missing post is not listed', rows.every((r) => r.post_id !== noObj.post?.id));
+    const paged = await pageAll(A);
+    check('keyset pagination with limit 1 visits every post exactly once, in the same order as one full page', paged.length >= 3 && JSON.stringify(paged) === JSON.stringify(rows.map((r) => r.post_id)) && new Set(paged).size === paged.length, `paged=${paged.length} full=${rows.length}`);
+    check('a partial keyset (only the date) is refused (invalid_request)', /invalid_request/.test(err(await listOnce(A, { p_before_date: rows[0]?.local_date ?? '2026-01-01' }))));
+    check("B lists none of A's contributions", ((await listOnce(B)).data ?? []).length === 0);
+    check('list_my_contributions needs a signed-in user (anon key gets an error or nothing)', await (async () => { const r = await newClient(ANON).rpc('list_my_contributions', {}); return !!r.error || (r.data ?? []).length === 0; })());
+  });
+
+  // =====================================================================================================================
+  await section('C. replacement: a failed replacement keeps the old photo, a successful one retires it', async () => {
+    const { k1, P2, P3 } = S;
+    if (!k1 || !P2 || !P3) throw new Skip('section B did not build its posts');
+    const slotsBefore = (await opts(A, k1))?.used;
+    // failed replacement of P2: begin + upload, never commit
+    const r2 = await begin(A, k1, { replaces: P2.id });
+    check('begin a replacement of post 2', !!r2.post && r2.post.id !== P2.id, clean(err(r2.r)));
+    if (r2.post) {
+      check('the replacement uploads succeed', (await putBoth(A, r2.post)).ok);
+      const st = await stateOf(A, r2.request);
+      check('get_submission_state shows the abandoned replacement as pending', st.length === 1 && st[0].status === 'pending');
+      const old = await signedBytes(A, P2.id);
+      check('the OLD photo is still signable and downloads its exact bytes while the replacement is pending', old.has && old.exact);
+      check('the pending replacement itself is NOT signable', await getsNothing(A, r2.post.id));
+      check('the pending replacement used no extra slot', (await opts(A, k1))?.used === slotsBefore, `used ${slotsBefore} -> ${(await opts(A, k1))?.used}`);
+      check('the old post is still listed and the pending replacement is not', ((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === P2.id) && !((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === r2.post.id));
+      const abandon = await A.client.rpc('delete_contribution', { p_post: r2.post.id });
+      check('the client abandons the pending replacement (delete_contribution) and the old photo is untouched', !abandon.error && (await signedBytes(A, P2.id)).exact, clean(err(abandon)));
+      expectGone('the abandoned replacement\'s two objects are physically removed by the scheduled worker', 180000, { paths: [r2.post.display, r2.post.thumb] });
+      endChecks.push({ label: 'the old post 2 objects still exist after its failed replacement was abandoned', post: P2, user: A });
+    }
+    // successful replacement of P3
+    const rep = await begin(A, k1, { replaces: P3.id });
+    check('begin a replacement of post 3', !!rep.post, clean(err(rep.r)));
+    if (rep.post) {
+      check('the replacement uploads succeed', (await putBoth(A, rep.post)).ok);
+      const c = await commit(A, rep.post, 'replaced');
+      check('the replacement commits (ready)', !c.error && c.data === 'ready', clean(err(c)));
+      check('the OLD post is no longer signable', await getsNothing(A, P3.id));
+      check('the NEW post is signable and downloads its exact bytes', (await signedBytes(A, rep.post.id)).exact);
+      const rows = (await listOnce(A, { p_limit: 50 })).data ?? [];
+      check('the list shows the new post and not the replaced one', rows.some((x) => x.post_id === rep.post.id) && !rows.some((x) => x.post_id === P3.id));
+      check('the replacement kept the slot count (used unchanged)', (await opts(A, k1))?.used === slotsBefore);
+      expectGone('the replaced post\'s two objects are physically removed by the scheduled worker', 180000, { paths: [P3.display, P3.thumb] });
+      endChecks.push({ label: 'the replacement post objects still exist after the old ones were removed', post: rep.post, user: A });
+    }
+  });
+
+  // =====================================================================================================================
+  await section('D. remove_submission, delete_contribution and cross-circle independence', async () => {
+    const { k1, P1 } = S;
+    if (!k1 || !P1) throw new Skip('section B did not build its posts');
+    const k2 = S.k2 = await mkCircle(A, 'E2E second');
+    const PX1 = await readyPost(A, k1, 'same photo');
+    const PX2 = await readyPost(A, k2, 'same photo');
+    const PY = await readyPost(A, k2, 'to remove');
+    check('setup: the same photo (identical bytes) is ready in circle 1 and circle 2', await intact(PX1.display, DISPLAY_BYTES) && await intact(PX2.display, DISPLAY_BYTES) && PX1.display !== PX2.display);
+    const del = await A.client.rpc('delete_contribution', { p_post: PX1.id });
+    check('delete_contribution of the circle-1 copy succeeds', !del.error, clean(err(del)));
+    check('the deleted copy is no longer signable or listed', await getsNothing(A, PX1.id) && !((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === PX1.id));
+    check('the circle-2 copy of the same photo is intact: still signable with exact bytes and still listed', (await signedBytes(A, PX2.id)).exact && ((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === PX2.id));
+    check('the circle-2 copy objects are still physically present', (await objState(PX2.display)).s === 'present' && (await objState(PX2.thumb)).s === 'present');
+    expectGone('delete_contribution: the circle-1 copy objects are physically removed by the scheduled worker', 180000, { paths: [PX1.display, PX1.thumb] });
+    endChecks.push({ label: 'cross-circle independence: the circle-2 copy objects still exist after the circle-1 copy was removed', post: PX2, user: A });
+    const rm = await A.client.rpc('remove_submission', { p_post: PY.id });
+    check('remove_submission (before the deadline) succeeds', !rm.error, clean(err(rm)));
+    check('the removed post is no longer signable or listed', await getsNothing(A, PY.id) && !((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === PY.id));
+    check('removing it again is refused (not_found)', /not_found/.test(err(await A.client.rpc('remove_submission', { p_post: PY.id }))));
+    expectGone('remove_submission: the removed post objects are physically removed by the scheduled worker', 180000, { paths: [PY.display, PY.thumb] });
+    check("another member (B) cannot remove or delete A's post", !!(await B.client.rpc('remove_submission', { p_post: P1.id })).error && !!(await B.client.rpc('delete_contribution', { p_post: P1.id })).error && (await signedBytes(A, P1.id)).exact);
+    check("a stranger (C) cannot remove or delete A's post", !!(await C.client.rpc('remove_submission', { p_post: P1.id })).error && !!(await C.client.rpc('delete_contribution', { p_post: P1.id })).error);
+    endChecks.push({ label: 'post 1 objects are intact after the failed deletes by B and C', post: P1, user: A });
+  });
+
+  // =====================================================================================================================
+  await section('G. ACCOUNT DELETION: sessions revoked, every photo object physically removed, another member intact, Auth user disappears', async () => {
+    const dc1 = await mkCircle(D, 'E2E del one'), dc2 = await mkCircle(D, 'E2E del two');
+    const ok1 = await joinCircle(D, X, dc1), ok2 = await joinCircle(D, X, dc2);
+    check('setup: X (zone UTC+14) joins both of D\'s circles (D is zone UTC-12)', ok1 && ok2);
+    const dOpt = await opts(D, dc1);
+    if (!dOpt?.has_window) throw new Error('the creator D (zone UTC-12) has no open window in a fresh circle: the account-deletion fixture cannot be built');
+    // D's posts: two ready in circle 1, one ready in circle 2, plus one PENDING with both objects uploaded
+    const d1a = await readyPost(D, dc1, 'd1a'), d1b = await readyPost(D, dc1, 'd1b'), d2a = await readyPost(D, dc2, 'd2a');
+    const pb = await begin(D, dc2);
+    if (!pb.post) throw new Error(`pending begin failed: ${clean(err(pb.r))}`);
+    check('setup: D has 3 ready posts in two circles and a pending post with both objects uploaded', (await putBoth(D, pb.post)).ok);
+    const dPosts = [d1a, d1b, d2a, pb.post];
+    check('D can sign his ready posts before deleting the account', (await signedBytes(D, d1a.id)).exact && (await signedBytes(D, d2a.id)).exact);
+    // another member's contribution in the same circles (zone UTC+14 is 26 h ahead of the creator's zone, so X's window is open today)
+    let xPosts = [];
+    const xo1 = await opts(X, dc1), xo2 = await opts(X, dc2);
+    if (xo1?.has_window && xo2?.has_window) {
+      xPosts = [await readyPost(X, dc1, 'x1'), await readyPost(X, dc2, 'x2')];
+      check("setup: X (another member) has a ready post in each of D's circles", xPosts.length === 2);
+    } else {
+      skipped++; console.log(`SKIP  X has no open window in D's circles (window dc1=${!!xo1?.has_window} dc2=${!!xo2?.has_window}): the "another member's contribution stays intact" checks are skipped; the deletion checks still run`);
+    }
+    check('setup: ownership of both circles moves to X so that D owns nothing', (await transfer(D, X, dc1)) && (await transfer(D, X, dc2)));
+    // fresh session (run.mjs convention), then request deletion
+    const fresh = newClient(ANON);
+    const fs = await signIn(D, fresh);
+    check('D signs in again: a fresh session', fs.ok, fs.detail);
+    const gone = await fresh.rpc('request_account_deletion');
+    check('D requests account deletion with the fresh session', !gone.error, clean(err(gone)));
+    const trigger = Date.now();
+    check('immediate denial: D\'s still-valid token lists nothing and gets no signed URL for his own ready post', ((await listOnce(D)).data ?? []).length === 0 && await getsNothing(D, d1a.id));
+    check('every session was revoked: the refresh token of the old and the fresh client no longer works', !!(await D.client.auth.refreshSession()).error && !!(await fresh.auth.refreshSession()).error);
+    check('begin_submission is refused for the deleting account', !!(await begin(D, dc1)).r.error);
+    const stillX = xPosts.length ? (await Promise.all(xPosts.map((p) => signedBytes(X, p.id)))).every((s) => s.exact) : true;
+    check("another member's (X) contributions in the same circles are signable right now", stillX);
+    // physical removal by the deletion worker (posts -> queue) and the cleanup worker (queue -> Storage API): ALL of D's objects
+    expectGone('account deletion: ALL of D\'s photo objects (3 ready + 1 pending, 8 objects) are physically removed by the workers', 360000,
+      { paths: dPosts.flatMap((p) => [p.display, p.thumb]), users: [D.id] });
+    waitFor('account deletion: the Auth user eventually disappears', 360000 - (Date.now() - trigger), async () => {
+      const u = await admin.auth.admin.getUserById(D.id);
+      return !!u.error ? (u.error.status === 404 || /not.?found/i.test(u.error.message ?? '')) : !u.data?.user;
+    });
+    for (const p of xPosts) endChecks.push({ label: "account deletion: another member's (X) post objects are untouched and still signable", post: p, user: X });
+  });
+
+  // =====================================================================================================================
+  await section('F. circle deletion by the owner removes every object physically', async () => {
+    const kf = await mkCircle(A, 'E2E doomed');
+    const f1 = await readyPost(A, kf, 'f1'), f2 = await readyPost(A, kf, 'f2');
+    const f3b = await begin(A, kf);
+    if (!f3b.post) throw new Error(`pending begin failed: ${clean(err(f3b.r))}`);
+    check('setup: two ready posts and one pending post with objects in the circle', (await putBoth(A, f3b.post)).ok && (await signedBytes(A, f1.id)).exact);
+    check('delete_circle with a wrong confirmation name is refused', /confirmation_mismatch/.test(err(await A.client.rpc('delete_circle', { p_circle: kf, p_confirm_name: 'wrong' }))));
+    const del = await A.client.rpc('delete_circle', { p_circle: kf, p_confirm_name: 'E2E doomed' });
+    check('the owner deletes the circle', !del.error, clean(err(del)));
+    check('author access ends with the circle at once: no signed URL and no listing', await getsNothing(A, f1.id) && ((await listOnce(A, { p_limit: 50 })).data ?? []).every((x) => x.circle_id !== kf));
+    expectGone('circle deletion: all objects of the circle (2 ready + 1 pending) are physically removed by the workers', 240000, { paths: [f1, f2, f3b.post].flatMap((p) => [p.display, p.thumb]), circles: [kf] });
+  });
+
+  // =====================================================================================================================
+  await section('E. FORMER and REMOVED members keep (only) their own retained contributions', async () => {
+    const ce = await mkCircle(E, 'E2E former'), cr = await mkCircle(R, 'E2E removed');
+    const PE = await readyPost(E, ce, 'mine e'), PR = await readyPost(R, cr, 'mine r');
+    check('setup: B joins both circles and each creator hands ownership to B', await joinCircle(E, B, ce) && await joinCircle(R, B, cr) && await transfer(E, B, ce) && await transfer(R, B, cr));
+    const before = ((await listOnce(E)).data ?? []).find((x) => x.post_id === PE.id);
+    check('before leaving, E sees the circle name on his contribution and can remove it', typeof before?.circle_name === 'string' && before.can_remove === true, `name=${typeof before?.circle_name} can_remove=${before?.can_remove}`);
+    check('E leaves the circle', !(await E.client.rpc('leave_circle', { p_circle: ce })).error);
+    check('R is removed from the circle by its owner B', !(await B.client.rpc('remove_member', { p_circle: cr, p_user: R.id })).error);
+    for (const [who, u, post, cid] of [['former member E', E, PE, ce], ['removed member R', R, PR, cr]]) {
+      const row = ((await listOnce(u)).data ?? []).find((x) => x.post_id === post.id);
+      check(`${who} still lists the retained contribution, with no circle name and no remove/replace rights`, !!row && row.circle_name === null && row.can_remove === false && row.can_replace === false, `row=${!!row} name=${row?.circle_name} rm=${row?.can_remove} rp=${row?.can_replace}`);
+      check(`${who} can still sign the own retained contribution and download exact bytes`, (await signedBytes(u, post.id)).exact && (await signedBytes(u, post.id, 'thumb')).exact);
+      check(`${who} sees nothing of the circle: no members, no circle row`, ((await u.client.rpc('get_circle_members', { p_circle: cid })).data ?? []).length === 0 && ((await u.client.from('circles').select('id').eq('id', cid)).data ?? []).length === 0);
+      const others = [S.P1, S.P2, post === PE ? PR : PE].filter(Boolean);
+      const dp = await u.client.from('daily_posts').select('id');
+      check(`${who} cannot sign anyone else's contributions`, (await Promise.all(others.map((p) => getsNothing(u, p.id)))).every(Boolean));
+      check(`${who} cannot read other members' rows through the Data API`, !(dp.data ?? []).some((r) => others.some((p) => p.id === r.id)));
+      const dir = await http('GET', `/storage/v1/object/authenticated/photos/${enc(others[0].display)}`, { token: u.token });
+      const own = await http('GET', `/storage/v1/object/authenticated/photos/${enc(post.display)}`, { token: u.token });
+      check(`${who} gets nothing from direct Storage reads (not the others' object, and no client read path exists even for the own object)`, !(dir.status === 200 && dir.buf.length) && !(own.status === 200 && own.buf.length), `others=${dir.status} own=${own.status}`);
+      check(`others cannot sign ${who}'s contribution (B the current owner, A another member, C a stranger)`, (await Promise.all([B, A, C].map((o) => getsNothing(o, post.id)))).every(Boolean));
+      const rm = await u.client.rpc('remove_submission', { p_post: post.id });
+      check(`${who} cannot use remove_submission any more (needs current membership)`, /not_authorized/.test(err(rm)), clean(err(rm)));
+      const del = await u.client.rpc('delete_contribution', { p_post: post.id });
+      check(`${who} CAN delete the own retained contribution (delete_contribution)`, !del.error, clean(err(del)));
+      check(`${who}: the deleted contribution is no longer signable or listed`, await getsNothing(u, post.id) && ((await listOnce(u)).data ?? []).every((x) => x.post_id !== post.id));
+      expectGone(`${who}: the deleted contribution objects are physically removed by the scheduled worker`, 180000, { paths: [post.display, post.thumb] });
+    }
+  });
+
+  // =====================================================================================================================
+  await section('H. membership removal during an in-flight pending submission', async () => {
+    const ch = await mkCircle(C, 'E2E in flight');
+    const b = await begin(C, ch);
+    if (!b.post) throw new Error(`begin failed: ${clean(err(b.r))}`);
+    const PH = b.post;
+    check('setup: C has a pending post with both objects uploaded', (await putBoth(C, PH)).ok);
+    check('setup: B joins, C hands ownership to B, B removes C', await joinCircle(C, B, ch) && await transfer(C, B, ch) && !(await B.client.rpc('remove_member', { p_circle: ch, p_user: C.id })).error);
+    const cm = await commit(C, PH, 'too late');
+    check('the commit is refused after the removal (not_authorized)', /not_authorized/.test(err(cm)), clean(err(cm)));
+    check('the refused post never became ready: not signable, state still pending, not listed', await getsNothing(C, PH.id) && (await stateOf(C, b.request))[0]?.status === 'pending' && ((await listOnce(C)).data ?? []).every((x) => x.post_id !== PH.id));
+    const nb = await begin(C, ch);
+    check('a new begin_submission by the removed member is refused (not_authorized)', !nb.post && /not_authorized/.test(err(nb.r)), clean(err(nb.r)));
+    const re = await upload(C.token, PH.display, DISPLAY_BYTES);
+    check('a further upload to the pending path is refused (already exists or no longer permitted)', re.status >= 400, errClass(re));
+    check('remove_submission is refused for the removed member (needs current membership)', /not_authorized/.test(err(await C.client.rpc('remove_submission', { p_post: PH.id }))));
+    const del = await C.client.rpc('delete_contribution', { p_post: PH.id });
+    check('the removed member cleans the pending post with delete_contribution', !del.error, clean(err(del)));
+    check('the state reflects the deletion and the post is not signable', (await stateOf(C, b.request))[0]?.status === 'deleted' && await getsNothing(C, PH.id));
+    expectGone('the pending objects of the removed member are physically removed by the scheduled worker', 180000, { paths: [PH.display, PH.thumb] });
+    note('NOTE: nothing in the backend cleans this pending post when the member is removed; without the client call above the objects are only collected after the pending TTL (default 30 minutes, sweep_expired_pending) and, as a last resort, by the orphan sweep after 3 hours. Verified here: the commit is refused and the client-driven cleanup works; the TTL path is not waited for.');
+  });
+
+  // =====================================================================================================================
+  await runWaiters();
+  await section('final: objects that must still exist after the workers ran', async () => {
+    for (const e of endChecks) {
+      const st = await Promise.all([objState(e.post.display), objState(e.post.thumb)]);
+      const sb = await signedBytes(e.user, e.post.id);
+      check(e.label, st[0].s === 'present' && st[1].s === 'present' && sb.exact, `display=${st[0].s} thumb=${st[1].s} signable=${sb.has} exact=${sb.exact}`);
+    }
+  });
+} catch (e) {
+  fail++;
+  if (e instanceof Abort) { aborted = e.message; console.log(`FAIL  ABORT: ${clean(e.message)}`); }
+  else console.log(`FAIL  unexpected error: ${clean(e?.message ?? e)}`);
+} finally {
+  cleaningUp = true;
+  const { objectsOk, rmCode, dbOk } = await cleanup();
+  console.log('\n--- cleanup verification (Storage API + directory listings + database; polls up to 120 s for the scheduled worker) ---');
+  const g = await verifyGone();
+  report(g.r.v, g.r.db);
+  note(`verification rounds=${g.rounds}; initial removal status=${rmCode}`);
+  if (g.pendingQueue) note(`note: ${g.r.db.queue} queue row(s) for this run still wait for the scheduled worker (their objects are already gone)`);
+  check('cleanup removed every uploaded object (Storage API) and verified none is left (four checks)', objectsOk && g.ok, `removal ok=${objectsOk} (status ${rmCode}); see the categorized report above`);
+  // zero leftovers: accounts, circles, posts, memberships, deletion jobs (database, read-only, retried; unknown = failure)
+  const circleArr = `array[${[...circleSet].filter((i) => UUIDR.test(i)).map((i) => `'${i}'::uuid`).join(',')}]::uuid[]`;
+  const subjArr = `array[${[...circleSet, ...accountSubjects].filter((i) => UUIDR.test(i)).map((i) => `'${i}'::uuid`).join(',')}]::uuid[]`;
+  const left = dbRow(`select (select count(*) from auth.users where email like 'zz-int-%@example.invalid') as users,
+    (select count(*) from public.circles where id = any(${circleArr})) as circles,
+    (select count(*) from public.daily_posts where circle_id = any(${circleArr})) as posts,
+    (select count(*) from public.circle_memberships where circle_id = any(${circleArr})) as members,
+    (select count(*) from public.deletion_jobs where subject_id = any(${subjArr})) as jobs`, ['users', 'circles', 'posts', 'members', 'jobs']);
+  const adminLeft = ((await admin.auth.admin.listUsers({ perPage: 200 })).data?.users ?? []).filter((u) => (u.email ?? '').startsWith('zz-int-')).length;
+  const z = left.ok ? left.row : null;
+  check('cleanup removed every synthetic account, circle, post, membership and finished deletion job (database verified)', dbOk && !!z && z.users === 0 && z.circles === 0 && z.posts === 0 && z.members === 0 && z.jobs === 0 && adminLeft === 0,
+    `cleanup.sql ok=${dbOk} ${z ? `users=${z.users} circles=${z.circles} posts=${z.posts} members=${z.members} jobs=${z.jobs}` : `verification query failed (${left.reason})`} authUsers=${adminLeft}`);
+  console.log(`\nskipped parts: ${skipped}${aborted ? `; ABORTED: ${clean(aborted)}` : ''}`);
+  console.log(`PHOTOS-E2E: ${pass} passed, ${fail} failed`);
+  process.exit(fail === 0 ? 0 : 1);
+}
