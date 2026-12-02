@@ -276,7 +276,7 @@ async function begin(u, circle) {
   const row = r.data?.[0];
   if (r.error || !row) throw new Error(`begin_submission failed: ${clean(err(r))}`);
   postDirs.add(row.display_path.split('/').slice(0, -1).join('/'));
-  return { id: row.post_id, display: row.display_path, thumb: row.thumb_path, circle };
+  return { id: row.post_id, display: row.display_path, thumb: row.thumb_path, circle, expires: Date.parse(row.expires_at) };
 }
 
 try {
@@ -293,22 +293,36 @@ try {
     check(`setup: synthetic user ${u.n} created and signed in with a real session`, !r.error && !s.error && !!u.token, clean(err(r) || err(s)));
     await u.client.rpc('complete_onboarding', { p_display_name: `Probe ${u.n}`, p_time_zone: 'UTC', p_age_confirmed: true });
   }
+  // Strict time sections (migration 19): ONE live contribution per member, circle and section, so the three pending posts of A live in three
+  // different circles (P1 in c1 with B as a member, P2 in c2, P3 in c3) and B's own post is in cx. A creator's section is the active section
+  // of the CURRENT local time of their zone (these synthetic users are in UTC), so the probe needs a current section with enough margin.
   const c1 = await A.client.rpc('create_circle', { p_name: 'Probe circle' });
   const inv = await A.client.rpc('create_invite', { p_circle: c1.data, p_ttl_hours: 1, p_max_uses: 2 });
   const red = await B.client.rpc('redeem_invite', { p_code: inv.data });
+  const c2 = await A.client.rpc('create_circle', { p_name: 'Probe circle 2' });
+  const c3 = await A.client.rpc('create_circle', { p_name: 'Probe circle 3' });
   const cx = await B.client.rpc('create_circle', { p_name: 'Probe circle X' });
-  for (const c of [c1.data, cx.data]) if (typeof c === 'string') circleSet.add(c);
-  check('setup: A owns circle 1, B is a member of it and owns circle X', !c1.error && !cx.error && red.data?.[0]?.status === 'ok', clean(err(c1) || err(cx) || err(red)));
-  const optA = await A.client.rpc('get_submission_options');
-  const optB = await B.client.rpc('get_submission_options');
-  const winA = (optA.data ?? []).some((o) => o.circle_id === c1.data && o.has_window);
-  const winB = (optB.data ?? []).some((o) => o.circle_id === cx.data && o.has_window);
-  check('setup: A has an open submission window in circle 1 and B in circle X right now', winA && winB, `A=${winA} B=${winB}; the probe needs open windows (try again at another time of day)`);
-  if (!winA || !winB) throw new Error('no open submission window: cannot create pending posts');
+  for (const c of [c1.data, c2.data, c3.data, cx.data]) if (typeof c === 'string') circleSet.add(c);
+  check('setup: A owns circles 1, 2 and 3 (B is a member of circle 1), B owns circle X', !c1.error && !c2.error && !c3.error && !cx.error && red.data?.[0]?.status === 'ok', clean(err(c1) || err(c2) || err(c3) || err(cx) || err(red)));
+  const optA = (await A.client.rpc('get_submission_options')).data ?? [], optB = (await B.client.rpc('get_submission_options')).data ?? [];
+  const sec = (opts, id) => opts.find((o) => o.circle_id === id);
+  const MIN_LEFT_MS = 90 * 60000;
+  const lefts = [[optA, c1.data, 'A circle 1'], [optA, c2.data, 'A circle 2'], [optA, c3.data, 'A circle 3'], [optB, cx.data, 'B circle X']].map(([o, id, name]) => {
+    const row = sec(o, id);
+    const end = row?.section_ends_at ? Date.parse(row.section_ends_at) : NaN;
+    return { name, ok: !!row && row.current_section !== null && row.current_section !== undefined && row.section_available === true && Number.isFinite(end) && end - Date.now() >= MIN_LEFT_MS, minutes: Number.isFinite(end) ? Math.floor((end - Date.now()) / 60000) : null, end, section: row?.current_section ?? null };
+  });
+  check('setup: every author has a current, available section with at least 90 minutes left (zone UTC)', lefts.every((l) => l.ok), lefts.map((l) => `${l.name}: section=${l.section} minutes left=${l.minutes}`).join('; '));
+  if (!lefts.every((l) => l.ok)) throw new Error(`ABORT: the synthetic users are in zone UTC and no current submission section with at least 90 minutes left exists for every author (${lefts.map((l) => `${l.name}: section=${l.section} minutes left=${l.minutes}`).join('; ')}). Quiet hours are 00:00-06:00 UTC; run again later (the suite needs the rest of the section).`);
+  const sectionEnds = lefts.map((l) => l.end);
 
-  const P1 = await begin(A, c1.data), P2 = await begin(A, c1.data), P3 = await begin(A, c1.data), PB = await begin(B, cx.data);
+  const P1 = await begin(A, c1.data), P2 = await begin(A, c2.data), P3 = await begin(A, c3.data), PB = await begin(B, cx.data);
   const shape = /^[0-9a-f-]{36}\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(display|thumb)\.webp$/;
   check('begin_submission returns display and thumb paths of the expected shape', [P1, P2, P3, PB].every((p) => shape.test(p.display) && shape.test(p.thumb)));
+  check('a pending post never outlives its section (expires_at is at most the section end, and in the future)', P1.expires <= sectionEnds[0] + 1500 && P1.expires > Date.now() && PB.expires <= sectionEnds[3] + 1500);
+  const second = await A.client.rpc('begin_submission', { p_circle: c1.data, p_request: randomUUID() });
+  check('a second contribution in the same circle and section is refused while the first is pending (section_in_progress)', /section_in_progress/.test(err(second)) && !second.data?.length, clean(err(second)));
+  console.log('SKIP  upload AFTER a pending post expires: the earliest expiry is min(30 minutes, section end), at least 30 minutes away, and building a section that is about to end would need waiting or a clock change; covered by the pgTAP suite. The 90-minute margin check above keeps every step of this probe inside its section.');
 
   // ===== (6a) negative uploads against a still-empty pending path (P2): refused for their own reason =====
   console.log('--- upload denials (against pending post P2, then proven writable by the author) ---');
@@ -387,10 +401,12 @@ try {
   const pbd = await upload(B.token, PB.display, DISPLAY_BYTES), pbt = await upload(B.token, PB.thumb, THUMB_BYTES);
   const pbc = await B.client.rpc('commit_submission', { p_post: PB.id, p_width: 1, p_height: 1 });
   check("setup: B's own post in circle X is uploaded and committed", pbd.status === 200 && pbt.status === 200 && !pbc.error, `${pbd.status}/${pbt.status} ${clean(err(pbc))}`);
+  check('P1 and the post of B were committed before their sections ended (the long waits make the margin check important)', sectionEnds.every((e) => Date.now() < e), `minutes left now: ${sectionEnds.map((e) => Math.floor((e - Date.now()) / 60000)).join('/')}`);
   const p3d = await upload(A.token, P3.display, DISPLAY_BYTES), p3t = await upload(A.token, P3.thumb, THUMB_BYTES);
   const p3c = await A.client.rpc('commit_submission', { p_post: P3.id, p_width: 1, p_height: 1 });
   const p3r = await A.client.rpc('remove_submission', { p_post: P3.id });
   check('setup: A posts P3 then deletes it (remove_submission)', p3d.status === 200 && p3t.status === 200 && !p3c.error && !p3r.error, `${clean(err(p3c))} ${clean(err(p3r))}`);
+  check('P3 was committed and removed before its section ended (remove_submission works only while the original section is open)', Date.now() < sectionEnds[2], `minutes left now: ${Math.floor((sectionEnds[2] - Date.now()) / 60000)}`);
   console.log('--- (4) direct client reads after the post is DELETED (objects may still exist until the cleanup job) ---');
   await readMatrix('after delete', [P3.display], actorsNoOwner());
 

@@ -9,18 +9,27 @@
 // PostgREST (RPC) and the `sign-images` Edge Function, with real tiny valid WebP bytes. Output has HTTP statuses and sanitized error
 // classes only: no keys, URLs, tokens or ids.
 //
-// Sections: A capture eligibility, A2 two windows, B full submission, C replacement, D remove/delete + cross-circle independence,
-// G account deletion, F circle deletion, E former and removed members, H membership removal during a pending submission. Physical removal
+// STRICT TIME SECTIONS (migration 19, docs/ARCHITECTURE.md "Strict time sections"): the active day is the member's local 06:00 to midnight split
+// into N equal sections (N = 4 here), ONE contribution per member, circle and section, nothing 00:00-06:00 local, a gallery photo must be captured
+// inside the ACTIVE section. The suite therefore depends on the TIME OF DAY: it picks, at run time, a zone for every synthetic user that is in the
+// middle of a section with at least 90 minutes left (and a zone in quiet hours for the quiet-hours user), prints the choice, checks the backend's
+// section numbers against that computation, aborts with exit 2 and nothing created when no suitable zone exists, and re-checks the minutes left
+// before every posting section (aborting cleanly with cleanup when fewer than 12 are left). All submissions must finish inside the active section.
+//
+// Sections: A capture eligibility in the active section, Q quiet hours, A2 same photo against two circles with different sections, A3 churn cap,
+// B full submission, C replacement, D remove/delete + cross-circle independence, G account deletion, F circle deletion, E former and removed
+// members, H membership removal during a pending submission. Physical removal
 // is verified with FOUR independent checks (Storage API per path, directory listing, database storage.objects, database dead queue rows);
 // unknown = failure. Those waits are deferred to one shared polling phase at the end so the scheduled workers run once for everything.
+// Not constructible inside a run (a section lasts hours): section_closed for replace/remove after the section ended; covered by pgTAP, printed as SKIP.
 //
-// FIXTURE FACTS this script relies on (read from migrations 1-18):
-//   * the submission window is the member's LOCAL calendar day [local midnight, next local midnight);
+// FIXTURE FACTS this script relies on (read from migrations 1-19):
 //   * a circle's creator is eligible on the creation day; a JOINER is first eligible on the next unfrozen date, so only creators can post
 //     on the day of creation (hence each poster creates their own circle, and ownership is transferred where a member is needed);
-//   * a joiner whose local date is already past the circle's frozen date (zone UTC+14 joining a circle created in UTC-12) gets a window
-//     the same day: this is used only to give the account-deletion fixture "another member's contribution in the same circle" and is
-//     skipped with a printed reason if it cannot be built.
+//   * a joiner whose local DATE is already one day ahead of the circle's frozen date gets a section the same day: used only to give the
+//     account-deletion fixture "another member's contribution in the same circle" (zones chosen at run time; skipped with a printed reason
+//     when no such pair of zones has an open section right now);
+//   * a member owns at most 5 circles and one live contribution per circle and section, so posts are spread over circles.
 import { createClient } from '@supabase/supabase-js';
 import { spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -320,13 +329,49 @@ function printLogEvidence() {
   if (!ok) { console.error(`Preflight failed: the database verification query cannot run (${why}). Nothing was created. Check that the Supabase CLI is logged in (supabase projects list) and retry.`); process.exit(2); }
   console.log('preflight: database verification query works');
 }
-// Window guard: the fixtures need today's window of three zones to stay open for the whole run (pending uploads live 30 minutes).
+// ---------- time-of-day: dynamic zone selection for strict time sections ----------
+// Policy (docs/ARCHITECTURE.md "Strict time sections"): the active day is the member's local 06:00 to midnight, split into N equal elapsed-time
+// sections (N = the circle's frozen photo limit; this suite assumes the default 4, i.e. 4.5 h sections: 06:00-10:30, 10:30-15:00, 15:00-19:30,
+// 19:30-24:00), one contribution per member, circle and section, and nothing 00:00-06:00. So the suite cannot run in a fixed zone at any time of
+// day: each synthetic user gets, at run time, a zone from the project's allowed list whose local time is in the MIDDLE of a section with at least
+// 90 minutes left. Zones whose UTC offset changes within 30 h of now (DST transition days: 17 or 19 hour days) are excluded.
+const DAY_START_S = 6 * 3600, N_SECTIONS = 4, SEC_S = (24 * 3600 - DAY_START_S) / N_SECTIONS;
+const TZ_SRC = readFileSync(join(root, 'src', 'features', 'profile', 'timezone-list.ts'), 'utf8');
+const ALL_ZONES = [...TZ_SRC.matchAll(/"([A-Za-z_]+\/[A-Za-z0-9_+\-/]+)"/g)].map((m) => m[1]).filter((z) => /^(Africa|America|Asia|Atlantic|Australia|Europe|Indian|Pacific)\//.test(z));
+function zoneNow(tz, atMs = Date.now()) {
+  const f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const p = Object.fromEntries(f.formatToParts(new Date(atMs)).map((x) => [x.type, x.value]));
+  const localAsUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return { offsetMs: localAsUtc - Math.floor(atMs / 1000) * 1000, todS: +p.hour * 3600 + +p.minute * 60 + +p.second, date: `${p.year}-${p.month}-${p.day}` };
+}
+function zoneStatus(tz) {
+  let z; try { z = zoneNow(tz); if (![-30, 30].every((h) => zoneNow(tz, Date.now() + h * 3600000).offsetMs === z.offsetMs)) return null; } catch { return null; }
+  const el = z.todS - DAY_START_S;
+  if (el < 0) return { ...z, tz, k: null, quiet: true };
+  const k = Math.floor(el / SEC_S) + 1, into = el - (k - 1) * SEC_S, left = SEC_S - into;
+  return { ...z, tz, k, intoS: into, leftS: left, startMs: Date.now() - into * 1000, endMs: Date.now() + left * 1000, quiet: false };
+}
+const PICK = (() => {
+  const all = ALL_ZONES.map(zoneStatus).filter(Boolean);
+  const good = (kMin = 1) => all.filter((z) => !z.quiet && z.k >= kMin && z.leftS >= 90 * 60 && z.intoS >= 20 * 60).sort((a, b) => Math.min(b.intoS, b.leftS) - Math.min(a.intoS, a.leftS));
+  const g1 = good(1), g2 = good(2);
+  const A = g2[0], G = g1[0];
+  const T1 = G, T2 = G && g1.find((z) => z.tz !== G.tz && Math.abs(z.startMs - G.startMs) >= 30 * 60000);
+  const dayMs = (d) => Date.parse(`${d}T00:00:00Z`);
+  let D = G, X = G, trick = false;
+  outer: for (const d of g1) for (const x of g1) if (dayMs(x.date) - dayMs(d.date) === 86400000) { D = d; X = x; trick = true; break outer; }
+  const Q = all.filter((z) => z.quiet && z.todS >= 1200 && z.todS <= 4 * 3600).sort((a, b) => Math.abs(a.todS - 10800) - Math.abs(b.todS - 10800))[0];
+  return { A, G, T1, T2, D, X, Q, trick };
+})();
+if (!PICK.A || !PICK.G || !PICK.T2 || !PICK.Q) {
+  console.error(`Zone selection: no suitable zone exists right now (need a zone in section 2 to 4 with at least 90 minutes left: ${!!PICK.A}; any such zone: ${!!PICK.G}; a second one whose section starts at least 30 minutes apart: ${!!PICK.T2}; a zone in quiet hours 00:20-04:00 local: ${!!PICK.Q}). Nothing was created. Run again at another time of day.`);
+  process.exit(2);
+}
 {
-  const minutesLeft = (offH) => { const l = new Date(Date.now() + offH * 3600000); return 24 * 60 - (l.getUTCHours() * 60 + l.getUTCMinutes()); };
-  const left = { 'UTC': minutesLeft(0), 'UTC-12': minutesLeft(-12), 'UTC+14': minutesLeft(14) };
-  const low = Object.entries(left).filter(([, m]) => m < 30);
-  if (low.length) { console.error(`Window guard: a synthetic user's local day ends in under 30 minutes (${low.map(([z, m]) => `${z}: ${m} min`).join(', ')}). Nothing was created. Run again a little later.`); process.exit(2); }
-  console.log(`preflight: today's window stays open for at least ${Math.min(...Object.values(left))} more minutes in UTC, UTC-12 and UTC+14`);
+  const used = [PICK.A, PICK.G, PICK.T1, PICK.T2, PICK.D, PICK.X];
+  const minLeft = Math.floor(Math.min(...used.map((z) => z.leftS)) / 60);
+  console.log(`preflight: zones chosen at run time (A ${PICK.A.tz} section ${PICK.A.k}, general ${PICK.G.tz} section ${PICK.G.k}, two-sections pair ${PICK.T1.tz} + ${PICK.T2.tz}, deleted-account pair ${PICK.D.tz} + ${PICK.X.tz} (date-ahead trick ${PICK.trick ? 'available' : 'NOT available now'}), quiet hours ${PICK.Q.tz} at ${Math.floor(PICK.Q.todS / 3600)}:${String(Math.floor((PICK.Q.todS % 3600) / 60)).padStart(2, '0')} local)`);
+  console.log(`preflight: the whole suite must fit inside the remaining section time; the tightest active section has ${minLeft} more minutes (at least 90 required). Submissions stop being possible then; a checkpoint before every posting section aborts cleanly (with cleanup) when fewer than 12 minutes are left.`);
 }
 
 // ---------- helpers ----------
@@ -374,7 +419,7 @@ async function begin(u, circle, o = {}) {
   const row = r.data?.[0];
   let post = null;
   if (!r.error && row) {
-    post = { id: row.post_id, display: row.display_path, thumb: row.thumb_path, circle, request, owner: u, status: row.status };
+    post = { id: row.post_id, display: row.display_path, thumb: row.thumb_path, circle, request, owner: u, status: row.status, expires: Date.parse(row.expires_at) };
     touched.add(post.display); touched.add(post.thumb); postDirs.add(dirOf(post.display)); circleSet.add(circle);
   }
   return { r, post, request };
@@ -432,17 +477,35 @@ async function section(name, fn) {
 }
 
 // ---------- the suite ----------
-const [A, B, C, T, E, R, X, D] = [mk('a'), mk('b'), mk('c'), mk('t'), mk('e'), mk('r'), mk('x', 'Pacific/Kiritimati'), mk('d', 'Etc/GMT+12')];
-const users = [A, B, C, T, E, R, X, D];
+const mkz = (n, z) => ({ ...mk(n, z.tz), zone: z, endMs: z.endMs });
+const [A, B, C, E, R] = [mkz('a', PICK.A), mkz('b', PICK.G), mkz('c', PICK.G), mkz('e', PICK.G), mkz('r', PICK.G)];
+const T = { ...mkz('t', PICK.T1), endMs: Math.min(PICK.T1.endMs, PICK.T2.endMs) };
+const X = mkz('x', PICK.X), D = mkz('d', PICK.D), Q = { ...mk('q', PICK.Q.tz), zone: PICK.Q, endMs: Infinity };
+const users = [A, B, C, T, E, R, X, D, Q];
 const S = {};          // posts and circles shared between sections
 const endChecks = [];  // objects that must STILL exist (and be signable) after the whole wait phase
 let aborted = null;
+// Checkpoint before every posting section: the suite must finish its submissions inside the active section of every user.
+function checkpoint(label) {
+  const m = Math.floor((Math.min(...users.map((u) => u.endMs)) - Date.now()) / 60000);
+  note(`checkpoint (${label}): ${m} minutes left in the tightest active section`);
+  if (m < 12) throw new Abort(`section margin gone before ${label}: only ${m} minutes left in the tightest active section; stopping and cleaning up. Run again at another time of day.`);
+}
+// the backend's section arithmetic must match the zone-selection assumption (06:00 start, 4 equal sections), else the picks are meaningless
+function assertSections(o, z, who) {
+  const ok = !!o && o.section_count === N_SECTIONS && o.current_section === z.k && o.section_available === true
+    && Math.abs(Date.parse(o.section_starts_at) - z.startMs) <= 3000 && Math.abs(Date.parse(o.section_ends_at) - z.endMs) <= 3000;
+  check(`${who}: the backend's current section (number, start, end, count 4) matches the 06:00-midnight, 4-equal-sections computation for zone ${z.tz}`, ok,
+    `section=${o?.current_section} expected ${z.k}; count=${o?.section_count}; available=${o?.section_available}; start off by ${o ? Math.round((Date.parse(o.section_starts_at) - z.startMs) / 1000) : '?'} s; end off by ${o ? Math.round((Date.parse(o.section_ends_at) - z.endMs) / 1000) : '?'} s`);
+  if (!ok) throw new Abort(`the backend's section arithmetic does not match the assumed policy (active day from 06:00, ${N_SECTIONS} equal sections) for zone ${z.tz}; the rest of the suite would be meaningless`);
+}
+const todaySections = async (u, circle) => ((await u.client.rpc('get_today_sections')).data ?? []).filter((r) => r.circle_id === circle).sort((a, b) => a.section - b.section);
 
 try {
   const existing = await admin.auth.admin.listUsers({ perPage: 200 });
   if ((existing.data?.users ?? []).some((u) => (u.email ?? '').startsWith('zz-int-'))) { console.error('Leftover synthetic users exist; run cleanup first (cleanup.sql).'); process.exit(2); }
 
-  console.log('=== setup: eight synthetic users with real sessions (A author, B member, C stranger/H, T two-windows, E former, R removed, X zone UTC+14, D deleted account zone UTC-12) ===');
+  console.log('=== setup: nine synthetic users with real sessions (A author, B member, C churn/in-flight, T two-sections, E former, R removed, X other member, D deleted account, Q quiet hours), each in a zone chosen for its time of day ===');
   for (const u of users) {
     const r = await admin.auth.admin.createUser({ email: u.email, email_confirm: true, user_metadata: { timezone: u.tz } });
     u.id = r.data?.user?.id ?? '';
@@ -454,19 +517,27 @@ try {
   accountSubjects.push(D.id);
 
   // =====================================================================================================================
-  await section('A. capture eligibility through PostgREST (text argument p_captured_local)', async () => {
+  await section('A. capture eligibility in the ACTIVE SECTION through PostgREST (text argument p_captured_local)', async () => {
+    checkpoint('section A');
     const cA = S.ka = await mkCircle(A, 'E2E capture');
     const o = await opts(A, cA);
-    if (!o || !o.has_window) throw new Abort('a freshly created circle has NO open submission window for its creator right now (expected: the creator is eligible on the creation day and the window is the local calendar day). Nothing below can run; check the clock and the story-cycle migrations.');
-    note(`window: photo_limit=${o.photo_limit}, used=${o.used}, remaining=${o.remaining}`);
-    if (o.photo_limit < 4) throw new Skip(`section A needs a photo limit of at least 4 slots and the fresh circle has ${o.photo_limit}; nothing was changed`);
-    const tIn = Math.max(Math.ceil(o.opens / 1000) * 1000, Math.floor(Date.now() / 1000) * 1000 - 120000);   // inside the window, not in the future
+    if (!o || o.current_section === null || o.current_section === undefined) throw new Abort(`a freshly created circle has NO current submission section for its creator (zone ${A.tz}, expected section ${A.zone.k}); the zone selection or the policy assumption is wrong`);
+    assertSections(o, A.zone, 'A');
+    const k = o.current_section, secStart = Date.parse(o.section_starts_at), secEnd = Date.parse(o.section_ends_at), sLen = SEC_S * 1000;
+    const zNow = zoneNow(A.tz), offMin = Math.round(zNow.offsetMs / 60000);
+    const localStr = (ms) => fmtLocal(ms + zNow.offsetMs);                           // wall clock of A's zone
+    const quietInstant = Date.now() - zNow.todS * 1000 + 3 * 3600000;                // 03:00 local today: before the active day
+    note(`A: zone ${A.tz}, section ${k} of ${o.section_count}, ${Math.round((secEnd - Date.now()) / 60000)} minutes left`);
+    const tIn = Math.max(Math.ceil(secStart / 1000) * 1000, Math.floor(Date.now() / 1000) * 1000 - 120000);   // inside the active section, never in the future
     const base = fmtLocal(tIn);
     const lib = (local, offset) => ({ source: 'library', local, offset });
     const rejects = [
-      ['yesterday (opens_at minus 24 h, offset 0)', lib(fmtLocal(o.opens - 86400000), 0), /capture_outside_window/],
-      ['one second before opens_at (offset 0)', lib(fmtLocal(Math.floor(o.opens / 1000) * 1000 - 1000), 0), /capture_outside_window/],
-      ['zone-less local time yesterday (resolved in the frozen window zone)', lib(fmtLocal(o.opens - 86400000), undefined), /capture_outside_window/],
+      ['the PREVIOUS section (its middle, explicit offset)', lib(localStr(secStart - sLen / 2), offMin), /capture_outside_section/],
+      ['one second before the active section started (offset 0)', lib(fmtLocal(Math.floor(secStart / 1000) * 1000 - 1000), 0), /capture_outside_section/],
+      ['the previous section as a zone-less local time (resolved in the frozen window zone)', lib(localStr(secStart - sLen / 2)), /capture_outside_section/],
+      ['00:00-06:00 local today (03:00, explicit offset): outside the active day', lib(localStr(quietInstant), offMin), /capture_outside_section/],
+      ['00:00-06:00 local today (03:00, zone-less)', lib(localStr(quietInstant)), /capture_outside_section/],
+      ...(k >= 3 ? [['earlier today, two sections back (explicit offset)', lib(localStr(secStart - sLen - sLen / 2), offMin), /capture_outside_section/]] : []),
       ['10 minutes in the future (beyond the 2-minute skew)', lib(fmtLocal(Date.now() + 600000), 0), /capture_in_future/],
       ['library with no captured time at all', { source: 'library' }, /capture_time_missing/],
       ['trailing Z', lib(`${base}Z`), /capture_time_invalid/],
@@ -496,74 +567,134 @@ try {
     }
     const after = await opts(A, cA);
     const listed = (await listOnce(A)).data ?? [];
-    check('all rejections together consumed no slot (options: used unchanged, remaining unchanged) and created no listed contribution', after?.used === o.used && after?.remaining === o.remaining && listed.every((x) => x.circle_id !== cA), `used ${o.used}->${after?.used} remaining ${o.remaining}->${after?.remaining}`);
+    check('all rejections together consumed nothing: the section is still the same, still available, nothing used, nothing listed', after?.current_section === k && after?.section_available === true && after?.used === o.used && listed.every((x) => x.circle_id !== cA), `section=${after?.current_section} available=${after?.section_available} used ${o.used}->${after?.used}`);
+    const ts0 = await todaySections(A, cA);
+    check('get_today_sections: four sections numbered 1-4; earlier ones missed, the current one open, later ones upcoming; the next opening is the end of the current section', ts0.length === N_SECTIONS && ts0.every((r) => r.section_count === N_SECTIONS && r.state === (r.section < k ? 'missed' : r.section === k ? 'open' : 'upcoming')) && (k === N_SECTIONS ? after?.next_section_starts_at === null : Math.abs(Date.parse(after?.next_section_starts_at) - secEnd) <= 2000), ts0.map((r) => `${r.section}:${r.state}`).join(' '));
 
-    // accepted cases (all four slots)
+    // accepted cases: ONE live contribution per section, so each case replaces the previous one (privacy delete frees the open section)
     const cam = await begin(A, cA);
-    check('camera capture is accepted (server clock)', !!cam.post && cam.post.status === 'pending', clean(err(cam.r)));
-    const camGarbage = await begin(A, cA, { source: 'camera', local: 'not a time', offset: 9999 });
-    check('camera capture ignores any declared time and offset (garbage is not an error)', !!camGarbage.post, clean(err(camGarbage.r)));
+    check('camera capture is accepted (server clock) and is pending', !!cam.post && cam.post.status === 'pending', clean(err(cam.r)));
+    const stCam = (await stateOf(A, cam.request))[0];
+    check('the pending post belongs to the active section and expires no later than the section end', cam.post && stCam?.section === k && Math.abs(Date.parse(stCam.section_ends_at) - secEnd) <= 2000 && cam.post.expires <= secEnd + 1500 && cam.post.expires > Date.now(), `section=${stCam?.section} expires-end=${cam.post ? Math.round((cam.post.expires - secEnd) / 1000) : '?'} s`);
+    const dup1 = await begin(A, cA);
+    check('a second camera capture in the same section is refused while the first is pending (section_in_progress) and leaves no row', !dup1.post && /section_in_progress/.test(err(dup1.r)) && (await stateOf(A, dup1.request)).length === 0, clean(err(dup1.r)));
+    const dup2 = await begin(A, cA, { source: 'library', local: base });
+    check('a valid library capture in the same section is refused as well (section_in_progress)', !dup2.post && /section_in_progress/.test(err(dup2.r)), clean(err(dup2.r)));
+    const mid = await opts(A, cA);
+    check('options while the section is in progress: section_available false, used 1', mid?.section_available === false && mid?.used === 1, `available=${mid?.section_available} used=${mid?.used}`);
+    if (cam.post) check('the pending post is abandoned with delete_contribution and the OPEN section is available again', !(await A.client.rpc('delete_contribution', { p_post: cam.post.id })).error && (await opts(A, cA))?.section_available === true);
     const libOff = await begin(A, cA, { source: 'library', local: fmtLocal(tIn + 330 * 60000), offset: 330 });
-    check('library photo with an explicit +05:30 offset (local = instant + 330 min) is accepted for a time inside the window', !!libOff.post, clean(err(libOff.r)));
-    const libLocal = await begin(A, cA, { source: 'library', local: base });
-    check('library photo with a zone-less local time inside the window is accepted (resolved in the frozen zone UTC)', !!libLocal.post, clean(err(libLocal.r)));
-    const srcs = [];
-    for (const [n, b] of [['camera', cam], ['cameraGarbage', camGarbage], ['offset', libOff], ['local', libLocal]]) srcs.push(`${n}=${b.post ? ((await stateOf(A, b.request))[0]?.captured_at_source ?? 'none') : 'n/a'}`);
-    check('get_submission_state reports the stored capture source for each (camera_server, camera_server, library_exif_offset, library_exif_local)', srcs.join(' ') === 'camera=camera_server cameraGarbage=camera_server offset=library_exif_offset local=library_exif_local', srcs.join(' '));
-    const full = await opts(A, cA);
-    check('the four accepted pendings use four slots (used = 4, remaining = limit - 4)', full?.used === 4 && full?.remaining === o.photo_limit - 4, `used=${full?.used} remaining=${full?.remaining}`);
+    check('library photo with an explicit +05:30 offset (local = instant + 330 min) is accepted for a time inside the active section', !!libOff.post, clean(err(libOff.r)));
     if (libOff.post) {
       const again = await begin(A, cA, { request: libOff.request, source: 'library', local: fmtLocal(tIn + 330 * 60000), offset: 330 });
-      check('idempotent retry with the SAME request id and SAME capture inputs returns the same post and uses no extra slot', again.post?.id === libOff.post.id && (await opts(A, cA))?.used === 4, clean(err(again.r)));
+      check('idempotent retry with the SAME request id and SAME capture inputs returns the same post (checked before any section rule) and uses nothing more', again.post?.id === libOff.post.id, clean(err(again.r)));
       const diffTime = await begin(A, cA, { request: libOff.request, source: 'library', local: fmtLocal(tIn + 330 * 60000 + 1000), offset: 330 });
-      check('the same request id with a different capture time (still valid) is an idempotency_conflict', !diffTime.post && /idempotency_conflict/.test(err(diffTime.r)), clean(err(diffTime.r)));
+      check('the same request id with a different capture time (still inside the section) is an idempotency_conflict', !diffTime.post && /idempotency_conflict/.test(err(diffTime.r)), clean(err(diffTime.r)));
       const diffSrc = await begin(A, cA, { request: libOff.request });
       check('the same request id re-sent as a camera capture is an idempotency_conflict', !diffSrc.post && /idempotency_conflict/.test(err(diffSrc.r)), clean(err(diffSrc.r)));
       const diffOff = await begin(A, cA, { request: libOff.request, source: 'library', local: base });
       check('the same request id re-sent without the offset (different source) is an idempotency_conflict', !diffOff.post && /idempotency_conflict/.test(err(diffOff.r)), clean(err(diffOff.r)));
+      check('the offset capture is stored as library_exif_offset', (await stateOf(A, libOff.request))[0]?.captured_at_source === 'library_exif_offset');
+      await A.client.rpc('delete_contribution', { p_post: libOff.post.id });
     }
-    if (o.photo_limit === 4) {
-      const fifth = await begin(A, cA);
-      check('a fifth capture is refused (daily_limit_reached) and leaves no row', !fifth.post && /daily_limit_reached/.test(err(fifth.r)) && (await stateOf(A, fifth.request)).length === 0, clean(err(fifth.r)));
-    } else note(`photo limit is ${o.photo_limit}: the "limit reached" check is skipped in this section`);
-    // release the pending posts (client path): the slots come back
-    let del = 0;
-    for (const b of [cam, camGarbage, libOff, libLocal]) if (b.post && !(await A.client.rpc('delete_contribution', { p_post: b.post.id })).error) del++;
-    const freed = await opts(A, cA);
-    check('the four pending posts are released with delete_contribution and every slot comes back', del === 4 && freed?.used === 0, `deleted=${del} used=${freed?.used}`);
+    const libLocal = await begin(A, cA, { source: 'library', local: localStr(tIn) });
+    check('library photo with a zone-less local time inside the active section is accepted (resolved in the frozen zone of the window)', !!libLocal.post, clean(err(libLocal.r)));
+    if (libLocal.post) {
+      check('the zone-less capture is stored as library_exif_local', (await stateOf(A, libLocal.request))[0]?.captured_at_source === 'library_exif_local');
+      await A.client.rpc('delete_contribution', { p_post: libLocal.post.id });
+    }
+    // a READY contribution uses the section up
+    const garbage = await begin(A, cA, { source: 'camera', local: 'not a time', offset: 9999 });
+    check('camera capture ignores any declared time and offset (garbage is not an error)', !!garbage.post, clean(err(garbage.r)));
+    if (!garbage.post) throw new Error('cannot continue the section A flow without a pending post');
+    check('setup: both objects uploaded', (await putBoth(A, garbage.post)).ok);
+    const done = await commit(A, garbage.post, 'g');
+    check('commit makes the contribution ready', !done.error && done.data === 'ready', clean(err(done)));
+    const used1 = await begin(A, cA), used2 = await begin(A, cA, { source: 'library', local: base });
+    check('a second contribution in an already used section is refused (section_already_used), for camera and for library, leaving no row', !used1.post && !used2.post && /section_already_used/.test(err(used1.r)) && /section_already_used/.test(err(used2.r)) && (await stateOf(A, used1.request)).length === 0, `${clean(err(used1.r))} / ${clean(err(used2.r))}`);
+    const full = await opts(A, cA);
+    check('options after a ready post: section_available false, used 1', full?.section_available === false && full?.used === 1);
+    const ts1 = await todaySections(A, cA);
+    check('get_today_sections shows the current section as used with the post, the others unchanged', ts1.find((r) => r.section === k)?.state === 'used' && ts1.find((r) => r.section === k)?.post_id === garbage.post.id && ts1.filter((r) => r.section !== k).every((r) => r.state === (r.section < k ? 'missed' : 'upcoming')), ts1.map((r) => `${r.section}:${r.state}`).join(' '));
+    check('list_my_contributions reports the section of the post', ((await listOnce(A, { p_limit: 50 })).data ?? []).find((x) => x.post_id === garbage.post.id)?.section === k);
+    const rm = await A.client.rpc('remove_submission', { p_post: garbage.post.id });
+    check('remove_submission works while the original section is open', !rm.error, clean(err(rm)));
+    check('after the removal the same still-open section can be used again (remove-then-resubmit)', (await opts(A, cA))?.section_available === true);
+    const resub = await begin(A, cA);
+    check('remove-then-resubmit in the same open section succeeds', !!resub.post, clean(err(resub.r)));
+    if (resub.post) await A.client.rpc('delete_contribution', { p_post: resub.post.id });
+    expectGone('section A: the abandoned/removed test post objects are physically removed by the scheduled worker', 180000, { paths: [garbage.post.display, garbage.post.thumb] });
   });
 
   // =====================================================================================================================
-  await section('A2. same photo, two circles with different windows (user changes zone between creating them)', async () => {
-    const k1 = await mkCircle(T, 'E2E window one');
+  await section('Q. quiet hours (00:00-06:00 local): nothing can be submitted and nothing is created', async () => {
+    const zq = zoneNow(Q.tz);
+    if (zq.todS >= DAY_START_S) throw new Skip(`the quiet-hours zone moved out of 00:00-06:00 during the run (local time is now ${Math.floor(zq.todS / 3600)}h)`);
+    const kq = await mkCircle(Q, 'E2E quiet');
+    const o = await opts(Q, kq);
+    const next6 = Date.now() - zq.todS * 1000 + DAY_START_S * 1000;
+    check('quiet hours: options have no current section, nothing is available, the next section opens at local 06:00 and the day has 4 sections', !!o && (o.current_section === null || o.current_section === undefined) && o.section_available === false && o.section_count === N_SECTIONS && Math.abs(Date.parse(o.next_section_starts_at) - next6) <= 3000, `section=${o?.current_section} available=${o?.section_available} count=${o?.section_count} next off by ${o?.next_section_starts_at ? Math.round((Date.parse(o.next_section_starts_at) - next6) / 1000) : '?'} s`);
+    const ts = await todaySections(Q, kq);
+    check('get_today_sections in quiet hours: all four sections are upcoming, the first starts at local 06:00', ts.length === N_SECTIONS && ts.every((r) => r.state === 'upcoming') && Math.abs(Date.parse(ts[0]?.starts_at) - next6) <= 3000, ts.map((r) => `${r.section}:${r.state}`).join(' '));
+    const cam = await begin(Q, kq);
+    check('a camera capture in quiet hours is refused (no_open_section) and creates nothing', !cam.post && /no_open_section/.test(err(cam.r)) && (await stateOf(Q, cam.request)).length === 0, clean(err(cam.r)));
+    const libr = await begin(Q, kq, { source: 'library', local: fmtLocal(Date.now() - 60000 + zq.offsetMs), offset: Math.round(zq.offsetMs / 60000) });
+    check('a library capture in quiet hours is refused (no_open_section) and creates nothing', !libr.post && /no_open_section/.test(err(libr.r)) && (await stateOf(Q, libr.request)).length === 0, clean(err(libr.r)));
+    check('nothing was used or listed for the quiet-hours member', (await opts(Q, kq))?.used === 0 && ((await listOnce(Q)).data ?? []).length === 0);
+  });
+
+  // =====================================================================================================================
+  await section('A2. the same photo against two circles whose sections differ (the author changes zone between creating them)', async () => {
+    checkpoint('section A2');
+    const k1 = await mkCircle(T, 'E2E section one');
     const o1 = await opts(T, k1);
-    const tz = await T.client.rpc('set_timezone', { p_time_zone: 'Pacific/Kiritimati' });
-    if (tz.error) throw new Skip(`cannot change the time zone to build circles with different windows: ${clean(err(tz))}`);
-    const k2 = await mkCircle(T, 'E2E window two');
+    assertSections(o1, PICK.T1, 'T circle 1');
+    const tz = await T.client.rpc('set_timezone', { p_time_zone: PICK.T2.tz });
+    if (tz.error) throw new Skip(`cannot change the time zone to build circles with different sections: ${clean(err(tz))}`);
+    const k2 = await mkCircle(T, 'E2E section two');
     const o2 = await opts(T, k2);
-    if (!o1?.has_window || !o2?.has_window) throw new Skip('could not read both windows; no different-window test');
-    note(`windows differ by opens_at: ${Math.round((o2.opens - o1.opens) / 60000)} min, closes_at: ${Math.round((o2.closes - o1.closes) / 60000)} min`);
-    if (Math.abs(o2.opens - o1.opens) < 2000) throw new Skip('the two circles ended up with identical windows (cannot construct a photo that fits only one); skipped');
-    const edge = Math.max(o1.opens, o2.opens);
-    const t = Math.floor(edge / 1000) * 1000 - 1000;                // a second before the later opening: inside the earlier window only
-    const inWin = (o) => t >= o.opens && t < o.closes;
+    assertSections(o2, PICK.T2, 'T circle 2');
+    const s1 = Date.parse(o1.section_starts_at), s2 = Date.parse(o2.section_starts_at);
+    const t = Math.floor(Math.max(s1, s2) / 1000) * 1000 - 1000;     // a second before the later section opened: inside the earlier one only
+    const inSec = (o) => t >= Date.parse(o.section_starts_at) && t < Date.parse(o.section_ends_at);
     const local = fmtLocal(t);
     const b1 = await begin(T, k1, { source: 'library', local, offset: 0 });
     const b2 = await begin(T, k2, { source: 'library', local, offset: 0 });
-    check('the same photo (same instant) is accepted exactly where its instant lies inside the window and rejected where it does not (circle 1)', !!b1.post === inWin(o1) && (b1.post || /capture_outside_window/.test(err(b1.r))), `expected ${inWin(o1)} got ${!!b1.post} ${clean(err(b1.r))}`);
-    check('the same photo (same instant) is accepted exactly where its instant lies inside the window and rejected where it does not (circle 2)', !!b2.post === inWin(o2) && (b2.post || /capture_outside_window/.test(err(b2.r))), `expected ${inWin(o2)} got ${!!b2.post} ${clean(err(b2.r))}`);
+    check('the same photo (same instant) is accepted exactly where its instant lies inside that circle\'s ACTIVE section and rejected (capture_outside_section) where it does not (circle 1)', !!b1.post === inSec(o1) && (!!b1.post || /capture_outside_section/.test(err(b1.r))), `expected ${inSec(o1)} got ${!!b1.post} ${clean(err(b1.r))}`);
+    check('the same photo (same instant) is accepted exactly where its instant lies inside that circle\'s ACTIVE section and rejected (capture_outside_section) where it does not (circle 2)', !!b2.post === inSec(o2) && (!!b2.post || /capture_outside_section/.test(err(b2.r))), `expected ${inSec(o2)} got ${!!b2.post} ${clean(err(b2.r))}`);
     check('the pair really differs (one accepted, one rejected)', !!b1.post !== !!b2.post);
-    for (const b of [b1, b2]) if (b.post) await T.client.rpc('delete_contribution', { p_post: b.post.id });
-    check('the rejected circle holds no row for the rejected request', (await stateOf(T, b1.post ? b2.request : b1.request)).length === 0);
+    const rejectedCircle = b1.post ? k2 : k1, rejectedReq = b1.post ? b2.request : b1.request;
+    check('the rejected request left no row', (await stateOf(T, rejectedReq)).length === 0);
+    const camOther = await begin(T, rejectedCircle);
+    check('sections are independent per circle: the rejection consumed nothing, a camera capture in the rejected circle succeeds while the other circle has its own pending post', !!camOther.post, clean(err(camOther.r)));
+    for (const b of [b1, b2, camOther]) if (b.post) await T.client.rpc('delete_contribution', { p_post: b.post.id });
+  });
+
+  // =====================================================================================================================
+  await section('A3. churn cap: at most 5 rows per circle, member, date and section', async () => {
+    checkpoint('section A3');
+    const cc = await mkCircle(C, 'E2E churn');
+    let ok = 0;
+    for (let i = 0; i < 5; i++) {
+      const b = await begin(C, cc);
+      if (b.post && !(await C.client.rpc('delete_contribution', { p_post: b.post.id })).error) ok++;
+    }
+    check('five begin-then-abandon cycles in one section are allowed', ok === 5, `cycles=${ok}`);
+    const sixth = await begin(C, cc);
+    check('the sixth row in the same circle and section is refused (section_attempts_exhausted) and creates nothing', !sixth.post && /section_attempts_exhausted/.test(err(sixth.r)) && (await stateOf(C, sixth.request)).length === 0, clean(err(sixth.r)));
   });
 
   // =====================================================================================================================
   await section('B. full submission: begin, upload (no upsert), commit, reconcile, sign, list, captions', async () => {
+    checkpoint('section B');
     const k1 = S.k1 = await mkCircle(A, 'E2E main');
     check('setup: B joins circle 1 as a member', await joinCircle(A, B, k1));
+    const o1 = await opts(A, k1);
     const b1 = await begin(A, k1);
     if (!b1.post) throw new Error(`begin failed: ${clean(err(b1.r))}`);
     const P1 = S.P1 = b1.post;
+    const early = await commit(A, P1, null);
+    check('commit with no objects uploaded is refused (objects_missing)', /objects_missing/.test(err(early)), clean(err(early)));
     const d1 = await upload(A.token, P1.display, DISPLAY_BYTES);
     check('author uploads the display WebP without upsert', d1.status === 200, errClass(d1));
     const dup = await upload(A.token, P1.display, THUMB_BYTES);
@@ -573,12 +704,23 @@ try {
     check('author uploads the thumb WebP without upsert', t1.status === 200, errClass(t1));
     const stPending = await stateOf(A, b1.request);
     check('get_submission_state for a request that began but never committed shows pending', stPending.length === 1 && stPending[0].status === 'pending' && stPending[0].post_id === P1.id);
-    const c1 = await commit(A, P1, 'Hello \u{1F600} é');
-    check('commit succeeds with a caption that has an emoji and an accent', !c1.error && c1.data === 'ready', clean(err(c1)));
+    const again = await begin(A, k1);
+    check('a second contribution in the same circle and section is refused while this one is pending (section_in_progress)', !again.post && /section_in_progress/.test(err(again.r)), clean(err(again.r)));
+    // captions are counted in code points (never bytes or UTF-16 units); the configured limit is 100
+    const over1 = await commit(A, P1, '\u{1F600}'.repeat(101));
+    check('a caption of 101 emoji is refused (invalid_caption)', /invalid_caption/.test(err(over1)), clean(err(over1)));
+    const over2 = await commit(A, P1, 'a'.repeat(101));
+    check('a caption of 101 ASCII characters is refused (invalid_caption)', /invalid_caption/.test(err(over2)), clean(err(over2)));
+    check('after the refusals the post is still pending and holds its section', (await stateOf(A, b1.request))[0]?.status === 'pending');
+    const c1 = await commit(A, P1, '\u{1F600}'.repeat(100));
+    check('a caption of exactly 100 emoji (200 UTF-16 units, 400 bytes) is accepted: code points are counted', !c1.error && c1.data === 'ready', clean(err(c1)));
+    check('commit is idempotent for identical input and refuses different input (already_committed)', (await commit(A, P1, '\u{1F600}'.repeat(100))).data === 'ready' && /already_committed/.test(err(await commit(A, P1, 'different'))));
     const stReady = await stateOf(A, b1.request);
-    check('get_submission_state reconciles to ready for the committed request (same post id)', stReady.length === 1 && stReady[0].status === 'ready' && stReady[0].post_id === P1.id);
+    check('get_submission_state reconciles to ready for the committed request (same post id, section of the active section)', stReady.length === 1 && stReady[0].status === 'ready' && stReady[0].post_id === P1.id && stReady[0].section === o1?.current_section);
+    const used = await begin(A, k1);
+    check('a new contribution in the used section is refused (section_already_used)', !used.post && /section_already_used/.test(err(used.r)), clean(err(used.r)));
     check('a request id that was never begun returns no row', (await stateOf(A, randomUUID())).length === 0);
-    check("another user's request id returns no row (B asks for A's request)", (await stateOf(B, b1.request)).length === 0 && (await stateOf(C, b1.request)).length === 0);
+    check("another user's request id returns no row (B and C ask for A's request)", (await stateOf(B, b1.request)).length === 0 && (await stateOf(C, b1.request)).length === 0);
 
     const s1 = await sign(A, [P1.id], 'display');
     const u1 = s1.urls[P1.id];
@@ -593,38 +735,18 @@ try {
     check('B (member of the same circle) gets no URL for A\'s post', await getsNothing(B, P1.id));
     check('C (stranger) gets no URL for A\'s post', await getsNothing(C, P1.id));
 
-    // captions counted in code points (never bytes or UTF-16 units); the configured limit is 100
-    const P2 = S.P2 = await readyPost(A, k1, '\u{1F600}'.repeat(100));
-    check('a caption of exactly 100 emoji (200 UTF-16 units, 400 bytes) is accepted: code points are counted', !!P2);
-    const b3 = await begin(A, k1);
-    const P3 = S.P3 = b3.post;
-    if (!P3) throw new Error(`begin failed: ${clean(err(b3.r))}`);
-    const up3 = await putBoth(A, P3);
-    check('setup: third post uploaded', up3.ok);
-    const over1 = await commit(A, P3, '\u{1F600}'.repeat(101));
-    check('a caption of 101 emoji is refused (invalid_caption)', /invalid_caption/.test(err(over1)), clean(err(over1)));
-    const over2 = await commit(A, P3, 'a'.repeat(101));
-    check('a caption of 101 ASCII characters is refused (invalid_caption)', /invalid_caption/.test(err(over2)), clean(err(over2)));
-    check('after the refusals the post is still pending and holds its slot', (await stateOf(A, b3.request))[0]?.status === 'pending');
-    const ok3 = await commit(A, P3, 'a'.repeat(100));
-    check('a caption of exactly 100 ASCII characters is accepted', !ok3.error && ok3.data === 'ready', clean(err(ok3)));
-    check('commit is idempotent for identical input and refuses different input (already_committed)', (await commit(A, P3, 'a'.repeat(100))).data === 'ready' && /already_committed/.test(err(await commit(A, P3, 'different'))));
-    const noObj = await begin(A, k1);
-    if (noObj.post) {
-      const e = await commit(A, noObj.post, null);
-      check('commit with no objects uploaded is refused (objects_missing)', /objects_missing/.test(err(e)), clean(err(e)));
-      await A.client.rpc('delete_contribution', { p_post: noObj.post.id });
-    } else check('a fourth begin works for the objects_missing check', false, clean(err(noObj.r)));
+    // a second ready post in ANOTHER circle (sections are per circle); its caption has an emoji and an accent
+    const k2 = S.k2 = await mkCircle(A, 'E2E second');
+    const P2 = S.P2 = await readyPost(A, k2, 'Hello \u{1F600} é');
+    check('a second circle has its own section: the same member contributes there independently', !!P2);
 
-    // listing and keyset pagination (limit 1) across the posts of this circle
     const full = await listOnce(A, { p_limit: 50 });
     const rows = full.data ?? [];
     const byId = new Map(rows.map((r) => [r.post_id, r]));
-    check('list_my_contributions shows all three ready posts with width, height, source circle and can_remove', [P1, P2, P3].every((p) => byId.has(p.id)) && byId.get(P1.id)?.width === 1 && byId.get(P1.id)?.height === 1 && byId.get(P1.id)?.circle_id === k1 && byId.get(P1.id)?.can_remove === true, clean(err(full)));
-    check('captions round-trip exactly (emoji + accent; 100 emoji = 100 code points)', byId.get(P1.id)?.caption === 'Hello \u{1F600} é' && cps(byId.get(P2.id)?.caption ?? '') === 100 && cps(byId.get(P3.id)?.caption ?? '') === 100);
-    check('the pending-then-deleted objects_missing post is not listed', rows.every((r) => r.post_id !== noObj.post?.id));
+    check('list_my_contributions shows both ready posts with width, height, circle, section and can_remove', [P1, P2].every((p) => byId.has(p.id)) && byId.get(P1.id)?.width === 1 && byId.get(P1.id)?.height === 1 && byId.get(P1.id)?.circle_id === k1 && byId.get(P1.id)?.can_remove === true && byId.get(P1.id)?.section === o1?.current_section, clean(err(full)));
+    check('captions round-trip exactly (100 emoji = 100 code points; emoji + accent)', cps(byId.get(P1.id)?.caption ?? '') === 100 && byId.get(P2.id)?.caption === 'Hello \u{1F600} é');
     const paged = await pageAll(A);
-    check('keyset pagination with limit 1 visits every post exactly once, in the same order as one full page', paged.length >= 3 && JSON.stringify(paged) === JSON.stringify(rows.map((r) => r.post_id)) && new Set(paged).size === paged.length, `paged=${paged.length} full=${rows.length}`);
+    check('keyset pagination with limit 1 visits every post exactly once, in the same order as one full page (two posts, two circles)', paged.length >= 2 && JSON.stringify(paged) === JSON.stringify(rows.map((r) => r.post_id)) && new Set(paged).size === paged.length, `paged=${paged.length} full=${rows.length}`);
     check('a partial keyset (only the date) is refused (invalid_request)', /invalid_request/.test(err(await listOnce(A, { p_before_date: rows[0]?.local_date ?? '2026-01-01' }))));
     check("B lists none of A's contributions", ((await listOnce(B)).data ?? []).length === 0);
     check('list_my_contributions needs a signed-in user (anon key gets an error or nothing)', await (async () => { const r = await newClient(ANON).rpc('list_my_contributions', {}); return !!r.error || (r.data ?? []).length === 0; })());
@@ -632,12 +754,13 @@ try {
 
   // =====================================================================================================================
   await section('C. replacement: a failed replacement keeps the old photo, a successful one retires it', async () => {
-    const { k1, P2, P3 } = S;
-    if (!k1 || !P2 || !P3) throw new Skip('section B did not build its posts');
-    const slotsBefore = (await opts(A, k1))?.used;
-    // failed replacement of P2: begin + upload, never commit
-    const r2 = await begin(A, k1, { replaces: P2.id });
-    check('begin a replacement of post 2', !!r2.post && r2.post.id !== P2.id, clean(err(r2.r)));
+    checkpoint('section C');
+    const { k1, k2, P1, P2 } = S;
+    if (!k1 || !k2 || !P1 || !P2) throw new Skip('section B did not build its posts');
+    // failed replacement of P2 (circle 2): begin + upload, never commit
+    const used2 = (await opts(A, k2))?.used;
+    const r2 = await begin(A, k2, { replaces: P2.id });
+    check('begin a replacement of post 2 (in its own, still open section)', !!r2.post && r2.post.id !== P2.id, clean(err(r2.r)));
     if (r2.post) {
       check('the replacement uploads succeed', (await putBoth(A, r2.post)).ok);
       const st = await stateOf(A, r2.request);
@@ -645,94 +768,100 @@ try {
       const old = await signedBytes(A, P2.id);
       check('the OLD photo is still signable and downloads its exact bytes while the replacement is pending', old.has && old.exact);
       check('the pending replacement itself is NOT signable', await getsNothing(A, r2.post.id));
-      check('the pending replacement used no extra slot', (await opts(A, k1))?.used === slotsBefore, `used ${slotsBefore} -> ${(await opts(A, k1))?.used}`);
-      check('the old post is still listed and the pending replacement is not', ((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === P2.id) && !((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === r2.post.id));
+      check('the pending replacement used nothing extra', (await opts(A, k2))?.used === used2, `used ${used2} -> ${(await opts(A, k2))?.used}`);
+      const rows = (await listOnce(A, { p_limit: 50 })).data ?? [];
+      check('the old post is still listed and the pending replacement is not', rows.some((x) => x.post_id === P2.id) && !rows.some((x) => x.post_id === r2.post.id));
       const abandon = await A.client.rpc('delete_contribution', { p_post: r2.post.id });
       check('the client abandons the pending replacement (delete_contribution) and the old photo is untouched', !abandon.error && (await signedBytes(A, P2.id)).exact, clean(err(abandon)));
       expectGone('the abandoned replacement\'s two objects are physically removed by the scheduled worker', 180000, { paths: [r2.post.display, r2.post.thumb] });
       endChecks.push({ label: 'the old post 2 objects still exist after its failed replacement was abandoned', post: P2, user: A });
     }
-    // successful replacement of P3
-    const rep = await begin(A, k1, { replaces: P3.id });
-    check('begin a replacement of post 3', !!rep.post, clean(err(rep.r)));
-    if (rep.post) {
-      check('the replacement uploads succeed', (await putBoth(A, rep.post)).ok);
-      const c = await commit(A, rep.post, 'replaced');
-      check('the replacement commits (ready)', !c.error && c.data === 'ready', clean(err(c)));
-      check('the OLD post is no longer signable', await getsNothing(A, P3.id));
-      check('the NEW post is signable and downloads its exact bytes', (await signedBytes(A, rep.post.id)).exact);
+    // successful replacement of P1 (circle 1)
+    const used1 = (await opts(A, k1))?.used;
+    const rep = S.rep = (await begin(A, k1, { replaces: P1.id })).post;
+    check('begin a replacement of post 1', !!rep);
+    if (rep) {
+      check('the replacement uploads succeed', (await putBoth(A, rep)).ok);
+      const c = await commit(A, rep, 'replaced');
+      check('the replacement commits (ready) inside the original section', !c.error && c.data === 'ready', clean(err(c)));
+      check('the OLD post is no longer signable', await getsNothing(A, P1.id));
+      check('the NEW post is signable and downloads its exact bytes', (await signedBytes(A, rep.id)).exact);
       const rows = (await listOnce(A, { p_limit: 50 })).data ?? [];
-      check('the list shows the new post and not the replaced one', rows.some((x) => x.post_id === rep.post.id) && !rows.some((x) => x.post_id === P3.id));
-      check('the replacement kept the slot count (used unchanged)', (await opts(A, k1))?.used === slotsBefore);
-      expectGone('the replaced post\'s two objects are physically removed by the scheduled worker', 180000, { paths: [P3.display, P3.thumb] });
-      endChecks.push({ label: 'the replacement post objects still exist after the old ones were removed', post: rep.post, user: A });
+      check('the list shows the new post (same section) and not the replaced one', rows.some((x) => x.post_id === rep.id) && !rows.some((x) => x.post_id === P1.id));
+      check('the replacement kept the section occupied (used unchanged)', (await opts(A, k1))?.used === used1);
+      expectGone('the replaced post\'s two objects are physically removed by the scheduled worker', 180000, { paths: [P1.display, P1.thumb] });
     }
+    console.log('SKIP  section_closed for a replacement after the original section ended: a section lasts 4.5 hours and cannot be ended inside a run without a clock change or waiting hours; covered by the pgTAP suite (migration 19).');
+    skipped++;
   });
 
   // =====================================================================================================================
   await section('D. remove_submission, delete_contribution and cross-circle independence', async () => {
-    const { k1, P1 } = S;
-    if (!k1 || !P1) throw new Skip('section B did not build its posts');
-    const k2 = S.k2 = await mkCircle(A, 'E2E second');
-    const PX1 = await readyPost(A, k1, 'same photo');
-    const PX2 = await readyPost(A, k2, 'same photo');
-    const PY = await readyPost(A, k2, 'to remove');
-    check('setup: the same photo (identical bytes) is ready in circle 1 and circle 2', await intact(PX1.display, DISPLAY_BYTES) && await intact(PX2.display, DISPLAY_BYTES) && PX1.display !== PX2.display);
-    const del = await A.client.rpc('delete_contribution', { p_post: PX1.id });
+    checkpoint('section D');
+    const { k1, P2, rep } = S;
+    if (!k1 || !P2 || !rep) throw new Skip('sections B and C did not build their posts');
+    const k3 = S.k3 = await mkCircle(A, 'E2E third');
+    const PY = await readyPost(A, k3, 'to remove');
+    check('setup: the same photo (identical bytes) is ready in circle 1 and circle 2', await intact(rep.display, DISPLAY_BYTES) && await intact(P2.display, DISPLAY_BYTES) && rep.display !== P2.display);
+    check("another member (B) cannot remove or delete A's post in circle 1", !!(await B.client.rpc('remove_submission', { p_post: rep.id })).error && !!(await B.client.rpc('delete_contribution', { p_post: rep.id })).error && (await signedBytes(A, rep.id)).exact);
+    check("a stranger (C) cannot remove or delete A's post", !!(await C.client.rpc('remove_submission', { p_post: rep.id })).error && !!(await C.client.rpc('delete_contribution', { p_post: rep.id })).error);
+    const del = await A.client.rpc('delete_contribution', { p_post: rep.id });
     check('delete_contribution of the circle-1 copy succeeds', !del.error, clean(err(del)));
-    check('the deleted copy is no longer signable or listed', await getsNothing(A, PX1.id) && !((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === PX1.id));
-    check('the circle-2 copy of the same photo is intact: still signable with exact bytes and still listed', (await signedBytes(A, PX2.id)).exact && ((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === PX2.id));
-    check('the circle-2 copy objects are still physically present', (await objState(PX2.display)).s === 'present' && (await objState(PX2.thumb)).s === 'present');
-    expectGone('delete_contribution: the circle-1 copy objects are physically removed by the scheduled worker', 180000, { paths: [PX1.display, PX1.thumb] });
-    endChecks.push({ label: 'cross-circle independence: the circle-2 copy objects still exist after the circle-1 copy was removed', post: PX2, user: A });
+    check('the deleted copy is no longer signable or listed', await getsNothing(A, rep.id) && !((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === rep.id));
+    check('the circle-2 copy of the same photo is intact: still signable with exact bytes and still listed', (await signedBytes(A, P2.id)).exact && ((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === P2.id));
+    check('the circle-2 copy objects are still physically present', (await objState(P2.display)).s === 'present' && (await objState(P2.thumb)).s === 'present');
+    expectGone('delete_contribution: the circle-1 copy objects are physically removed by the scheduled worker', 180000, { paths: [rep.display, rep.thumb] });
+    endChecks.push({ label: 'cross-circle independence: the circle-2 copy objects still exist after the circle-1 copy was removed', post: P2, user: A });
     const rm = await A.client.rpc('remove_submission', { p_post: PY.id });
-    check('remove_submission (before the deadline) succeeds', !rm.error, clean(err(rm)));
+    check('remove_submission (while the original section is open) succeeds', !rm.error, clean(err(rm)));
     check('the removed post is no longer signable or listed', await getsNothing(A, PY.id) && !((await listOnce(A, { p_limit: 50 })).data ?? []).some((x) => x.post_id === PY.id));
     check('removing it again is refused (not_found)', /not_found/.test(err(await A.client.rpc('remove_submission', { p_post: PY.id }))));
     expectGone('remove_submission: the removed post objects are physically removed by the scheduled worker', 180000, { paths: [PY.display, PY.thumb] });
-    check("another member (B) cannot remove or delete A's post", !!(await B.client.rpc('remove_submission', { p_post: P1.id })).error && !!(await B.client.rpc('delete_contribution', { p_post: P1.id })).error && (await signedBytes(A, P1.id)).exact);
-    check("a stranger (C) cannot remove or delete A's post", !!(await C.client.rpc('remove_submission', { p_post: P1.id })).error && !!(await C.client.rpc('delete_contribution', { p_post: P1.id })).error);
-    endChecks.push({ label: 'post 1 objects are intact after the failed deletes by B and C', post: P1, user: A });
+    console.log('SKIP  remove_submission after the section ended (section_closed) while delete_contribution still works and does not reopen the section: a section lasts 4.5 hours and cannot be ended inside a run; covered by the pgTAP suite (migration 19).');
+    skipped++;
   });
 
   // =====================================================================================================================
   await section('G. ACCOUNT DELETION: sessions revoked, every photo object physically removed, another member intact, Auth user disappears', async () => {
+    checkpoint('section G');
     const dc1 = await mkCircle(D, 'E2E del one'), dc2 = await mkCircle(D, 'E2E del two');
     const ok1 = await joinCircle(D, X, dc1), ok2 = await joinCircle(D, X, dc2);
-    check('setup: X (zone UTC+14) joins both of D\'s circles (D is zone UTC-12)', ok1 && ok2);
+    check(`setup: X (zone ${X.tz}) joins both of D's circles (D is in ${D.tz})`, ok1 && ok2);
     const dOpt = await opts(D, dc1);
-    if (!dOpt?.has_window) throw new Error('the creator D (zone UTC-12) has no open window in a fresh circle: the account-deletion fixture cannot be built');
-    // D's posts: two ready in circle 1, one ready in circle 2, plus one PENDING with both objects uploaded
-    const d1a = await readyPost(D, dc1, 'd1a'), d1b = await readyPost(D, dc1, 'd1b'), d2a = await readyPost(D, dc2, 'd2a');
-    const pb = await begin(D, dc2);
-    if (!pb.post) throw new Error(`pending begin failed: ${clean(err(pb.r))}`);
-    check('setup: D has 3 ready posts in two circles and a pending post with both objects uploaded', (await putBoth(D, pb.post)).ok);
-    const dPosts = [d1a, d1b, d2a, pb.post];
-    check('D can sign his ready posts before deleting the account', (await signedBytes(D, d1a.id)).exact && (await signedBytes(D, d2a.id)).exact);
-    // another member's contribution in the same circles (zone UTC+14 is 26 h ahead of the creator's zone, so X's window is open today)
+    if (!dOpt || dOpt.current_section === null || dOpt.current_section === undefined || dOpt.section_available !== true) throw new Error(`the creator D (zone ${D.tz}) has no available section in a fresh circle: the account-deletion fixture cannot be built`);
+    // D: one ready post per circle (sections are per circle) plus a PENDING replacement with both objects uploaded
+    const d1 = await readyPost(D, dc1, 'd1'), d2 = await readyPost(D, dc2, 'd2');
+    const pb = await begin(D, dc2, { replaces: d2.id });
+    if (!pb.post) throw new Error(`pending replacement begin failed: ${clean(err(pb.r))}`);
+    check('setup: D has 2 ready posts in two circles and a pending replacement with both objects uploaded', (await putBoth(D, pb.post)).ok);
+    const dPosts = [d1, d2, pb.post];
+    check('D can sign his ready posts before deleting the account', (await signedBytes(D, d1.id)).exact && (await signedBytes(D, d2.id)).exact);
+    // another member's contribution in the same circles: X's local date is one day ahead of D's, so X is a joiner whose first day already started
     let xPosts = [];
-    const xo1 = await opts(X, dc1), xo2 = await opts(X, dc2);
-    if (xo1?.has_window && xo2?.has_window) {
-      xPosts = [await readyPost(X, dc1, 'x1'), await readyPost(X, dc2, 'x2')];
-      check("setup: X (another member) has a ready post in each of D's circles", xPosts.length === 2);
+    if (!PICK.trick) {
+      skipped++; console.log("SKIP  no pair of zones with different local dates and an open section exists at this time of day: the \"another member's contribution stays intact\" checks are skipped; every deletion check still runs");
     } else {
-      skipped++; console.log(`SKIP  X has no open window in D's circles (window dc1=${!!xo1?.has_window} dc2=${!!xo2?.has_window}): the "another member's contribution stays intact" checks are skipped; the deletion checks still run`);
+      const xo1 = await opts(X, dc1), xo2 = await opts(X, dc2);
+      if (xo1?.section_available === true && xo2?.section_available === true) {
+        xPosts = [await readyPost(X, dc1, 'x1'), await readyPost(X, dc2, 'x2')];
+        check("setup: X (another member) has a ready post in each of D's circles", xPosts.length === 2);
+      } else {
+        skipped++; console.log(`SKIP  X has no available section in D's circles (circle 1: ${xo1?.section_available} circle 2: ${xo2?.section_available}): the "another member's contribution stays intact" checks are skipped; every deletion check still runs`);
+      }
     }
     check('setup: ownership of both circles moves to X so that D owns nothing', (await transfer(D, X, dc1)) && (await transfer(D, X, dc2)));
-    // fresh session (run.mjs convention), then request deletion
     const fresh = newClient(ANON);
     const fs = await signIn(D, fresh);
     check('D signs in again: a fresh session', fs.ok, fs.detail);
     const trigger = Date.now();   // the deletion TRIGGER: every deadline below is measured from here
     const gone = await fresh.rpc('request_account_deletion');
     check('D requests account deletion with the fresh session', !gone.error, clean(err(gone)));
-    check('immediate denial: D\'s still-valid token lists nothing and gets no signed URL for his own ready post', ((await listOnce(D)).data ?? []).length === 0 && await getsNothing(D, d1a.id));
+    check('immediate denial: D\'s still-valid token lists nothing and gets no signed URL for his own ready post', ((await listOnce(D)).data ?? []).length === 0 && await getsNothing(D, d1.id));
     check('every session was revoked: the refresh token of the old and the fresh client no longer works', !!(await D.client.auth.refreshSession()).error && !!(await fresh.auth.refreshSession()).error);
     check('begin_submission is refused for the deleting account', !!(await begin(D, dc1)).r.error);
     const stillX = xPosts.length ? (await Promise.all(xPosts.map((p) => signedBytes(X, p.id)))).every((s) => s.exact) : true;
     check("another member's (X) contributions in the same circles are signable right now", stillX);
-    // physical removal by the deletion worker (posts -> queue) and the cleanup worker (queue -> Storage API): ALL of D's objects
-    expectGone('account deletion: ALL of D\'s photo objects (3 ready + 1 pending, 8 objects) are physically removed by the workers', 360000,
+    expectGone('account deletion: ALL of D\'s photo objects (2 ready + 1 pending replacement, 6 objects) are physically removed by the workers', 360000,
       { paths: dPosts.flatMap((p) => [p.display, p.thumb]), users: [D.id] }, trigger);
     waitFor('account deletion: the Auth user eventually disappears', trigger, 360000, async () => {
       const u = await admin.auth.admin.getUserById(D.id);
@@ -744,20 +873,22 @@ try {
 
   // =====================================================================================================================
   await section('F. circle deletion by the owner removes every object physically', async () => {
+    checkpoint('section F');
     const kf = await mkCircle(A, 'E2E doomed');
-    const f1 = await readyPost(A, kf, 'f1'), f2 = await readyPost(A, kf, 'f2');
-    const f3b = await begin(A, kf);
-    if (!f3b.post) throw new Error(`pending begin failed: ${clean(err(f3b.r))}`);
-    check('setup: two ready posts and one pending post with objects in the circle', (await putBoth(A, f3b.post)).ok && (await signedBytes(A, f1.id)).exact);
+    const f1 = await readyPost(A, kf, 'f1');
+    const f3b = await begin(A, kf, { replaces: f1.id });
+    if (!f3b.post) throw new Error(`pending replacement begin failed: ${clean(err(f3b.r))}`);
+    check('setup: one ready post and one pending replacement with objects in the circle', (await putBoth(A, f3b.post)).ok && (await signedBytes(A, f1.id)).exact);
     check('delete_circle with a wrong confirmation name is refused', /confirmation_mismatch/.test(err(await A.client.rpc('delete_circle', { p_circle: kf, p_confirm_name: 'wrong' }))));
     const del = await A.client.rpc('delete_circle', { p_circle: kf, p_confirm_name: 'E2E doomed' });
     check('the owner deletes the circle', !del.error, clean(err(del)));
     check('author access ends with the circle at once: no signed URL and no listing', await getsNothing(A, f1.id) && ((await listOnce(A, { p_limit: 50 })).data ?? []).every((x) => x.circle_id !== kf));
-    expectGone('circle deletion: all objects of the circle (2 ready + 1 pending) are physically removed by the workers', 240000, { paths: [f1, f2, f3b.post].flatMap((p) => [p.display, p.thumb]), circles: [kf] });
+    expectGone('circle deletion: all objects of the circle (1 ready + 1 pending replacement) are physically removed by the workers', 240000, { paths: [f1, f3b.post].flatMap((p) => [p.display, p.thumb]), circles: [kf] });
   });
 
   // =====================================================================================================================
   await section('E. FORMER and REMOVED members keep (only) their own retained contributions', async () => {
+    checkpoint('section E');
     const ce = await mkCircle(E, 'E2E former'), cr = await mkCircle(R, 'E2E removed');
     const PE = await readyPost(E, ce, 'mine e'), PR = await readyPost(R, cr, 'mine r');
     check('setup: B joins both circles and each creator hands ownership to B', await joinCircle(E, B, ce) && await joinCircle(R, B, cr) && await transfer(E, B, ce) && await transfer(R, B, cr));
@@ -789,6 +920,7 @@ try {
 
   // =====================================================================================================================
   await section('H. membership removal during an in-flight pending submission', async () => {
+    checkpoint('section H');
     const ch = await mkCircle(C, 'E2E in flight');
     const b = await begin(C, ch);
     if (!b.post) throw new Error(`begin failed: ${clean(err(b.r))}`);
