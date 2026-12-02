@@ -13,8 +13,10 @@
 -- containment over 1..N (half-open), never by flooring.
 --
 -- LEGACY: a window with active_opens_at NULL keeps the old whole-day rules, on the old code path. Windows already frozen at
--- deployment time are converted ONLY if they are not closed yet and have no post of any status for that (circle, member, date)
--- and their story limit is 1, 4 or 6; nothing is deleted, rewritten or invalidated.
+-- deployment time are converted ONLY if they are not closed yet, have NO LIVE post (no ready and no pending post) for that
+-- (story, member) and their story limit is 1, 4 or 6. Deleted and expired rows are allowed: they keep section and slot NULL,
+-- so they never collide with daily_posts_section_idx or the churn cap (which only see rows that carry a section). A window
+-- with a ready or a pending post stays legacy. Nothing is deleted, rewritten or invalidated.
 --
 -- Product assumptions PENDING OWNER CONFIRMATION (implemented as written):
 --   (a) after remove_submission a member MAY submit again in the same still-open section (one live contribution at a time);
@@ -665,7 +667,7 @@ begin
       cross join public.app_config c
      where w.active_opens_at is null and w.has_window and w.closes_at > p_as_of and s.photo_limit in (1, 4, 6)
        and ((s.local_date + c.active_day_start) at time zone w.tz) < w.closes_at
-       and not exists (select 1 from public.daily_posts d where d.circle_id = s.circle_id and d.user_id = w.user_id and d.local_date = s.local_date)),
+       and not exists (select 1 from public.daily_posts d where d.story_id = w.story_id and d.user_id = w.user_id and d.status in ('ready', 'pending'))),
   upd as (
     update public.member_day_windows w set active_opens_at = cand.a from cand where w.story_id = cand.story_id and w.user_id = cand.user_id
     returning w.story_id, w.user_id)

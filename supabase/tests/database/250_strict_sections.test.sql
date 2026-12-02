@@ -6,7 +6,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(189);
+select plan(192);
 
 -- shared committed state must not leak in (a concurrency run changes app_config temporarily): pin what these tests depend on, transaction-locally
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, pending_upload_ttl_minutes = 30, reminder_lead_minutes = 30, active_day_start = '06:00';
@@ -109,7 +109,7 @@ insert into auth.users (id, email, raw_user_meta_data)
     case when g in (1,2,3,4,5,6,7,8,9,20,21,22,23) then 'UTC' when g = 10 then 'Pacific/Kiritimati' when g = 11 then 'Etc/GMT+12' when g = 12 then 'Asia/Kolkata'
          when g = 13 then 'Asia/Kathmandu' when g in (14, 15) then 'America/Nuuk' when g = 16 then 'America/Havana' when g = 17 then 'Africa/Cairo'
          when g = 18 then 'Europe/London' when g = 19 then 'Pacific/Honolulu' when g = 35 then 'Australia/Lord_Howe' else 'UTC' end)::jsonb
-    from generate_series(1, 47) g;
+    from generate_series(1, 50) g;
 update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;
 -- a circle with an explicit photo limit; first date D; frozen as of p_at
 create function pg_temp.zk_circle(p_n int, p_date date, p_at timestamptz, p_users int[], p_limit int default 4) returns void language plpgsql as $f$
@@ -376,24 +376,35 @@ select is(pg_temp.zk_cn($$update public.daily_posts set slot = 3 where id = '000
 select is(pg_temp.zk_cn($$update public.daily_posts set section = 7 where id = '00000000-0000-4000-8000-000002520003'$$), '23514:daily_posts_section_range_check', '94 sections are 1 to 6');
 
 -- ===== backfill of existing windows ==============================================================================================================================
-select pg_temp.zk_circle(17, date '2026-06-14', timestamptz '2026-06-15 12:00:00+00', array[21, 22, 23]);                    -- days 06-14 (closed) and 06-15
+select pg_temp.zk_circle(17, date '2026-06-14', timestamptz '2026-06-15 12:00:00+00', array[21, 22, 23, 48, 49, 50]);                    -- days 06-14 (closed) and 06-15
 update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = pg_temp.zk_k(17));
 insert into public.daily_posts (circle_id, user_id, story_id, local_date, status, request_id, display_path, thumb_path, expires_at)
   select pg_temp.zk_k(17), pg_temp.zk_u(21), s.id, s.local_date, 'expired', gen_random_uuid(), 'x/' || gen_random_uuid(), 'y/' || gen_random_uuid(), now()
     from public.daily_stories s where s.circle_id = pg_temp.zk_k(17) and s.local_date = '2026-06-15';
+-- u48 has a READY post and u49 a PENDING post (both keep the legacy rules); u50 has only a DELETED post (converts); u21 only an EXPIRED one (converts)
+insert into public.daily_posts (circle_id, user_id, story_id, local_date, slot, status, request_id, display_path, thumb_path, committed_at, width, height, captured_at, expires_at, deleted_at)
+  select pg_temp.zk_k(17), pg_temp.zk_u(x.u), s.id, s.local_date, case when x.st in ('ready', 'pending') then 1 end, x.st, gen_random_uuid(), 'x/' || gen_random_uuid(), 'y/' || gen_random_uuid(),
+         case when x.st = 'ready' then now() end, case when x.st = 'ready' then 1 end, case when x.st = 'ready' then 1 end, case when x.st = 'ready' then now() end,
+         case when x.st = 'pending' then now() + interval '1 day' end, case when x.st = 'deleted' then now() end
+    from public.daily_stories s cross join (values (48, 'ready'), (49, 'pending'), (50, 'deleted')) x(u, st)
+   where s.circle_id = pg_temp.zk_k(17) and s.local_date = '2026-06-15';
 update public.member_day_windows w set opens_at = timestamptz '2026-06-15 09:00:00+00' where w.user_id = pg_temp.zk_u(23) and w.story_id in (select id from public.daily_stories where circle_id = pg_temp.zk_k(17) and local_date = '2026-06-15');
 -- reminders of the window that will be converted: k=2 pending with a stale time, k=3 already sent, k=4 claimed
 update public.capture_reminders r set send_at = timestamptz '2026-06-15 13:13:00+00' where r.k = 2 and r.user_id = pg_temp.zk_u(22) and r.story_id in (select id from public.daily_stories where circle_id = pg_temp.zk_k(17) and local_date = '2026-06-15');
 update public.capture_reminders r set status = 'sent', sent_at = timestamptz '2026-06-15 11:00:00+00' where r.k = 3 and r.user_id = pg_temp.zk_u(22) and r.story_id in (select id from public.daily_stories where circle_id = pg_temp.zk_k(17) and local_date = '2026-06-15');
 update public.capture_reminders r set status = 'claimed', claimed_at = timestamptz '2026-06-15 11:00:00+00' where r.k = 4 and r.user_id = pg_temp.zk_u(22) and r.story_id in (select id from public.daily_stories where circle_id = pg_temp.zk_k(17) and local_date = '2026-06-15');
 create temp table zk_bf as select private.backfill_strict_windows(timestamptz '2026-06-15 12:00:00+00') as n;
-select is((select count(*) from public.member_day_windows w join public.daily_stories s on s.id = w.story_id where s.circle_id = pg_temp.zk_k(17) and w.active_opens_at is not null), 2::bigint, '95 the backfill converted exactly the two open windows without any post of the fixture circle (the one with a post and the closed day are left alone)');
-select is((select string_agg(s.local_date::text || ':' || w.user_id::text || ':' || (w.active_opens_at is not null)::text, ',' order by s.local_date, w.user_id) from public.member_day_windows w join public.daily_stories s on s.id = w.story_id where s.circle_id = pg_temp.zk_k(17)),
-          '2026-06-14:00000000-0000-4000-8000-000002500015:false,2026-06-14:00000000-0000-4000-8000-000002500016:false,2026-06-14:00000000-0000-4000-8000-000002500017:false,2026-06-15:00000000-0000-4000-8000-000002500015:false,2026-06-15:00000000-0000-4000-8000-000002500016:true,2026-06-15:00000000-0000-4000-8000-000002500017:true',
-          '96 a window with a post stays legacy, a window without posts becomes strict, a window opened mid-day becomes strict, a closed window is untouched');
+select is((select count(*) from public.member_day_windows w join public.daily_stories s on s.id = w.story_id where s.circle_id = pg_temp.zk_k(17) and w.active_opens_at is not null), 4::bigint, '95 the backfill converted the four unclosed windows without a LIVE post (none, only expired, only deleted, mid-day); a ready post and a pending post keep their windows legacy; the closed day is untouched');
+select is((select string_agg(s.local_date::text || ':' || right(w.user_id::text, 2) || ':' || (w.active_opens_at is not null)::text, ',' order by s.local_date, w.user_id) from public.member_day_windows w join public.daily_stories s on s.id = w.story_id where s.circle_id = pg_temp.zk_k(17)),
+          '2026-06-14:15:false,2026-06-14:16:false,2026-06-14:17:false,2026-06-14:30:false,2026-06-14:31:false,2026-06-14:32:false,2026-06-15:15:true,2026-06-15:16:true,2026-06-15:17:true,2026-06-15:30:false,2026-06-15:31:false,2026-06-15:32:true',
+          '96 per member: only-expired (15), no posts (16), mid-day (17) and only-deleted (32) become strict; ready (30) and pending (31) stay legacy; every 06-14 window is closed and untouched');
 select is((select string_agg(r.k::text || ':' || r.status || ':' || to_char(r.send_at at time zone 'UTC', 'HH24:MI'), ',' order by r.k) from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.zk_k(17) and s.local_date = '2026-06-15' and r.user_id = pg_temp.zk_u(22)),
           '2:pending:14:30,3:sent:19:00,4:claimed:23:30', '97 the backfill replaces the stale pending reminder (k=2 is now the section reminder at 14:30) and never touches the sent (k=3) or claimed (k=4) rows');
-select is((select count(*) from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.zk_k(17) and s.local_date = '2026-06-15' and r.user_id = pg_temp.zk_u(21) and r.status = 'pending'), 3::bigint, '98 and the legacy window keeps the reminders it was frozen with');
+select is((select count(*) from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.zk_k(17) and s.local_date = '2026-06-15' and r.user_id = pg_temp.zk_u(48) and r.status = 'pending'), 3::bigint, '98 a window that stays legacy (ready post) keeps the reminders it was frozen with');
+select is((select string_agg(right(d.user_id::text, 2) || ':' || d.status || ':' || coalesce(d.section::text, '-') || ':' || coalesce(d.slot::text, '-'), ',' order by d.user_id) from public.daily_posts d where d.circle_id = pg_temp.zk_k(17) and d.user_id in (pg_temp.zk_u(21), pg_temp.zk_u(50))),
+          '15:expired:-:-,32:deleted:-:-', '98a the expired and deleted rows of converted windows are untouched: section and slot stay null');
+select is(pg_temp.zk_b(50, 9100, timestamptz '2026-06-15 12:00:00+00', 17) ~ '\|pending$' and pg_temp.zk_b(21, 9101, timestamptz '2026-06-15 12:00:00+00', 17) ~ '\|pending$', true, '98b members of converted windows can begin in the current section (the legacy rows collide with neither the unique index nor the churn cap)');
+select is((select count(*) from public.daily_posts d where d.circle_id = pg_temp.zk_k(17) and d.user_id = pg_temp.zk_u(50) and d.section = 2), 1::bigint, '98c and the churn cap counts only rows that carry a section');
 select is(private.backfill_strict_windows(timestamptz '2026-06-15 12:00:00+00'), 0, '99 running the backfill again changes nothing (idempotent)');
 select is((select string_agg(section::text || ':' || state, ',' order by section) from private.get_today_sections_core(pg_temp.zk_u(23), timestamptz '2026-06-15 09:30:00+00') where circle_id = pg_temp.zk_k(17)), '1:open,2:upcoming,3:upcoming,4:upcoming', '100 a window converted mid-day: the section that contains opens_at opens at opens_at');
 
