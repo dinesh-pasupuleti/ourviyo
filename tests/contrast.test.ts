@@ -45,3 +45,52 @@ for (const scheme of ['light', 'dark'] as const) {
 test('accent is documented as decorative: it must NOT be used as text (fails 4.5:1 in light)', () => {
   assert.ok(ratio(Palette.light.accent, Palette.light.background) < 4.5);
 });
+
+// ---- text inputs: the themed look must survive a caller's own style, in both schemes (caption dark-mode regression) ----
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { inputNativeProps, inputStyle } from '../src/components/ui/input-style.ts';
+
+for (const scheme of ['light', 'dark'] as const) {
+  const p = Palette[scheme];
+  test(`${scheme}: an input keeps themed text, background and border when the caller passes a layout-only style`, () => {
+    const merged = Object.assign({}, ...inputStyle(p, { focused: false, error: false, editable: true }, { minHeight: 96, paddingTop: 8 }));
+    assert.equal(merged.color, p.text);
+    assert.equal(merged.backgroundColor, p.backgroundElement);
+    assert.equal(merged.borderColor, p.borderStrong);
+    assert.equal(merged.minHeight, 96);
+    assert.ok(ratio(merged.color, merged.backgroundColor) >= 4.5, 'entered text is readable');
+    assert.ok(ratio(p.textSecondary, merged.backgroundColor) >= 4.5, 'placeholder is readable');
+  });
+  test(`${scheme}: focus and error states use semantic tokens with 3:1 borders; cursor, selection and keyboard follow the scheme`, () => {
+    const f = Object.assign({}, ...inputStyle(p, { focused: true, error: false, editable: true }));
+    const e = Object.assign({}, ...inputStyle(p, { focused: false, error: true, editable: true }));
+    assert.equal(f.borderColor, p.primary);
+    assert.equal(e.borderColor, p.danger);
+    assert.ok(ratio(f.borderColor, f.backgroundColor) >= 3 && ratio(p.borderStrong, f.backgroundColor) >= 3);
+    const n = inputNativeProps(p, scheme);
+    assert.equal(n.keyboardAppearance, scheme);
+    assert.equal(n.cursorColor, p.primary);
+    assert.equal(n.selectionColor, p.primary);
+    assert.equal(n.placeholderTextColor, p.textSecondary);
+  });
+}
+
+test('every text input in the app goes through TextField (or the OTP box): no raw TextInput elsewhere', () => {
+  const offenders: string[] = [];
+  const walk = (d: string) => {
+    for (const f of readdirSync(d)) {
+      const full = join(d, f);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (/\.tsx$/.test(f) && !/(text-field|otp-input)\.tsx$/.test(f) && /<TextInput[\s>]/.test(readFileSync(full, 'utf8'))) offenders.push(full);
+    }
+  };
+  walk('src');
+  assert.deepEqual(offenders, [], 'raw TextInput bypasses the themed input style');
+});
+
+test('TextField merges the caller style after the themed style instead of replacing it', () => {
+  const src = readFileSync('src/components/ui/text-field.tsx', 'utf8');
+  assert.match(src, /style,\s*\.\.\.rest/, 'style must be destructured so {...rest} cannot overwrite the themed style');
+  assert.match(src, /inputStyle\(theme,/);
+});

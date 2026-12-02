@@ -3,15 +3,18 @@ import { StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
+
+import { inputNativeProps, inputStyle } from './input-style';
 
 export type TextFieldProps = TextInputProps & { label: string; helper?: string; error?: string | null };
 
 /** Labelled input. Errors are shown as text (never color alone) and announced. */
-export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldProps>(function TextField({ label, helper, error, editable = true, onFocus, onBlur, ...rest }, ref) {
+export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldProps>(function TextField({ label, helper, error, editable = true, onFocus, onBlur, style, ...rest }, ref) {
   const theme = useTheme();
   const [focused, setFocused] = useState(false);
-  const borderColor = error ? theme.danger : focused ? theme.primary : theme.borderStrong;
+  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   return (
     <View style={styles.wrap}>
       <ThemedText type="caption" themeColor="textSecondary" nativeID={`${label}-label`}>
@@ -22,7 +25,7 @@ export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldPro
         accessibilityLabel={label}
         accessibilityHint={helper}
         editable={editable}
-        placeholderTextColor={theme.textSecondary}
+        {...inputNativeProps(theme, scheme)}
         maxFontSizeMultiplier={2}
         onFocus={(e) => {
           setFocused(true);
@@ -32,10 +35,7 @@ export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldPro
           setFocused(false);
           onBlur?.(e);
         }}
-        style={[
-          styles.input,
-          { color: theme.text, backgroundColor: theme.backgroundElement, borderColor, borderWidth: focused || error ? 2 : 1.5, opacity: editable ? 1 : 0.4 },
-        ]}
+        style={[styles.input, ...inputStyle(theme, { focused, error: Boolean(error), editable }, style as never)]}
         {...rest}
       />
       {error ? (
