@@ -3,10 +3,10 @@
 // Egress and function invocations are NOT available through SQL: read them on the dashboard Usage page (quotas printed below).
 // No photo content, path, user id or email is printed.
 //   node scripts/ops/usage-report.mjs
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDbQuery } from '../lib/db-query.mjs';
 import { QUOTA, MEASURED_COPY_BYTES, PLAN_COPY_BYTES, scenarios, status, mb, fmtDays, daysToLimit } from './capacity-model.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -28,11 +28,9 @@ const SQL = `select
  (select pg_database_size(current_database())) as db_bytes,
  (select count(*) from auth.users) as users, (select count(*) from public.circles where deleted_at is null) as circles,
  (select count(*) filter (where not ok) from public.job_runs where job='tick' and started_at > now() - interval '24 hours') as bad_ticks_24h`;
-const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--read-only', SQL], { encoding: 'utf8', timeout: 90000 });
-const out = `${r.stdout ?? ''}`; const i = out.indexOf('{');
-let row;
-try { row = JSON.parse(out.slice(i)).rows?.[0]; } catch { /* handled below */ }
-if (r.status !== 0 || !row) { console.error('Report failed: the read-only query could not run. Check the CLI login (supabase projects list).'); process.exit(2); }
+const res = runDbQuery(ref, SQL);
+const row = res.ok ? res.rows[0] : null;
+if (!row) { console.error(`Report failed: the read-only query could not run (${res.reason}). Run: node scripts/integration/db-preflight.mjs`); process.exit(2); }
 const n = (k) => Number(row[k]);
 const copies = n('display_objs'), avgCopy = copies > 0 ? n('total_bytes') / copies : 0;
 const copyBytes = avgCopy > 0 ? avgCopy : MEASURED_COPY_BYTES;

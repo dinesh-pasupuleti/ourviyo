@@ -141,16 +141,12 @@ async function cleanup() {
 // Authoritative database cross-check (read-only SQL through the CLI's management connection; no private schema is exposed to any
 // client role). A failure is NEVER treated as clean: it is classified, retried a few times (the CLI creates a short-lived login
 // role per call and can be throttled or flake), and reported with a scrubbed reason so the cause is diagnosable.
-const scrubDiag = (t) => String(t ?? '').replaceAll(ref, '<ref>').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<jwt>').replace(/[\w.+-]+@[\w.-]+/g, '<email>').replace(/\s+/g, ' ').trim();
+import { runDbQuery as runDbQueryShared, scrub as scrubShared } from '../lib/db-query.mjs';
+// Output format is requested explicitly (JSON) and parsed fail-closed by the shared module; see scripts/lib/db-query.mjs.
+const scrubDiag = (t) => scrubShared(ref, t);
 function runDbQuery(sql) {
-  const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--read-only', sql], { encoding: 'utf8', timeout: 60000 });
-  if (r.error) return { ok: false, reason: `spawn_error:${r.error.code ?? 'unknown'}` };
-  const text = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-  if (r.status !== 0) return { ok: false, reason: `${/429|too many|rate.?limit|throttl/i.test(text) ? 'throttled' : 'exit_' + r.status}: ${scrubDiag(r.stderr || r.stdout).slice(0, 160)}` };
-  const out = `${r.stdout ?? ''}`; const i = out.indexOf('{');
-  if (i < 0) return { ok: false, reason: 'no_json_in_output' };
-  try { return { ok: true, row: JSON.parse(out.slice(i)).rows?.[0] ?? null }; }
-  catch (e) { return { ok: false, reason: `json_parse_error:${scrubDiag(e.message).slice(0, 80)}` }; }
+  const r = runDbQueryShared(ref, sql);
+  return r.ok ? { ok: true, row: r.rows[0] ?? null } : { ok: false, reason: r.reason };
 }
 function dbState(circleIds) {
   if (circleIds.length === 0) return { ok: true, objs: 0, queue: 0, dead: 0, objIds: [], queueIds: [] };

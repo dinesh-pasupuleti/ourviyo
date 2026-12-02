@@ -151,39 +151,12 @@ async function removeObjects(extra = []) {
 }
 
 // ---------- authoritative database cross-check (read-only SQL via the CLI; classified, retried, preflighted; unknown = failure) ----------
-const scrubDiag = (t) => String(t ?? '').replaceAll(ref, '<ref>').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<jwt>').replace(/[\w.+-]+@[\w.-]+/g, '<email>').replace(/\s+/g, ' ').trim();
+import { runDbQuery as runDbQueryShared, scrub as scrubShared } from '../lib/db-query.mjs';
+// Output format is requested explicitly (JSON) and parsed fail-closed by the shared module; see scripts/lib/db-query.mjs.
+const scrubDiag = (t) => scrubShared(ref, t);
 function runDbQuery(sql) {
-  const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--read-only', sql], { encoding: 'utf8', timeout: 60000 });
-  if (r.error) return { ok: false, reason: `spawn_error:${r.error.code ?? 'unknown'}` };
-  const text = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-  if (r.status !== 0) return { ok: false, reason: `${/429|too many|rate.?limit|throttl/i.test(text) ? 'throttled' : 'exit_' + r.status}: ${scrubDiag(r.stderr || r.stdout).slice(0, 160)}` };
-  const out = `${r.stdout ?? ''}`; const i = out.indexOf('{');
-  if (i < 0) return { ok: false, reason: 'no_json_in_output' };
-  try { return { ok: true, row: JSON.parse(out.slice(i)).rows?.[0] ?? null }; }
-  catch (e) { return { ok: false, reason: `json_parse_error:${scrubDiag(e.message).slice(0, 80)}` }; }
-}
-// One query, up to 3 attempts; the row must contain integers for every key in `ints`.
-function dbRow(sql, ints) {
-  let last = { ok: false, reason: 'not_run' };
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = runDbQuery(sql);
-    if (res.ok) {
-      if (res.row && ints.every((k) => Number.isInteger(res.row[k]))) return { ok: true, row: res.row };
-      last = { ok: false, reason: 'unexpected_row_shape' };
-    } else last = res;
-    if (attempt < 3) spawnSync('sleep', [String(attempt * 3)]);
-  }
-  return last;
-}
-// scope = { paths, circles, users }: objects whose name is one of the paths, or lives in one of the circles, or belongs to one of the users
-// (path segment 3). Every value is validated against a strict pattern before it is interpolated (they are UUIDs and server-built paths).
-function scopePred(col, s) {
-  const arr = (xs) => `array[${xs.map((x) => `'${x}'`).join(',')}]::text[]`;
-  const parts = [];
-  const paths = (s.paths ?? []).filter((p) => PATHR.test(p)); if (paths.length) parts.push(`${col} = any(${arr(paths)})`);
-  const circles = (s.circles ?? []).filter((c) => UUIDR.test(c)); if (circles.length) parts.push(`split_part(${col}, '/', 1) = any(${arr(circles)})`);
-  const users = (s.users ?? []).filter((c) => UUIDR.test(c)); if (users.length) parts.push(`split_part(${col}, '/', 3) = any(${arr(users)})`);
-  return parts.length ? `(${parts.join(' or ')})` : 'false';
+  const r = runDbQueryShared(ref, sql);
+  return r.ok ? { ok: true, row: r.rows[0] ?? null } : { ok: false, reason: r.reason };
 }
 function dbState(scope) {
   const sql = `select (select count(*) from storage.objects o where o.bucket_id = 'photos' and ${scopePred('o.name', scope)}) as objs,

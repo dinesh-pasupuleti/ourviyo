@@ -3,6 +3,7 @@
 Use `npx expo start` and Expo Go on the physical iPhone with **two accounts** where noted (a second phone, or sign out and in). Use only photos you are happy to share inside test circles. Record Pass/Fail and a short note per row; screenshots for failures. **Android is not covered here (deferred pre-beta gate).** Run the two owner scripts first (section 0), because the app depends on them being green.
 
 ## 0. Before you start (owner-run scripts, computer)
+0. **Diagnostic first (no key, creates nothing):** `node scripts/integration/db-preflight.mjs` must end with `RESULT: PASS`.
 1. `node --env-file=.env.local scripts/integration/storage-probe.mjs` (expect `UPLOAD-UNDER-INSERT-ONLY: WORKS`, 0 failed; the preflight must print "database verification query works").
 2. `node --env-file=.env.local scripts/integration/photos-e2e.mjs` (about 12 to 20 minutes; expect `PHOTOS-E2E: n passed, 0 failed`; SKIP lines are explained, not failures). It must include the account-deletion physical-removal checks.
 3. `node scripts/ops/usage-report.mjs` (no key; baseline for storage numbers).
