@@ -22,16 +22,16 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 | ID | Topic | Status |
 |---|---|---|
 | D1 | Time zone model | Approved |
-| D2 | Daily submissions | Approved |
+| D2 | Daily submissions | Approved; **strict time sections supersede flexible slots (2026-12-02)** |
 | D3 | Morning reveal | Approved |
-| D4 | Photo sources and captions | Approved (caption length is a Default) |
+| D4 | Photo sources and captions | Approved; caption 100 characters approved; **gallery photos must be captured in the active section (2026-12-02)** |
 | D5 | Retention and deletion | Approved |
 | D6 | Pre-reveal visibility | Approved |
 | D7 | Highlight viewing experience and adaptive collage | Approved (detailed layouts delegated to Phase 5) |
 | D8 | Circle rules | Approved |
 | D9 | Invitations | Approved (hardening details are Defaults) |
 | D10 | Authentication | Approved (email OTP, 6 digits, 10-minute expiry; 18+ by self-declaration approved 2026-12-01) |
-| D11 | Dynamic daily reminders | Approved |
+| D11 | Dynamic daily reminders | Approved; **per-section reminders, sections now restrict submissions (2026-12-02)** |
 | D12 | Distribution | Approved, subject to distribution requirements and owner approval |
 | D13 | Compliance | **Unresolved** |
 | D14 | Signed-URL TTL | **Unresolved** (300 s is a Default) |
@@ -52,11 +52,14 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 - A member joining after the freeze begins contributing on the next unfrozen date.
 - Members who never submit still count toward the frozen finalization deadline. A removed member's frozen window may stay in the schedule; access is revoked immediately for new requests.
 
-### D2 Daily submissions [Approved]
-- Local midnight is the deadline. A submission must be **committed before local midnight**. Late submissions are rejected with a clear, friendly message. There is no post-midnight grace period for MVP.
-- Photo limit per member per day is configurable to **1, 4 or 6** (default **4**). All members share the same limit for a given story date.
-- All submissions are optional. Capture times are flexible throughout the local day. Unused slots do not carry forward.
-- Members can retake, replace or remove photos before their deadline. (Deleting a contribution later is a privacy deletion under D5.)
+### D2 Daily submissions [Approved; **strict time sections supersede the flexible-slot rules, owner decision 2026-12-02**]
+- **Superseded (2026-12-02):** "capture times are flexible throughout the local day", "unused slots do not carry forward" as a free-slot count, and "retake, replace or remove photos before their deadline (local midnight)". They are replaced by the **strict section policy below**. Unchanged: the **photo limit** is configurable to **1, 4 or 6** (default **4**) and all members share the same limit for a given story date; all submissions are optional; there is no post-midnight grace period; deleting a contribution later is a privacy deletion under D5.
+- **Active submission day: the member's local 06:00 to local midnight.** **No submissions between local midnight and 06:00.**
+- The active period is divided into **N equal elapsed-time sections**, where **N is the frozen circle photo limit** for that story date (1, 4 or 6). Sections are half-open intervals `[start, end)` in server-authoritative time. For a normal 18-hour active period: N=1 is 06:00-24:00; N=4 is 06:00-10:30, 10:30-15:00, 15:00-19:30 and 19:30-24:00; N=6 is 06:00-09:00, 09:00-12:00, 12:00-15:00, 15:00-18:00, 18:00-21:00 and 21:00-24:00. On a day where a DST change falls inside the active period the sections are still equal in **elapsed** time (for example N=4 over 19 hours).
+- **Exactly one successful contribution per member, per circle, per section.** A pending submission reserves only its own section. **A missed section expires permanently:** no catch-up, borrowing, carry-over or early submission. A contribution can only be made while its own section is open.
+- **Replacement and removal are permitted only while the original section is still open;** a replacement inherits that section and cannot consume another. **Permanent privacy deletion (D5) stays available at any time** but can never reopen an expired section.
+- Section boundaries are **frozen with the member-day snapshot** (time zone, DST, travel and membership rules from D1 are unchanged). A member whose window opens late (a new circle, a join, a time-zone change) can use only the sections that are still open; earlier sections are simply missed. A shortened or empty window never reopens an expired section.
+- *Assumptions pending owner confirmation:* after removing a photo a member may submit again in the same still-open section (one live contribution at a time); a travel-truncated section is submittable from the moment the window opens.
 
 ### D3 Morning reveal [Approved]
 - Reveal at the next eligible **8 AM local time**. The 8 AM reveal time is fixed for MVP and is not configurable per circle (a core part of the strict hybrid model).
@@ -65,7 +68,7 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 
 ### D4 Photo sources and captions [Approved]
 - Camera capture and gallery selection are both supported. Optional short captions (plain text, at most 100 Unicode characters, counted the same way on client and server).
-- **Gallery photos must have been taken today (changed 2026-12-02, owner decision).** "Today" is the destination circle's applicable frozen member-day window and time-zone rules, not the device's calendar date. For each selected circle the photo's original capture time must fall inside that circle's window and not in the future. Photos that are old, in the future, or whose capture time is missing, invalid or ambiguous are **rejected, never clamped or re-dated**, with an explanation and an offer to use the camera. System-camera photos use the capture event time. Eligibility is evaluated independently per circle. This is best-effort eligibility validation, not proof of authenticity: client-reported timestamps and gallery metadata can be manipulated. No library scanning or invasive device access.
+- **Gallery photos must have been captured in the destination's ACTIVE SECTION (changed 2026-12-02, owner decisions; the earlier "taken today" rule is tightened by D2's strict sections).** For each selected circle the photo's original capture time must fall inside that circle's **currently open section** (frozen member-day snapshot, half-open interval) and not in the future; a photo taken in an earlier section of the day is **ineligible** for a later section. Photos that are old, in the future, or whose capture time is missing, invalid or ambiguous are **rejected, never clamped or re-dated**, with an explanation and an offer to use the camera. System-camera photos use the capture event time. Eligibility is evaluated independently per circle. This is best-effort eligibility validation, not proof of authenticity: client-reported timestamps and gallery metadata can be manipulated. No library scanning or invasive device access.
 - Client timestamps are never trusted for authorization or deadlines.
 - Strip sensitive EXIF and GPS metadata before storage. Original full-resolution images are not retained.
 
@@ -110,17 +113,17 @@ Adaptive collage and partial participation:
 - Email OTP. No phone OTP or social authentication for MVP.
 - **Approved 2026-12-01 (Phase 2):** six-digit code, 10-minute expiry, 60-second resend cooldown (operational default), one flow for sign-up and sign-in, no passwords. **Minimum age 18+ by self-declaration** (a required confirmation during onboarding, recorded server-side as a timestamp only; no date of birth is collected). Self-declaration is not a claim of legal compliance: D13 (privacy policy, terms, report and block, account-deletion UX, retention, store requirements) stays **Unresolved** and is a mandatory release gate. Time-zone changes after onboarding: **24-hour cooldown**. Identifiers: iOS bundle identifier and Android package `com.ourviyo.app`. Email delivery provider: Brevo, conditional on reliable delivery without buying a domain (see `docs/PHASE2_PLAN.md` and `docs/EMAIL_SETUP.md`).
 
-### D11 Dynamic daily reminders [Approved]
-- The local period **06:00 to 24:00** is divided into **N equal sections**, where N is the circle's photo limit for that story date. Each reminder is sent **30 minutes before its section ends**.
-- At reminder k, notify the member only if they have submitted **fewer than k** photos in that circle. Reminders stop when the member reaches the limit.
-- Sections are reminder intervals only. They never restrict when a member may capture or submit.
+### D11 Dynamic daily reminders [Approved; **section semantics superseded 2026-12-02**]
+- The local period **06:00 to 24:00** is divided into **N equal sections**, where N is the circle's photo limit for that story date. **One reminder opportunity per section, sent 30 minutes before that section closes.**
+- **Send only if that section has no successful contribution** (the old "fewer than k photos" rule is superseded). Suppress a stale reminder after a successful submission or after the section has expired. Each reminder has a **section-specific idempotency key** (`capture:<story>:<user>:<section>`) so a section can never produce a duplicate.
+- **Superseded:** "Sections are reminder intervals only. They never restrict when a member may capture or submit." Sections are now the **submission windows themselves** (D2); reminders follow the same frozen boundaries.
 - Respect notification permissions, preferences, quiet hours, and the frozen story-day configuration (time zone, DST, travel). A new limit takes effect with the story date it applies to.
 - Reminders across multiple circles are consolidated where practical. The 8 AM highlight-ready notification is separate.
 
 | Limit N | Reminder times (local) |
 |---|---|
 | 1 | 23:30 |
-| 4 | 10:00, 14:30, 19:00, 23:30 |
+| 4 | 10:00, 14:30, 19:00, 23:30 (30 minutes before each section closes) |
 | 6 | 08:30, 11:30, 14:30, 17:30, 20:30, 23:30 |
 
 ### D12 Distribution [Approved, subject to distribution requirements and owner approval]
