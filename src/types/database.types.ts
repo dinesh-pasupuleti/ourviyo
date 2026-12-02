@@ -16,6 +16,7 @@ export type Database = {
     Tables: {
       app_config: {
         Row: {
+          active_day_start: string
           caption_max_chars: number
           default_photo_limit: number
           id: boolean
@@ -34,6 +35,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          active_day_start?: string
           caption_max_chars?: number
           default_photo_limit?: number
           id?: boolean
@@ -51,6 +53,7 @@ export type Database = {
           transfer_request_ttl_days?: number
         }
         Update: {
+          active_day_start?: string
           caption_max_chars?: number
           default_photo_limit?: number
           id?: boolean
@@ -76,6 +79,7 @@ export type Database = {
           k: number
           send_at: string
           sent_at: string | null
+          skip_reason: string | null
           status: string
           story_id: string
           user_id: string
@@ -87,6 +91,7 @@ export type Database = {
           k: number
           send_at: string
           sent_at?: string | null
+          skip_reason?: string | null
           status?: string
           story_id: string
           user_id: string
@@ -97,6 +102,7 @@ export type Database = {
           k?: number
           send_at?: string
           sent_at?: string | null
+          skip_reason?: string | null
           status?: string
           story_id?: string
           user_id?: string
@@ -367,6 +373,7 @@ export type Database = {
           local_date: string
           replaces_post_id: string | null
           request_id: string
+          section: number | null
           slot: number | null
           status: string
           story_id: string
@@ -390,6 +397,7 @@ export type Database = {
           local_date: string
           replaces_post_id?: string | null
           request_id: string
+          section?: number | null
           slot?: number | null
           status: string
           story_id: string
@@ -412,6 +420,7 @@ export type Database = {
           local_date?: string
           replaces_post_id?: string | null
           request_id?: string
+          section?: number | null
           slot?: number | null
           status?: string
           story_id?: string
@@ -628,6 +637,7 @@ export type Database = {
       }
       member_day_windows: {
         Row: {
+          active_opens_at: string | null
           closes_at: string
           has_window: boolean
           opens_at: string
@@ -637,6 +647,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          active_opens_at?: string | null
           closes_at: string
           has_window: boolean
           opens_at: string
@@ -645,6 +656,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          active_opens_at?: string | null
           closes_at?: string
           has_window?: boolean
           opens_at?: string
@@ -1135,11 +1147,17 @@ export type Database = {
         Returns: {
           circle_id: string
           closes_at: string
+          current_section: number
           has_window: boolean
           local_date: string
+          next_section_starts_at: string
           opens_at: string
           photo_limit: number
           remaining: number
+          section_available: boolean
+          section_count: number
+          section_ends_at: string
+          section_starts_at: string
           used: number
         }[]
       }
@@ -1150,7 +1168,23 @@ export type Database = {
           expires_at: string
           local_date: string
           post_id: string
+          section: number
+          section_ends_at: string
           status: string
+        }[]
+      }
+      get_today_sections: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          circle_id: string
+          ends_at: string
+          local_date: string
+          post_id: string
+          post_status: string
+          section: number
+          section_count: number
+          starts_at: string
+          state: string
         }[]
       }
       leave_circle: { Args: { p_circle: string }; Returns: undefined }
@@ -1172,6 +1206,7 @@ export type Database = {
           height: number
           local_date: string
           post_id: string
+          section: number
           slot: number
           width: number
         }[]
