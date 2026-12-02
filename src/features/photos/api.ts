@@ -1,9 +1,10 @@
+import { getEnv } from '@/lib/env';
 import { getSupabase } from '@/lib/supabase';
 
 import type { Result } from '../auth/api';
 import { mapAuthError, type AuthFailure } from '../auth/errors.ts';
 import { classifyRpcError, classifyUploadError } from './rpc-errors.ts';
-import { parseSigned, type SignedBatch, type Variant } from './signed-url-cache.ts';
+import { httpsHostOf, parseSigned, type SignedBatch, type Variant } from './signed-url-cache.ts';
 import { infoForCode } from './submission-errors.ts';
 import type { ApiFailure, BeginResult, CommitResult, StateResult, UploadResult } from './submission-machine.ts';
 import type { CaptureParams } from './submission-runner.ts';
@@ -150,7 +151,8 @@ export async function signImages(postIds: string[], variant: Variant): Promise<{
       if (status === 413 || status === 400) return calm("We couldn't load those photos.", 60_000);
       return calm("We couldn't load your photos. Please try again.", 30_000);
     }
-    const parsed = parseSigned(data);
+    const env = getEnv();
+    const parsed = parseSigned(data, env.ok ? httpsHostOf(env.url) : null);
     return parsed ? { ok: true, value: parsed } : calm("We couldn't load your photos. Please try again.", 30_000);
   } catch {
     return calm("You're offline, or Ourviyo can't be reached. Check your connection and try again.", 15_000);

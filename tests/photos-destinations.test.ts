@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildDestinationRows, dayLabel, summarizeToday, todaysPhotos } from '../src/features/photos/destinations.ts';
+import { buildDestinationRows, dayLabel, needsReplaceConfirmation, replaceConfirmation, summarizeToday, todaysPhotos } from '../src/features/photos/destinations.ts';
 import { localDateIn, timeOfDay } from '../src/features/photos/eligibility.ts';
-import { parseSigned } from '../src/features/photos/signed-url-cache.ts';
+import { httpsHostOf, parseSigned } from '../src/features/photos/signed-url-cache.ts';
 import type { Contribution, SubmissionOption } from '../src/features/photos/types.ts';
 
 const now = Date.parse('2026-12-01T15:00:00Z');
@@ -80,9 +80,26 @@ test('day labels and time of day', () => {
   assert.equal(localDateIn(0, 'Not/AZone'), null);
 });
 
-test('sign-images responses are validated at the boundary', () => {
-  assert.deepEqual(parseSigned({ urls: { a: 'https://h/x?t=1' }, expires_in: 300 }), { urls: { a: 'https://h/x?t=1' }, ttlMs: 300_000 });
-  assert.deepEqual(parseSigned({ urls: { a: 'http://h/x', b: 5, c: 'javascript:alert(1)' } }), { urls: {}, ttlMs: 300_000 });
-  assert.deepEqual(parseSigned({ urls: {}, expires_in: 999_999 }), { urls: {}, ttlMs: 300_000 });
-  for (const bad of [null, 'x', [], { urls: [] }, { urls: null }, {}]) assert.equal(parseSigned(bad), null);
+test('sign-images responses: https, backend host only, ttl clamped to 300 s', () => {
+  const H = 'abc.example.co';
+  assert.deepEqual(parseSigned({ urls: { a: `https://${H}/x?t=1` }, expires_in: 300 }, H), { urls: { a: `https://${H}/x?t=1` }, ttlMs: 300_000 });
+  assert.deepEqual(parseSigned({ urls: { a: `https://${H.toUpperCase()}/x` } }, H)?.urls, { a: `https://${H.toUpperCase()}/x` });
+  const bad = { a: `http://${H}/x`, b: 5, c: 'javascript:alert(1)', d: 'https://evil.example/x', e: `https://${H}.evil.example/x`, f: `https://user@${H}/x`, g: `https://evil.example/${H}` };
+  assert.deepEqual(parseSigned({ urls: bad }, H)?.urls, {});
+  assert.deepEqual(parseSigned({ urls: { a: `https://${H}/x` } }, null)?.urls, {}); // unknown backend host: fail closed
+  assert.equal(parseSigned({ urls: {}, expires_in: 999_999 }, H)?.ttlMs, 300_000);
+  assert.equal(parseSigned({ urls: {}, expires_in: 60 }, H)?.ttlMs, 60_000);
+  for (const b of [null, 'x', [], { urls: [] }, { urls: null }, {}]) assert.equal(parseSigned(b, H), null);
+  assert.equal(httpsHostOf('https://Abc.example.co:443/p'), 'abc.example.co');
+  assert.equal(httpsHostOf('http://abc.example.co'), null);
+});
+
+test('replace confirmation: needed for any replacing row, names the circles, destructive', () => {
+  assert.equal(needsReplaceConfirmation([{ replacePostId: null }]), false);
+  assert.equal(replaceConfirmation([{ name: 'A', replacePostId: null }]), null);
+  assert.equal(needsReplaceConfirmation([{ replacePostId: null }, { replacePostId: 'p' }]), true);
+  const c = replaceConfirmation([{ name: 'Family', replacePostId: 'p' }, { name: 'Work', replacePostId: 'q' }, { name: 'Other', replacePostId: null }]);
+  assert.ok(c && c.destructive === true);
+  assert.match(c.message, /Family and Work/);
+  assert.ok(!c.message.includes('Other'));
 });

@@ -151,8 +151,8 @@ test('lost commit response, then expired: a fresh request id only after reconcil
   assert.equal(stale.state, dead.state);
 });
 
-test('client clock says pending is expired: starts fresh; deleted row too', () => {
-  for (const row of [{ postId: 'p', status: 'pending', expiresAtMs: 500 }, { postId: 'p', status: 'deleted', expiresAtMs: null }]) {
+test('client clock says pending is expired: starts fresh', () => {
+  for (const row of [{ postId: 'p', status: 'pending', expiresAtMs: 500 }]) {
     let lost = 0;
     const { log } = run(createSubmission([dest('a')], null), send('a'), { commit: () => (lost++ === 0 ? { ok: false, kind: 'ambiguous' } : { ok: true, status: 'ready' }), reconcile: () => ({ ok: true, row }) });
     assert.equal(log.filter((e) => e.type === 'begin').length, 2);
@@ -259,7 +259,7 @@ test('capture-time rejections are final and point to the camera', () => {
 });
 
 test('expired pending, idempotency conflict and not_pending restart with a new request id on retry', () => {
-  for (const code of ['pending_expired', 'idempotency_conflict', 'not_pending']) {
+  for (const code of ['pending_expired', 'idempotency_conflict']) {
     const { state } = run(createSubmission([dest('a')], null), send('a'), { commit: () => ({ ok: false, kind: 'server', code }) });
     assert.equal(state.circles.a.phase, 'failed');
     const r = reduce(state, { type: 'retry', circleId: 'a', freshRequestId: 'NEW' });
@@ -321,4 +321,44 @@ test('every code raised by the capture-eligibility migration is in the table', (
   const raised = new Set([...sql.matchAll(/raise exception '([a-z_]+)'/g)].map((m) => m[1]));
   assert.ok(raised.size > 10);
   for (const code of raised) assert.ok((SERVER_ERROR_CODES as string[]).includes(code), `missing ${code}`);
+});
+
+test('L6: a removed or deleted post is final and is never restarted under a new request id', () => {
+  for (const status of ['deleted', 'removed']) {
+    let lost = 0;
+    const r = run(createSubmission([dest('a')], null), send('a'), { commit: () => (lost++ === 0 ? { ok: false, kind: 'ambiguous' } : { ok: true, status: 'ready' }), reconcile: () => ({ ok: true, row: { postId: 'p', status, expiresAtMs: null } }) });
+    assert.equal(r.log.filter((e) => e.type === 'begin').length, 1, status);
+    assert.equal(r.state.circles.a.phase, 'failed');
+    assert.equal(r.state.circles.a.failure?.kind, 'removed');
+    assert.equal(r.state.circles.a.requestId, 'req-a');
+    assert.equal(reduce(r.state, { type: 'retry', circleId: 'a', freshRequestId: 'x' }).state, r.state);
+    const b = run(createSubmission([dest('a')], null), send('a'), { begin: (e) => ({ ok: true, post: post(e.circleId, status) }) });
+    assert.equal(b.state.circles.a.failure?.kind, 'removed');
+  }
+  const np = run(createSubmission([dest('a')], null), send('a'), { commit: () => ({ ok: false, kind: 'server', code: 'not_pending' }) });
+  assert.equal(np.state.circles.a.failure?.retryable, false);
+  assert.equal(reduce(np.state, { type: 'retry', circleId: 'a', freshRequestId: 'x' }).state, np.state);
+});
+
+test('M1: files are kept while replacement is offered; files_released is a final start-over, not a network failure', () => {
+  const full = run(createSubmission([dest('a', 'A', { canReplace: true })], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'daily_limit_reached' }) });
+  assert.equal(full.state.circles.a.failure?.offerReplace, true);
+  assert.equal(canReleaseFiles(full.state), false);
+  const released = reduce(full.state, { type: 'files_released', circleId: 'a' }).state;
+  assert.equal(released.circles.a.failure?.kind, 'start_over');
+  assert.equal(released.circles.a.failure?.retryable, false);
+  assert.equal(reduce(released, { type: 'retry', circleId: 'a', freshRequestId: 'x' }).state, released);
+  assert.equal(reduce(released, { type: 'choose_replace', circleId: 'a', replacePostId: 'p', freshRequestId: 'x' }).state, released);
+  assert.equal(canReleaseFiles(released), true);
+});
+
+test('give_up records an unconfirmed outcome and the summary never says nothing was sent', () => {
+  let s = createSubmission([dest('a', 'Family'), dest('b', 'Friends')], null);
+  s = run(s, send('a'), {}).state;
+  s = reduce(s, { type: 'give_up', circleId: 'b' }).state;
+  assert.equal(s.circles.b.failure?.code, 'may_have_sent');
+  const sum = summarize(s);
+  assert.deepEqual(sum.unconfirmed, ['Friends']);
+  assert.match(sum.text, /may still have been sent, check My photos/);
+  assert.ok(!/Nothing was shared/.test(sum.text));
 });

@@ -22,22 +22,23 @@ test('dispose deletes tracked app-owned files and is idempotent', () => {
   assert.equal(t.trackedCount(), 0);
 });
 
-test('the original library photo is never deleted, even outside the cache or when also registered as app-owned', () => {
+test('L1: the picker cache copy of a library pick is deleted; the original and any uri outside the cache never are', () => {
   const fs = fakeFs();
   const t = createTempFiles(fs.api, () => 0);
   const g = t.group();
   const original = 'file:///var/mobile/Media/DCIM/IMG_0001.HEIC';
-  const libraryCopy = `${CACHE}ImagePicker/copy.jpeg`;
-  fs.files.set(original, 0);
-  fs.files.set(libraryCopy, 0);
+  const pickerCopy = `${CACHE}ImagePicker/copy.jpeg`;
+  const otherCache = `${CACHE}Other/keep.jpeg`;
+  for (const u of [original, pickerCopy, otherCache]) fs.files.set(u, 0);
   trackPickedPhoto(g, photo('library', original));
-  trackPickedPhoto(g, photo('library', libraryCopy));
-  g.add(libraryCopy, 'app'); // mistaken double registration cannot override the user-owned mark
-  g.add(original, 'app'); // outside the cache: still refused
+  trackPickedPhoto(g, photo('library', pickerCopy));
+  trackPickedPhoto(g, photo('library', otherCache)); // inside the cache but not the picker directory: treated as the user's
+  g.add(original, 'app'); // mistaken registration outside the cache is still refused
   g.dispose();
+  assert.ok(!fs.files.has(pickerCopy));
   assert.ok(fs.files.has(original));
-  assert.ok(fs.files.has(libraryCopy));
-  assert.deepEqual(fs.removed, []);
+  assert.ok(fs.files.has(otherCache));
+  assert.deepEqual(fs.removed, [pickerCopy]);
 });
 
 test('the camera capture copy is app-owned and deleted on dispose', () => {

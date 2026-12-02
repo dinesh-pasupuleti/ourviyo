@@ -1,4 +1,4 @@
-import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
+import { usePreventRemove, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, View } from 'react-native';
 
@@ -16,7 +16,8 @@ import { useTheme } from '@/hooks/use-theme';
 import { PhotoImage } from '../components/photo-image';
 import { chooseFromLibrary, recoverPendingPhoto, takePhoto, trackPickedPhoto, type CaptureOutcome, type PickedPhoto } from '../capture.ts';
 import { expoPickerPort } from '../capture-expo.ts';
-import { buildDestinationRows, type DestinationRow } from '../destinations.ts';
+import { confirmAction } from '../../circles/confirmations.ts';
+import { buildDestinationRows, needsReplaceConfirmation, replaceConfirmation, type DestinationRow } from '../destinations.ts';
 import { useMyCircles, useMyContributions, useSubmissionOptions, useViewerTimeZone } from '../hooks.ts';
 import { CAPTION_MAX_CHARS, captionError, captionLength, normalizeCaption } from '../lean-profile.ts';
 import type { ProcessedPhoto } from '../processing.ts';
@@ -29,20 +30,20 @@ type Step = 'choose' | 'preview' | 'destinations' | 'progress';
 type Processing = { status: 'idle' } | { status: 'working' } | { status: 'ready' } | { status: 'failed'; message: string };
 type Notice = { kind: 'error' | 'info'; text: string; settings: boolean };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const one = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
-
 /**
  * One route, four steps: choose -> preview (caption) -> destinations -> progress. The photo is processed once while the
  * user types. Nothing is preselected. When opened from My photos with a replacement target, only that circle is offered.
  */
 export function AddPhotoScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ circleId?: string; replacePostId?: string }>();
-  const circleParam = one(params.circleId);
-  const replaceParam = one(params.replacePostId);
-  const lock = circleParam && replaceParam && UUID.test(circleParam) && UUID.test(replaceParam) ? { circleId: circleParam, replacePostId: replaceParam } : null;
-  const { send } = usePhotos();
+  const { send, replaceIntent } = usePhotos();
+  // A replacement target comes ONLY from in-app navigation (a one-time intent held in the provider), never from the URL.
+  const [lock, setLock] = useState<{ circleId: string; replacePostId: string } | null>(null);
+  useEffect(() => {
+    const intent = replaceIntent.take();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (intent) setLock({ circleId: intent.circleId, replacePostId: intent.postId });
+  }, [replaceIntent]);
 
   const [step, setStep] = useState<Step>('choose');
   const [picked, setPicked] = useState<PickedPhoto | null>(null);
@@ -128,9 +129,9 @@ export function AddPhotoScreen() {
 
   const inFlight = send.state ? isInFlight(send.state) : false;
   usePreventRemove(inFlight, ({ repeat }) => {
-    Alert.alert('Stop sending?', 'Your photo is still being sent. If you leave now, circles that are not finished will not receive it.', [
+    Alert.alert('Leave while sending?', 'Circles that already confirmed have your photo. A circle that is still finishing may still receive it, so check My photos afterwards. Circles that have not started will not get it.', [
       { text: 'Keep sending', style: 'cancel' },
-      { text: 'Stop and leave', style: 'destructive', onPress: () => { send.reset(); repeat(); } },
+      { text: 'Leave', style: 'destructive', onPress: () => { send.reset(); repeat(); } },
     ]);
   });
 
@@ -152,6 +153,11 @@ export function AddPhotoScreen() {
   };
 
   const startSend = (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>) => {
+    const confirmation = needsReplaceConfirmation(rows) ? replaceConfirmation(rows) : null;
+    if (confirmation) confirmAction(confirmation, () => doSend(rows, canReplaceIn)); // nothing is sent until the user agrees
+    else doSend(rows, canReplaceIn);
+  };
+  const doSend = (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>) => {
     const photo = processed.current;
     if (!photo || !picked) return;
     processed.current = null; // the runner owns the processed photo from here
@@ -212,6 +218,7 @@ function PreviewStep(props: { picked: PickedPhoto; processing: Processing; capti
         textAlignVertical="top"
         error={error}
         helper={`${count} of ${CAPTION_MAX_CHARS} characters`}
+        maxLength={400} // UTF-16 units; the 100 code-point rule still decides validity
         style={styles.caption}
       />
       <Button label="Choose circles" size="lg" disabled={processing.status !== 'ready' || error !== null} onPress={props.onNext} />
@@ -307,7 +314,7 @@ function ProgressStep({ onDone, onStartOver }: { onDone: () => void; onStartOver
             <ThemedText type="bodyStrong">{c.circleName}</ThemedText>
             <ThemedText themeColor={c.phase === 'failed' ? 'danger' : c.phase === 'done' ? 'success' : 'textSecondary'}>{c.phase === 'done' ? '✓ Sent' : c.phase === 'failed' ? `Couldn't send: ${circleStatusText(c)}` : circleStatusText(c)}</ThemedText>
             {f?.retryable ? <Button label="Retry" size="sm" variant="secondary" onPress={() => send.retry(id)} /> : null}
-            {target ? <Button label="Replace my latest photo here" size="sm" variant="secondary" onPress={() => send.chooseReplace(id, target)} /> : null}
+            {target ? <Button label="Replace my latest photo here" size="sm" variant="secondary" onPress={() => { const c2 = replaceConfirmation([{ name: c.circleName, replacePostId: target }]); if (c2) confirmAction(c2, () => send.chooseReplace(id, target)); }} /> : null}
           </Card>
         );
       })}

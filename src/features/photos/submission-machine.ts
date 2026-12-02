@@ -71,7 +71,11 @@ export type Event =
   | { type: 'state_result'; circleId: string; requestId: string; result: StateResult; nowMs: number; freshRequestId: string }
   | { type: 'retry'; circleId: string; freshRequestId: string }
   | { type: 'choose_replace'; circleId: string; replacePostId: string; freshRequestId: string }
-  | { type: 'abandon'; circleId: string };
+  | { type: 'abandon'; circleId: string }
+  /** Leaving while a call's outcome is unknown: final, and never claims the photo was not sent. */
+  | { type: 'give_up'; circleId: string }
+  /** The processed photo was already released from memory, so nothing can be uploaded for this circle any more. */
+  | { type: 'files_released'; circleId: string };
 
 export type Effect =
   | { type: 'begin'; circleId: string; requestId: string; replacePostId: string | null }
@@ -120,8 +124,8 @@ function makeFailure(code: string, stage: Stage, c: CircleSubmission): Failure {
     resetUploads: info.resetUploads ?? false,
   };
 }
-const local = (kind: FailureKind, message: string, resume: Resume, retryable = true): Failure => ({
-  code: kind, kind, message, retryable, restart: false, offerCamera: false, offerReplace: false, resume, resetUploads: false,
+const local = (kind: FailureKind, message: string, resume: Resume, retryable = true, code: string = kind): Failure => ({
+  code, kind, message, retryable, restart: false, offerCamera: false, offerReplace: false, resume, resetUploads: false,
 });
 
 const FAILURE_TEXT = {
@@ -130,6 +134,9 @@ const FAILURE_TEXT = {
   upload_rejected: "This photo couldn't be uploaded. Try another one.",
   unknown_outcome: "We couldn't confirm whether this photo was sent. Tap retry to check; it will not be sent twice.",
   abandoned: 'You chose not to send this photo to this circle.',
+  may_have_sent: "We couldn't confirm this one before you left. It may still have been sent: check My photos.",
+  start_over: 'This photo is no longer kept on your phone, so it cannot be sent from here. Please start again from the beginning.',
+  removed: "This photo was removed or deleted, so it wasn't sent again. Add the photo again from the start if you want to send it.",
   bad_response: 'Ourviyo sent back something unexpected. Please try again.',
 } as const;
 
@@ -178,6 +185,14 @@ export function reduce(s: SubmissionState, e: Event): Step {
       if (c.phase === 'done') return unchanged(s);
       return withCircle(s, { ...c, phase: 'failed', reconcile: null, failure: local('abandoned', FAILURE_TEXT.abandoned, 'begin', false) }, []);
 
+    case 'give_up':
+      if (c.phase === 'done') return unchanged(s);
+      return withCircle(s, { ...c, phase: 'failed', reconcile: null, failure: local('unknown_outcome', FAILURE_TEXT.may_have_sent, 'reconcile', false, 'may_have_sent') }, []);
+
+    case 'files_released':
+      if (c.phase === 'done') return unchanged(s);
+      return withCircle(s, { ...c, phase: 'failed', reconcile: null, failure: local('start_over', FAILURE_TEXT.start_over, 'begin', false) }, []);
+
     case 'begin_result': {
       if (e.requestId !== c.requestId || c.phase !== 'begun') return unchanged(s);
       const r = e.result;
@@ -186,6 +201,7 @@ export function reduce(s: SubmissionState, e: Event): Step {
         return failed(s, c, makeFailure(r.code, 'begin', c));
       }
       if (r.post.status === 'ready') return done(s, c); // the server already committed this exact request
+      if (r.post.status === 'deleted' || r.post.status === 'removed') return failed(s, c, local('removed', FAILURE_TEXT.removed, 'begin', false));
       if (r.post.status !== 'pending') return failed(s, c, makeFailure('pending_expired', 'begin', c));
       return proceed(s, { ...c, post: r.post });
     }
@@ -234,7 +250,9 @@ export function reduce(s: SubmissionState, e: Event): Step {
         // Resume the same request. After an ambiguous begin the paths are unknown, so begin again (idempotent).
         return from === 'begin' ? withCircle(s, { ...c, phase: 'begun', reconcile: null }, [beginEffect(c)]) : proceed(s, c);
       }
-      // expired, deleted, or no row: the old request is dead, only now start a fresh attempt with a NEW request id
+      // a post the user removed or deleted is FINAL: never resubmit it under a new request id
+      if (row && (row.status === 'deleted' || row.status === 'removed')) return failed(s, c, local('removed', FAILURE_TEXT.removed, 'begin', false));
+      // expired or no row: the old request is dead, only now start a fresh attempt with a NEW request id
       return startFresh(s, c, e.freshRequestId);
     }
 
@@ -258,17 +276,19 @@ export function reduce(s: SubmissionState, e: Event): Step {
 
 export const isSettled = (s: SubmissionState): boolean => s.order.every((id) => s.circles[id].phase === 'done' || s.circles[id].phase === 'failed');
 export const isInFlight = (s: SubmissionState): boolean => s.order.some((id) => !['idle', 'done', 'failed'].includes(s.circles[id].phase));
-/** Temp files may be deleted once nothing can still be retried: all done, or the remaining failures are final. */
+/** Temp files may be deleted once nothing can still be retried or replaced: all done, or the remaining failures are final and offer no replacement. */
 export const canReleaseFiles = (s: SubmissionState): boolean =>
   s.order.every((id) => {
     const c = s.circles[id];
-    return c.phase === 'done' || (c.phase === 'failed' && !(c.failure?.retryable ?? false));
+    return c.phase === 'done' || (c.phase === 'failed' && !(c.failure?.retryable ?? false) && !(c.failure?.offerReplace ?? false));
   });
 
 export type Summary = {
   outcome: 'in_progress' | 'all_sent' | 'partial' | 'none';
   sent: string[];
   failed: string[];
+  /** Circles whose outcome could not be confirmed before the user left (the photo may still have been sent). */
+  unconfirmed: string[];
   text: string;
 };
 
@@ -279,12 +299,18 @@ function names(list: readonly string[]): string {
 
 /** Plain-language result across circles. Never reports success for a circle that is not `done`. */
 export function summarize(s: SubmissionState): Summary {
-  const sent = s.order.filter((id) => s.circles[id].phase === 'done').map((id) => s.circles[id].circleName);
-  const bad = s.order.filter((id) => s.circles[id].phase === 'failed').map((id) => s.circles[id].circleName);
-  if (!isSettled(s)) return { outcome: 'in_progress', sent, failed: bad, text: 'Sending your photo...' };
-  if (bad.length === 0) return { outcome: 'all_sent', sent, failed: bad, text: `Sent to ${names(sent)}.` };
-  if (sent.length === 0) return { outcome: 'none', sent, failed: bad, text: `Couldn't send to ${names(bad)}. Nothing was shared.` };
-  return { outcome: 'partial', sent, failed: bad, text: `Sent to ${names(sent)}. Couldn't send to ${names(bad)}.` };
+  const phase = (id: string) => s.circles[id];
+  const sent = s.order.filter((id) => phase(id).phase === 'done').map((id) => phase(id).circleName);
+  const unconfirmed = s.order.filter((id) => phase(id).phase === 'failed' && phase(id).failure?.code === 'may_have_sent').map((id) => phase(id).circleName);
+  const bad = s.order.filter((id) => phase(id).phase === 'failed' && phase(id).failure?.code !== 'may_have_sent').map((id) => phase(id).circleName);
+  const extra = unconfirmed.length ? ` We couldn't confirm ${names(unconfirmed)}: it may still have been sent, check My photos.` : '';
+  if (!isSettled(s)) return { outcome: 'in_progress', sent, failed: bad, unconfirmed, text: 'Sending your photo...' };
+  if (bad.length === 0 && unconfirmed.length === 0) return { outcome: 'all_sent', sent, failed: bad, unconfirmed, text: `Sent to ${names(sent)}.` };
+  if (sent.length === 0 && unconfirmed.length === 0) return { outcome: 'none', sent, failed: bad, unconfirmed, text: `Couldn't send to ${names(bad)}. Nothing was shared.` };
+  if (sent.length === 0 && bad.length === 0) return { outcome: 'partial', sent, failed: bad, unconfirmed, text: extra.trim() };
+  const head = sent.length ? `Sent to ${names(sent)}.` : '';
+  const fail = bad.length ? ` Couldn't send to ${names(bad)}.` : '';
+  return { outcome: 'partial', sent, failed: bad, unconfirmed, text: `${head}${fail}${extra}`.trim() };
 }
 
 /** Short per-circle status line for a progress row. */

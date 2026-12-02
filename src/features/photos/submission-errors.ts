@@ -20,7 +20,9 @@ export type FailureKind =
   | 'upload_denied'
   | 'upload_rejected'
   | 'unknown_outcome'
-  | 'abandoned';
+  | 'abandoned'
+  | 'start_over'
+  | 'removed';
 
 export type Stage = 'begin' | 'upload' | 'commit' | 'reconcile';
 export type Resume = 'begin' | 'upload' | 'commit' | 'reconcile';
@@ -63,7 +65,7 @@ export const SERVER_ERROR_TABLE = {
   not_onboarded: { kind: 'invalid', message: 'Finish setting up your profile first.', retryable: false },
   // pending post lifecycle
   pending_expired: { kind: 'expired', message: 'This upload took too long. Tap retry to start it again.', retryable: true, restart: true },
-  not_pending: { kind: 'expired', message: 'This upload is no longer waiting to be completed. Tap retry to start it again.', retryable: true, restart: true },
+  not_pending: { kind: 'removed', message: "This photo is no longer waiting to be sent. If you removed or deleted it, it stays removed. Add the photo again from the start if you want to send it.", retryable: false },
   objects_missing: { kind: 'server', message: "Your photo didn't finish uploading. Tap retry to upload it again.", retryable: true, resetUploads: true, resume: 'upload' },
   idempotency_conflict: { kind: 'conflict', message: 'This send got mixed up with an earlier attempt. Tap retry to start it again.', retryable: true, restart: true },
   already_committed: { kind: 'already_sent', message: 'A photo was already sent for this request.', retryable: false },

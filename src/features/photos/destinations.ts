@@ -87,3 +87,24 @@ export function dayLabel(localDate: string, todayLocalDate: string | null): stri
   const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
   return `${names[new Date(t).getUTCDay()]} ${Number(m[2])}/${Number(m[3])}/${m[1]}`;
 }
+
+export type Confirmation = { title: string; message: string; confirmLabel: string; destructive: true };
+
+/** True when sending would replace (and so delete) an existing photo in at least one chosen circle. */
+export const needsReplaceConfirmation = (rows: readonly { replacePostId: string | null }[]): boolean => rows.some((r) => r.replacePostId !== null);
+
+function joinNames(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** Calm wording naming the circles; null when nothing would be replaced. Shown through confirmAction before anything is sent. */
+export function replaceConfirmation(rows: readonly { name: string; replacePostId: string | null }[]): Confirmation | null {
+  const names = rows.filter((r) => r.replacePostId !== null).map((r) => r.name);
+  if (names.length === 0) return null;
+  return {
+    title: 'Replace a photo?',
+    message: `This replaces a photo you already added in ${joinNames(names)}. Once the new photo is sent, the old one is deleted from ${names.length === 1 ? 'that circle' : 'those circles'}. Your other circles are not affected.`,
+    confirmLabel: 'Replace photo',
+    destructive: true,
+  };
+}

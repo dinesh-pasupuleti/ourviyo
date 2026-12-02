@@ -4,6 +4,8 @@ import { AppState } from 'react-native';
 
 import { beginSubmission, commitSubmission, getSubmissionState, signImages, uploadVariant } from './api.ts';
 import type { ProcessedPhoto } from './processing.ts';
+import { createReplaceIntentStore, type ReplaceIntentStore } from './replace-intent.ts';
+import { endPhotoSession } from './session-cleanup.ts';
 import { createUrlCache, type UrlCache } from './signed-url-cache.ts';
 import type { Destination, SubmissionState } from './submission-machine.ts';
 import { createRunner, type CaptureParams, type Runner } from './submission-runner.ts';
@@ -23,10 +25,10 @@ export type SendSession = {
   retry(circleId: string): void;
   chooseReplace(circleId: string, replacePostId: string): void;
   abandon(circleId: string): void;
-  /** Cancels unfinished work and forgets the session. */
+  /** Leaves the send: unfinished circles stop; one whose commit is in flight keeps confirming in the background (bounded). */
   reset(): void;
 };
-type PhotosContextValue = { urls: UrlCache; send: SendSession; changeToken: number };
+type PhotosContextValue = { urls: UrlCache; send: SendSession; changeToken: number; replaceIntent: ReplaceIntentStore };
 const PhotosContext = createContext<PhotosContextValue | null>(null);
 
 export function usePhotos(): PhotosContextValue {
@@ -45,6 +47,7 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       },
     }),
   );
+  const [replaceIntent] = useState<ReplaceIntentStore>(() => createReplaceIntentStore());
   const runnerRef = useRef<Runner | null>(null);
   const [state, setState] = useState<SubmissionState | null>(null);
   const [changeToken, setChangeToken] = useState(0);
@@ -57,17 +60,21 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       sub.remove();
-      runnerRef.current?.cancel();
+      const runner = runnerRef.current;
       runnerRef.current = null;
-      urls.clear();
-      void Image.clearMemoryCache();
-      clearAllTempFiles();
+      endPhotoSession({
+        cancelSend: () => runner?.cancel('now'),
+        clearUrls: () => urls.clear(),
+        clearImageMemory: () => void Image.clearMemoryCache(),
+        clearTempFiles: () => void clearAllTempFiles(),
+        clearReplaceIntent: () => replaceIntent.clear(),
+      });
     };
-  }, [urls]);
+  }, [urls, replaceIntent]);
 
   const start = useCallback<SendSession['start']>((photo, capture, destinations, caption) => {
     runnerRef.current?.cancel();
-    const runner = createRunner(
+    const runner: Runner = createRunner(
       photo,
       capture,
       destinations.map((d) => ({ ...d, requestId: newRequestId() })), // a NEW request id per destination circle
@@ -78,7 +85,8 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
         now: Date.now,
         concurrency: 2,
         onChange: (s) => {
-          setState(s);
+          if (runnerRef.current === runner) setState(s); // a runner that was left keeps confirming quietly
+
           if (s.order.some((id) => s.circles[id].phase === 'done')) setChangeToken((n) => n + 1); // options and lists are stale now
         },
       },
@@ -105,6 +113,6 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
     [state, start],
   );
 
-  const value = useMemo(() => ({ urls, send, changeToken }), [urls, send, changeToken]);
+  const value = useMemo(() => ({ urls, send, changeToken, replaceIntent }), [urls, send, changeToken, replaceIntent]);
   return <PhotosContext.Provider value={value}>{children}</PhotosContext.Provider>;
 }

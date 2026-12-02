@@ -76,7 +76,7 @@ export function createUrlCache(deps: UrlCacheDeps): UrlCache {
         }
         for (const id of batch) {
           const url = res.value.urls[id];
-          if (typeof url === 'string' && url !== '') entries.set(key(id, v), { url, staleAt: at + res.value.ttlMs - REFRESH_MARGIN_MS });
+          if (typeof url === 'string' && url !== '') entries.set(key(id, v), { url, staleAt: at + Math.min(res.value.ttlMs, MAX_TTL_MS) - REFRESH_MARGIN_MS });
           else blockedUntil.set(key(id, v), at + 30_000); // not authorized or gone: do not hammer the function
         }
         notify();
@@ -98,16 +98,28 @@ export function createUrlCache(deps: UrlCacheDeps): UrlCache {
   };
 }
 
-/** Validates the sign-images response at the boundary (https URLs only; lifetime from the server, bounded). */
-export function parseSigned(data: unknown): SignedBatch | null {
+export const MAX_TTL_MS = 300_000;
+
+/** Host of an https URL (no credentials), lower-cased, or null. Avoids the URL class, whose accessors are limited in React Native. */
+export function httpsHostOf(url: string): string | null {
+  const m = /^https:\/\/([a-z0-9.-]+)(?::\d+)?(?:[/?#]|$)/i.exec(url);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/**
+ * Validates the sign-images response at the boundary: every URL must be https AND on the backend host (`allowedHost`, taken
+ * from the app's own configuration; null rejects everything), and the cache lifetime never exceeds the server's 300 s.
+ */
+export function parseSigned(data: unknown, allowedHost: string | null): SignedBatch | null {
   if (typeof data !== 'object' || data === null) return null;
   const urls: unknown = Reflect.get(data, 'urls');
   if (typeof urls !== 'object' || urls === null || Array.isArray(urls)) return null;
+  const host = allowedHost ? allowedHost.toLowerCase() : null;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(urls)) {
-    if (typeof v === 'string' && /^https:\/\//.test(v)) out[k] = v;
+    if (typeof v === 'string' && host !== null && httpsHostOf(v) === host) out[k] = v;
   }
   const exp: unknown = Reflect.get(data, 'expires_in');
-  const ttl = typeof exp === 'number' && exp > 0 && exp <= 3600 ? exp * 1000 : 300_000;
+  const ttl = typeof exp === 'number' && exp > 0 ? Math.min(exp * 1000, MAX_TTL_MS) : MAX_TTL_MS;
   return { urls: out, ttlMs: ttl };
 }

@@ -19,12 +19,14 @@ import { deleteContribution, removeSubmission } from '../api.ts';
 import { dayLabel } from '../destinations.ts';
 import { localDateIn, timeOfDay } from '../eligibility.ts';
 import { useMyContributions, useSignedUrls, useViewerTimeZone } from '../hooks.ts';
+import { usePhotos } from '../provider.tsx';
 import type { Contribution } from '../types.ts';
 
 /** My own photos only: every day, every circle, newest first. Other members' content is never requested or shown. */
 export function MyPhotosScreen() {
   const router = useRouter();
   const tz = useViewerTimeZone();
+  const { replaceIntent } = usePhotos();
   const { state, reload, loadMore } = useMyContributions();
   const [open, setOpen] = useState<Contribution | null>(null);
   const [notice, setNotice] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
@@ -65,7 +67,15 @@ export function MyPhotosScreen() {
         busy={busy}
         notice={notice}
         onClose={() => { setOpen(null); setNotice(null); }}
-        onReplace={() => router.push({ pathname: '/add-photo', params: { circleId: open.circleId, replacePostId: open.postId } })}
+        onReplace={() =>
+          confirmAction(
+            { title: 'Replace this photo?', message: `You will choose a new photo. Once it is sent, this photo is deleted from ${open.circleName}. Your other circles are not affected.`, confirmLabel: 'Choose a new photo', destructive: true },
+            () => {
+              replaceIntent.set({ circleId: open.circleId, postId: open.postId }); // in-app only, never a URL parameter
+              router.push('/add-photo');
+            },
+          )
+        }
         onRemove={() =>
           confirmAction(
             { title: 'Take this photo back?', message: `It is removed from ${open.circleName} and your spot is freed, so you can add another. This only works until the deadline. Your other circles are not affected.`, confirmLabel: 'Remove photo', destructive: true },

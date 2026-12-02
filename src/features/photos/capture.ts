@@ -106,9 +106,10 @@ export function openAppSettings(port: PickerPort): Promise<void> {
 }
 
 /**
- * Registers the picker's file for cleanup. Camera captures are copies the picker made in the cache directory (app-owned,
- * deleted when the group is disposed). Library photos are never registered for deletion.
+ * Registers the picker's file for cleanup. Camera captures and the picker's own cache copy of a library pick (inside the
+ * cache `ImagePicker/` directory) are app-owned and deleted when the group is disposed; a uri anywhere else is the user's
+ * original and is never deleted (see TempGroup.addPicked).
  */
 export function trackPickedPhoto(group: TempGroup, photo: PickedPhoto): void {
-  group.add(photo.uri, photo.source === 'camera' ? 'app' : 'user');
+  group.addPicked(photo.uri, photo.source);
 }

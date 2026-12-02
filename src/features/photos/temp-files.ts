@@ -27,6 +27,12 @@ export const SWEEP_MAX_AGE_MS = 60 * 60 * 1000;
 export type TempGroup = {
   /** Registers a file. 'user' files are never tracked. A file added after dispose is deleted immediately. */
   add(uri: string, owner: Owner): void;
+  /**
+   * Registers a file the picker returned. A camera capture is always an app-owned cache copy. A library pick is app-owned
+   * ONLY when the uri is inside the cache `ImagePicker/` directory (the picker's own copy, which still carries the full
+   * EXIF and GPS data and must be deleted); anything else is the user's original and is protected from deletion.
+   */
+  addPicked(uri: string, source: 'camera' | 'library'): void;
   /** Deletes one tracked file now (for example a superseded encode attempt). */
   remove(uri: string): void;
   /** Deletes every tracked file; safe to call more than once. Returns how many files were deleted. */
@@ -57,18 +63,22 @@ export function createTempFiles(api: FileApi, now: () => number = Date.now, maxA
     const files = new Set<string>();
     groups.add(files);
     let disposed = false;
+    function addFile(uri: string, owner: Owner): void {
+      if (owner === 'user') {
+        protectedUris.add(uri);
+        return;
+      }
+      if (disposed) {
+        del(uri);
+        return;
+      }
+      files.add(uri);
+    }
     return {
-      add(uri, owner) {
-        if (owner === 'user') {
-          protectedUris.add(uri);
-          return;
-        }
-        if (disposed) {
-          del(uri);
-          return;
-        }
-        files.add(uri);
+      addPicked(uri, source) {
+        addFile(uri, source === 'camera' || uri.startsWith(`${cache}ImagePicker/`) ? 'app' : 'user');
       },
+      add: addFile,
       remove(uri) {
         if (files.delete(uri)) del(uri);
       },
