@@ -51,9 +51,20 @@ export function runDbQuery(ref, sql, { readOnly = true, timeoutMs = 60000, spawn
   const diag = { status: r.status ?? null, signal: r.signal ?? null, kind: classifyOutput(r.stdout), stderr: scrub(ref, r.stderr).slice(0, 200) };
   if (r.error) return { ok: false, reason: `spawn_error:${r.error.code ?? 'unknown'}`, diag };
   const text = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-  if (r.status !== 0) return { ok: false, reason: `${/429|too many|rate.?limit|throttl/i.test(text) ? 'throttled' : 'exit_' + r.status}: ${scrub(ref, r.stderr || r.stdout).slice(0, 160)}`, diag };
+  if (r.status !== 0) return { ok: false, reason: `${/429|too many|rate.?limit|throttl/i.test(text) ? 'throttled' : 'exit_' + r.status}: ${scrub(ref, errorText(r.stdout, r.stderr)).slice(0, 220)}`, diag };
   const p = parseDbQueryOutput(r.stdout);
   return p.ok ? { ok: true, rows: p.rows, diag } : { ok: false, reason: p.reason, diag };
+}
+
+/** The most informative error text: the CLI puts a SQL error in a JSON body on stdout while stderr holds only the "Target:" line. */
+export function errorText(stdout, stderr) {
+  const out = String(stdout ?? '');
+  const i = out.indexOf('{');
+  if (i >= 0) {
+    try { const m = JSON.parse(out.slice(i))?.error?.message; if (typeof m === 'string' && m) return m; } catch { /* fall through */ }
+  }
+  const err = String(stderr ?? '').split('\n').filter((l) => !/^Target:|new version of Supabase CLI|recommend updating/i.test(l)).join(' ').trim();
+  return err || out || String(stderr ?? '');
 }
 
 export const SYNC_SLEEP = (seconds) => spawnSync('sleep', [String(seconds)]);

@@ -49,6 +49,14 @@ test('runDbQuery never reports success unless real rows were parsed', () => {
   assert.equal(runDbQuery('r', 'q', { spawn: fake({ stderr: 'A new version of Supabase CLI is available: v3.5.0' }) as never }).ok, true);
 });
 
+test('a SQL error on stdout is surfaced (not hidden behind the stderr Target line)', () => {
+  const body = JSON.stringify({ _tag: 'Error', error: { code: 'X', message: 'unexpected status 400: relation "public.nope" does not exist' } });
+  const r = runDbQuery('abcdefghijklmnopqrst', 'q', { spawn: fake({ status: 1, stdout: body, stderr: 'Target: project x (abcdefghijklmnopqrst)\nA new version of Supabase CLI is available' }) as never });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /relation "public\.nope" does not exist/);
+  assert.ok(!r.reason.includes('abcdefghijklmnopqrst'));
+});
+
 test('scrub removes references, ids, tokens and emails', () => {
   const t = scrub('abcdefghijklmnopqrst', 'ref abcdefghijklmnopqrst id 123e4567-e89b-12d3-a456-426614174000 tok eyJhbGciOi.eyJzdWIi.sig mail a@b.invalid');
   assert.ok(!/abcdefghijklmnopqrst|123e4567|eyJ|a@b/.test(t));
