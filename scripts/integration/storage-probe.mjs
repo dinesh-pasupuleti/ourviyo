@@ -14,6 +14,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDbQuery as runDbQueryShared } from '../lib/db-query.mjs';
+import { describeConflicts, originProbe, runAllCleanupSteps, scopePred } from '../lib/storage-verify.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const URL_ = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -86,32 +88,26 @@ const stamp = randomBytes(3).toString('hex');
 const serviceKey = await promptHidden('Privileged key (hidden, not stored): ');
 const admin = newClient(serviceKey);
 const ref = readFileSync(join(root, 'supabase', '.temp', 'project-ref'), 'utf8').trim();
-const bucket = () => admin.storage.from('photos');   // used only for the positive-control download (intact)
 
 // Privileged Storage REST call (service credential in BOTH headers). Exact statuses, never throws.
-async function adminHttp(method, path, { json: jbody } = {}) {
-  const h = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+async function adminHttp(method, path, { json: jbody, headers: extra = {} } = {}) {
+  const h = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, ...extra };
   let payload;
   if (jbody !== undefined) { payload = JSON.stringify(jbody); h['Content-Type'] = 'application/json'; }
   try {
     const res = await fetch(`${BASE}${path}`, { method, headers: h, body: payload, signal: AbortSignal.timeout(30000), redirect: 'manual' });
     const buf = Buffer.from(await res.arrayBuffer());
-    return { status: res.status, buf, text: buf.toString('utf8', 0, Math.min(buf.length, 4000)) };
+    const hdrs = {}; for (const k of ['cf-cache-status', 'age', 'cache-control', 'etag', 'last-modified', 'x-cache']) { const v = res.headers.get(k); if (v !== null) hdrs[k] = v.slice(0, 80); }
+    return { status: res.status, hdrs, buf, text: buf.toString('utf8', 0, Math.min(buf.length, 4000)) };
   } catch (e) {
-    return { status: 0, buf: Buffer.alloc(0), text: `network ${e?.name ?? 'error'}` };
+    return { status: 0, hdrs: {}, buf: Buffer.alloc(0), text: `network ${e?.name ?? 'error'}` };
   }
 }
-// Authoritative object state from the privileged Storage API. 'absent' ONLY for an explicit not-found answer (status 400 or 404
-// AND a body that says so); 200 is 'present'; anything else (network error, 401, 403, 5xx, gateway 404 without the Storage body)
-// is 'unknown', which the verdict treats as a FAILURE, never as absence.
-async function objState(path) {
-  const r = await adminHttp('GET', `/storage/v1/object/authenticated/photos/${enc(path)}`);
-  if (r.status === 200) return { s: 'present', code: 200 };
-  const j = json(r);
-  const said = !!j && typeof j === 'object' && (String(j.statusCode) === '404' || /not[ _-]?found/i.test(`${j.error ?? ''} ${j.message ?? ''}`));
-  if ((r.status === 404 || r.status === 400) && said) return { s: 'absent', code: r.status };
-  return { s: 'unknown', code: r.status };
-}
+// ORIGIN truth about one object (scripts/lib/storage-verify.mjs): a cache-busted GET plus the metadata endpoint. 'absent' ONLY when BOTH give an
+// explicit Storage not-found; 200 is 'present'; anything else or a disagreement is 'unknown', which the verdict treats as a FAILURE.
+// A plain cacheable GET is only informational evidence of a stale cache (Storage cache purges can lag removals by minutes).
+const originGet = async (method, path, headers) => { const r = await adminHttp(method, path, { headers }); return { status: r.status, headers: r.hdrs, bodyText: r.text }; };
+async function objState(path) { const r = await originProbe(originGet, path); return { s: r.state, code: r.busted, detail: r }; }
 // Directory listing through the privileged API: { ok, code, names } where ok means a 200 JSON array was returned.
 async function listDir(d) {
   const r = await adminHttp('POST', '/storage/v1/object/list/photos', { json: { prefix: d, limit: 100 } });
@@ -132,30 +128,25 @@ async function removeObjects(extra = []) {
   const r = await adminHttp('DELETE', '/storage/v1/object/photos', { json: { prefixes: [...all] } });
   return { ok: r.status === 200 && listFailures === 0, code: r.status, listFailures };
 }
-async function cleanup() {
-  const rm = await removeObjects();                              // Storage API with the service credential
-  const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', '-f', join(root, 'scripts', 'integration', 'cleanup.sql')], { encoding: 'utf8' });
-  return { objectsOk: rm.ok, rmCode: rm.code, dbOk: r.status === 0 };
-}
+const removeStep = { name: 'remove every uploaded object through the Storage API', fn: () => removeObjects() };
+const sqlStep = { name: 'run the guarded cleanup.sql', fn: async () => ({ ok: spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', '-f', join(root, 'scripts', 'integration', 'cleanup.sql')], { encoding: 'utf8' }).status === 0 }) };
+const cleanup = () => runAllCleanupSteps([removeStep, sqlStep]);   // every step always runs, even if one throws
 
 // Authoritative database cross-check (read-only SQL through the CLI's management connection; no private schema is exposed to any
 // client role). A failure is NEVER treated as clean: it is classified, retried a few times (the CLI creates a short-lived login
 // role per call and can be throttled or flake), and reported with a scrubbed reason so the cause is diagnosable.
-import { runDbQuery as runDbQueryShared, scrub as scrubShared } from '../lib/db-query.mjs';
 // Output format is requested explicitly (JSON) and parsed fail-closed by the shared module; see scripts/lib/db-query.mjs.
-const scrubDiag = (t) => scrubShared(ref, t);
 function runDbQuery(sql) {
   const r = runDbQueryShared(ref, sql);
   return r.ok ? { ok: true, row: r.rows[0] ?? null } : { ok: false, reason: r.reason };
 }
 function dbState(circleIds) {
   if (circleIds.length === 0) return { ok: true, objs: 0, queue: 0, dead: 0, objIds: [], queueIds: [] };
-  const arr = `array[${circleIds.map((i) => `'${i}'`).join(',')}]::text[]`;
-  const sql = `select (select count(*) from storage.objects o where o.bucket_id = 'photos' and split_part(o.name, '/', 1) = any(${arr})) as objs,
-    (select count(*) from public.storage_cleanup_queue q where split_part(q.path, '/', 1) = any(${arr})) as queue,
-    (select count(*) from public.storage_cleanup_queue q where q.dead_at is not null and split_part(q.path, '/', 1) = any(${arr})) as dead,
-    (select coalesce(json_agg(right(split_part(o.name, '/', 4), 8)), '[]'::json) from (select name from storage.objects where bucket_id = 'photos' and split_part(name, '/', 1) = any(${arr}) limit 8) o) as obj_ids,
-    (select coalesce(json_agg(right(split_part(q.path, '/', 4), 8)), '[]'::json) from (select path from public.storage_cleanup_queue where split_part(path, '/', 1) = any(${arr}) limit 8) q) as queue_ids`;
+  const sql = `select (select count(*) from storage.objects o where o.bucket_id = 'photos' and ${scopePred('o.name', { circles: circleIds })}) as objs,
+    (select count(*) from public.storage_cleanup_queue q where ${scopePred('q.path', { circles: circleIds })}) as queue,
+    (select count(*) from public.storage_cleanup_queue q where q.dead_at is not null and ${scopePred('q.path', { circles: circleIds })}) as dead,
+    (select coalesce(json_agg(right(split_part(o.name, '/', 4), 8)), '[]'::json) from (select name from storage.objects where bucket_id = 'photos' and ${scopePred('name', { circles: circleIds })} limit 8) o) as obj_ids,
+    (select coalesce(json_agg(right(split_part(q.path, '/', 4), 8)), '[]'::json) from (select path from public.storage_cleanup_queue where ${scopePred('path', { circles: circleIds })} limit 8) q) as queue_ids`;
   let last = { ok: false, reason: 'not_run' };
   for (let attempt = 1; attempt <= 3; attempt++) {
     const res = runDbQuery(sql);
@@ -172,19 +163,25 @@ const tail8 = (p) => p.split('/').slice(-2, -1)[0]?.slice(-8) ?? '?';   // last 
 
 // One verification round: every check is classified present / absent / unknown; counts are of DISTINCT paths per category.
 async function verifyRound() {
-  const circleIds = [...new Set([...circleSet, ...[...touched].map((p) => p.split('/')[0])])].filter((i) => /^[0-9a-f-]{36}$/.test(i));
+  const circleIds = [...new Set([...circleSet, ...[...touched].map((p) => p.split('/')[0])])].filter((i) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(i));
   const present = new Map(), unknown = new Map();                  // path -> http code
-  for (const p of touched) { const o = await objState(p); if (o.s === 'present') present.set(p, o.code); else if (o.s === 'unknown') unknown.set(p, o.code); }
+  const stale = new Map(); let conflicts = 0;
+  for (const p of touched) {
+    const o = await objState(p);
+    if (o.s === 'present') present.set(p, o.code); else if (o.s === 'unknown') { unknown.set(p, o.code); if (/^conflict/.test(o.detail.reason ?? '')) conflicts++; }
+    if (o.detail.staleCache) stale.set(p, o.detail.staleCache);
+  }
   const listed = new Set(); let listUnknown = 0, listCode = null;
   for (const d of postDirs) { const l = await listDir(d); if (!l.ok) { listUnknown++; listCode = l.code; } for (const n of l.names) listed.add(`${d}/${n}`); }
   const db = dbState(circleIds);
   const clean_ = present.size === 0 && unknown.size === 0 && listed.size === 0 && listUnknown === 0 && db.ok && db.objs === 0 && db.dead === 0;
-  return { clean_, present, unknown, listed, listUnknown, listCode, db, checked: touched.size, dirs: postDirs.size };
+  return { clean_, stale, conflicts, present, unknown, listed, listUnknown, listCode, db, checked: touched.size, dirs: postDirs.size };
 }
 function report(v) {
   const codes = (m) => [...new Set(m.values())].join('/');
   note(`storage API: checked ${v.checked} paths; present=${v.present.size}${v.present.size ? ` [${[...v.present.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.present)}` : ''}; UNKNOWN=${v.unknown.size}${v.unknown.size ? ` [${[...v.unknown.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.unknown)}` : ''}`);
   note(`directory listings: ${v.dirs} dirs; objects listed=${v.listed.size}${v.listed.size ? ` [${[...v.listed].slice(0, 8).map(tail8).join(',')}]` : ''}; listing calls that failed=${v.listUnknown}${v.listUnknown ? ` (status ${v.listCode})` : ''}`);
+  for (const l of describeConflicts({ presentCount: v.present.size, unknownConflictCount: v.conflicts, staleCount: v.stale.size, listedCount: v.listed.size, dbObjs: v.db.ok ? v.db.objs : null, dbDead: v.db.ok ? v.db.dead : null, staleExample: [...v.stale.values()][0] ?? null })) note(l);
   note(v.db.ok ? `database: storage.objects rows=${v.db.objs}${v.db.objIds.length ? ` [${v.db.objIds.join(',')}]` : ''}; queue rows=${v.db.queue}${v.db.queueIds.length ? ` [${v.db.queueIds.join(',')}]` : ''}; DEAD queue rows=${v.db.dead}` : `database: cross-check query FAILED (${v.db.reason ?? 'unknown'}) (unknown = failure)`);
 }
 // Poll up to 120 s (every 5 s): the scheduled worker drains queue rows; anything still present is removed again through the Storage API.
@@ -267,9 +264,8 @@ async function upload(token, path, bytes, { type = 'image/webp', upsert = false,
   return http(method, `/storage/v1/object/photos/${enc(path)}`, { token, headers: { 'Content-Type': type, 'x-upsert': String(upsert), 'cache-control': 'max-age=3600' }, body: bytes });
 }
 async function intact(path, expected) { // privileged read: the object is still present with the exact original bytes
-  const d = await bucket().download(path);
-  if (d.error || !d.data) return false;
-  return Buffer.from(await d.data.arrayBuffer()).equals(expected);
+  const r = await adminHttp('GET', `/storage/v1/object/authenticated/photos/${enc(path)}?cb=${randomBytes(8).toString('hex')}`, { headers: { 'Cache-Control': 'no-cache' } });   // origin, cache-busted
+  return r.status === 200 && r.buf.equals(expected);
 }
 async function absent(path) { return (await objState(path)).s === 'absent'; }   // proven not-found only; any other error is NOT absence
 const isDuplicate = (r) => r.status === 409 || /duplicate|already exists/i.test(r.text) || (json(r)?.statusCode === '409');
@@ -506,15 +502,22 @@ try {
 } catch (e) {
   fail++; console.log(`FAIL  unexpected error: ${clean(e?.message ?? e)}`);
 } finally {
-  const { objectsOk, rmCode, dbOk } = await cleanup();
-  const left = ((await admin.auth.admin.listUsers({ perPage: 200 })).data?.users ?? []).filter((u) => (u.email ?? '').startsWith('zz-int-')).length;
-  console.log('--- cleanup verification (Storage API + directory listings + database; polls up to 120 s for the scheduled worker) ---');
-  const g = await verifyGone();
-  report(g.v);
-  note(`verification rounds=${g.rounds}; initial removal status=${rmCode}`);
-  if (g.pendingQueue) note(`note: ${g.v.db.queue} queue row(s) for this probe still wait for the scheduled worker (their objects are already gone)`);
-  check('cleanup removed every uploaded object (Storage API) and verified none is left', objectsOk && g.ok, `removal ok=${objectsOk} (status ${rmCode}); see the categorized report above`);
-  check('cleanup removed every synthetic account, circle and post', dbOk && left === 0, `db ok=${dbOk} leftover users=${left}`);
+  let g = null, left = -1;
+  const outcomes = await runAllCleanupSteps([
+    removeStep, sqlStep,
+    { name: 'list the remaining synthetic users', fn: async () => { left = ((await admin.auth.admin.listUsers({ perPage: 200 })).data?.users ?? []).filter((u) => (u.email ?? '').startsWith('zz-int-')).length; return { ok: true }; } },
+    { name: 'verify that no object is left', fn: async () => {
+      console.log('--- cleanup verification (origin per path + directory listings + database; polls up to 120 s for the scheduled worker) ---');
+      g = await verifyGone();
+      report(g.v);
+      note(`verification rounds=${g.rounds}`);
+      if (g.pendingQueue) note(`note: ${g.v.db.queue} queue row(s) for this probe still wait for the scheduled worker (their objects are already gone)`);
+      return { ok: g.ok };
+    } },
+  ]);
+  const [rmOut, sqlOut, , verOut] = outcomes;
+  check('cleanup removed every uploaded object (Storage API) and verified none is left', rmOut.ok && verOut.ok && !!g?.ok, `removal ok=${rmOut.ok}${rmOut.error ? ` (threw: ${clean(rmOut.error)})` : ''}; verification ok=${verOut.ok}${verOut.error ? ` (threw: ${clean(verOut.error)})` : ''}; see the categorized report above`);
+  check('cleanup removed every synthetic account, circle and post', sqlOut.ok && left === 0, `db ok=${sqlOut.ok} leftover users=${left}`);
   console.log(`\nUPLOAD-UNDER-INSERT-ONLY: ${uploadVerdict}`);
   console.log(`RESULT: ${fail === 0 ? 'ALL PASS' : `${fail} FAILED`} (${pass} passed)`);
   process.exit(fail === 0 ? 0 : 1);

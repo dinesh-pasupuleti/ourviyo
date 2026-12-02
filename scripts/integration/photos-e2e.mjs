@@ -27,6 +27,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runDbQuery as runDbQueryShared, SYNC_SLEEP } from '../lib/db-query.mjs';
+import { UUID_RE as UUID_STRICT, countLog, describeConflicts, originProbe, parseLogEntries, runAllCleanupSteps, scopePred, settleExpectation, sumLog } from '../lib/storage-verify.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const URL_ = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -76,8 +78,7 @@ function errClass(r) {
 }
 const json = (r) => { try { return JSON.parse(r.text); } catch { return null; } };
 const enc = (p) => p.split('/').map(encodeURIComponent).join('/');
-const UUIDR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const PATHR = /^[0-9a-f-]{36}\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(display|thumb)\.webp$/;
+const UUIDR = UUID_STRICT;
 const dirOf = (p) => p.split('/').slice(0, -1).join('/');
 const tail8 = (p) => p.split('/').slice(-2, -1)[0]?.slice(-8) ?? '?';
 const fmtLocal = (ms) => new Date(ms).toISOString().slice(0, 19);   // YYYY-MM-DDTHH:MM:SS (UTC wall clock)
@@ -108,28 +109,29 @@ const stamp = randomBytes(3).toString('hex');
 const serviceKey = await promptHidden('Privileged key (hidden, not stored): ');
 const admin = newClient(serviceKey);
 const ref = readFileSync(join(root, 'supabase', '.temp', 'project-ref'), 'utf8').trim();
-const bucket = () => admin.storage.from('photos');
 
-async function adminHttp(method, path, { json: jbody } = {}) {
-  const h = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+const KEEP_HEADERS = ['cf-cache-status', 'age', 'cache-control', 'etag', 'last-modified', 'x-cache'];
+async function adminHttp(method, path, { json: jbody, headers: extra = {} } = {}) {
+  const h = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, ...extra };
   let payload;
   if (jbody !== undefined) { payload = JSON.stringify(jbody); h['Content-Type'] = 'application/json'; }
   try {
     const res = await fetch(`${BASE}${path}`, { method, headers: h, body: payload, signal: AbortSignal.timeout(30000), redirect: 'manual' });
     const buf = Buffer.from(await res.arrayBuffer());
-    return { status: res.status, buf, text: buf.toString('utf8', 0, Math.min(buf.length, 4000)) };
+    const hdrs = {}; for (const k of KEEP_HEADERS) { const v = res.headers.get(k); if (v !== null) hdrs[k] = v.slice(0, 80); }
+    return { status: res.status, hdrs, buf, text: buf.toString('utf8', 0, Math.min(buf.length, 4000)) };
   } catch (e) {
-    return { status: 0, buf: Buffer.alloc(0), text: `network ${e?.name ?? 'error'}` };
+    return { status: 0, hdrs: {}, buf: Buffer.alloc(0), text: `network ${e?.name ?? 'error'}` };
   }
 }
-// Authoritative object state. 'absent' ONLY for an explicit Storage not-found answer; 200 is 'present'; everything else is 'unknown' (= failure).
-async function objState(path) {
-  const r = await adminHttp('GET', `/storage/v1/object/authenticated/photos/${enc(path)}`);
-  if (r.status === 200) return { s: 'present', code: 200 };
-  const j = json(r);
-  const said = !!j && typeof j === 'object' && (String(j.statusCode) === '404' || /not[ _-]?found/i.test(`${j.error ?? ''} ${j.message ?? ''}`));
-  if ((r.status === 404 || r.status === 400) && said) return { s: 'absent', code: r.status };
-  return { s: 'unknown', code: r.status };
+// ORIGIN truth about one object: a cache-busted GET plus the metadata endpoint (see scripts/lib/storage-verify.mjs). A plain cacheable GET is
+// only evidence of a stale cache. 'present' | 'absent' (both origin answers are an explicit Storage not-found) | 'unknown' (a failure).
+const originGet = async (method, path, headers) => { const r = await adminHttp(method, path, { headers }); return { status: r.status, headers: r.hdrs, bodyText: r.text }; };
+async function objState(path) { const r = await originProbe(originGet, path); return { s: r.state, code: r.busted, detail: r }; }
+// exact bytes from the ORIGIN (cache-busted), for positive controls
+async function intact(path, expected) {
+  const r = await adminHttp('GET', `/storage/v1/object/authenticated/photos/${enc(path)}?cb=${randomBytes(8).toString('hex')}`, { headers: { 'Cache-Control': 'no-cache' } });
+  return r.status === 200 && r.buf.equals(expected);
 }
 async function listDir(d) {
   const r = await adminHttp('POST', '/storage/v1/object/list/photos', { json: { prefix: d, limit: 100 } });
@@ -151,13 +153,27 @@ async function removeObjects(extra = []) {
 }
 
 // ---------- authoritative database cross-check (read-only SQL via the CLI; classified, retried, preflighted; unknown = failure) ----------
-import { runDbQuery as runDbQueryShared, scrub as scrubShared } from '../lib/db-query.mjs';
 // Output format is requested explicitly (JSON) and parsed fail-closed by the shared module; see scripts/lib/db-query.mjs.
-const scrubDiag = (t) => scrubShared(ref, t);
 function runDbQuery(sql) {
   const r = runDbQueryShared(ref, sql);
   return r.ok ? { ok: true, row: r.rows[0] ?? null } : { ok: false, reason: r.reason };
 }
+// One query, up to 3 attempts; the row must contain integers for every key in `ints`. Fail-closed: anything else is { ok:false, reason }.
+function dbRow(sql, ints) {
+  let last = { ok: false, reason: 'not_run' };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = runDbQuery(sql);
+    if (res.ok) {
+      if (res.row && ints.every((k) => Number.isInteger(res.row[k]))) return { ok: true, row: res.row };
+      last = { ok: false, reason: 'unexpected_row_shape' };
+    } else last = res;
+    if (attempt < 3) SYNC_SLEEP(attempt * 3);
+  }
+  return last;
+}
+// scope = { paths, circles, users } (validated by scopePred, which THROWS on an empty scope or an invalid element). Callers that may have
+// nothing to verify (no circle and no path was ever created) use `noScope` first.
+const noScope = (s) => !(s.paths?.length || s.circles?.length || s.users?.length);
 function dbState(scope) {
   const sql = `select (select count(*) from storage.objects o where o.bucket_id = 'photos' and ${scopePred('o.name', scope)}) as objs,
     (select count(*) from public.storage_cleanup_queue q where ${scopePred('q.path', scope)}) as queue,
@@ -170,78 +186,92 @@ function dbState(scope) {
   return { ok: true, objs: row.objs, queue: row.queue, dead: row.dead, objIds: Array.isArray(row.obj_ids) ? row.obj_ids : [], queueIds: Array.isArray(row.queue_ids) ? row.queue_ids : [] };
 }
 
-// Storage-API half of a verification round (per-path classification + directory listings), for a path set and its directories.
+// Storage half of a verification round: ORIGIN state per path (cache-busted GET + metadata endpoint) and directory listings.
+// A listing is database backed; an empty listing alone is never proof of deletion (the origin and the database must agree too).
 async function apiRound(paths, dirs) {
-  const present = new Map(), unknown = new Map();
-  for (const p of paths) { const o = await objState(p); if (o.s === 'present') present.set(p, o.code); else if (o.s === 'unknown') unknown.set(p, o.code); }
+  const present = new Map(), unknown = new Map(), stale = new Map(); let conflicts = 0;
+  for (const p of paths) {
+    const o = await objState(p);
+    if (o.s === 'present') present.set(p, o.code);
+    else if (o.s === 'unknown') { unknown.set(p, o.code); if (/^conflict/.test(o.detail.reason ?? '')) conflicts++; }
+    if (o.detail.staleCache) stale.set(p, o.detail.staleCache);
+  }
   const listed = new Set(); let listUnknown = 0, listCode = null;
   for (const d of dirs) { const l = await listDir(d); if (!l.ok) { listUnknown++; listCode = l.code; } for (const n of l.names) listed.add(`${d}/${n}`); }
-  return { present, unknown, listed, listUnknown, listCode, checked: paths.length, dirs: dirs.size };
+  return { present, unknown, stale, conflicts, listed, listUnknown, listCode, checked: paths.length, dirs: dirs.size };
 }
 const apiClean = (v) => v.present.size === 0 && v.unknown.size === 0 && v.listed.size === 0 && v.listUnknown === 0;
 function report(v, db) {
   const codes = (m) => [...new Set(m.values())].join('/');
-  note(`storage API: checked ${v.checked} paths; present=${v.present.size}${v.present.size ? ` [${[...v.present.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.present)}` : ''}; UNKNOWN=${v.unknown.size}${v.unknown.size ? ` [${[...v.unknown.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.unknown)}` : ''}`);
+  note(`storage origin (cache-busted GET + metadata): checked ${v.checked} paths; present=${v.present.size}${v.present.size ? ` [${[...v.present.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.present)}` : ''}; UNKNOWN=${v.unknown.size}${v.unknown.size ? ` [${[...v.unknown.keys()].slice(0, 8).map(tail8).join(',')}] status ${codes(v.unknown)}` : ''}; stale-cache evidence=${v.stale.size}`);
   note(`directory listings: ${v.dirs} dirs; objects listed=${v.listed.size}${v.listed.size ? ` [${[...v.listed].slice(0, 8).map(tail8).join(',')}]` : ''}; listing calls that failed=${v.listUnknown}${v.listUnknown ? ` (status ${v.listCode})` : ''}`);
-  if (!db) note('database: cross-check not run yet (it runs only once the Storage API shows nothing left)');
+  if (!db) note('database: cross-check not run yet');
   else note(db.ok ? `database: storage.objects rows=${db.objs}${db.objIds.length ? ` [${db.objIds.join(',')}]` : ''}; queue rows=${db.queue}${db.queueIds.length ? ` [${db.queueIds.join(',')}]` : ''}; DEAD queue rows=${db.dead}` : `database: cross-check query FAILED (${db.reason ?? 'unknown'}) (unknown = failure)`);
+  const lines = describeConflicts({ presentCount: v.present.size, unknownConflictCount: v.conflicts, staleCount: v.stale.size, listedCount: v.listed.size, dbObjs: db?.ok ? db.objs : null, dbDead: db?.ok ? db.dead : null, staleExample: [...v.stale.values()][0] ?? null });
+  for (const l of lines) note(l);
 }
 
-// ---------- deferred waits: every "physically removed by the worker" expectation is polled together after the last section ----------
+// ---------- deferred waits: every "physically removed by the worker" expectation is settled together after the last section ----------
+// The deadline is measured from the deletion TRIGGER; at the deadline one final fresh verification (new origin round + new database check) decides.
 const waiters = [];
-function waitFor(label, limitMs, poll, onReport) { waiters.push({ label, deadline: Date.now() + limitMs, limitMs, poll, onReport, done: false }); }
-// Four independent checks for a set of paths that must disappear: Storage API per path, directory listing, database objects, DEAD queue rows.
-function expectGone(label, limitMs, scope) {
+const DB_EVERY_MS = 8000;
+function waitFor(label, triggeredAt, limitMs, poll, onReport) { waiters.push({ label, triggeredAt, limitMs, poll, finalPoll: poll, onReport }); }
+// Four independent checks for a set of paths that must disappear, ALL required: origin per path, directory listing, database objects, DEAD queue rows.
+// The database cross-check runs on EVERY poll round (at most once per ~8 s), whatever the Storage side says, so conflicts are always visible.
+function expectGone(label, limitMs, scope, triggeredAt = Date.now()) {
   const paths = [...new Set(scope.paths)];
   const dirs = new Set(paths.map(dirOf));
   for (const p of paths) touched.add(p);
   for (const d of dirs) postDirs.add(d);
-  let lastDbAt = 0, last = { v: null, db: null };
-  waitFor(label, limitMs,
-    async () => {
-      const v = await apiRound(paths, dirs);
-      let db = last.db;
-      if (apiClean(v) && Date.now() - lastDbAt > 10000) { db = dbState({ ...scope, paths }); lastDbAt = Date.now(); }
-      last = { v, db };
-      return apiClean(v) && !!db?.ok && db.objs === 0 && db.dead === 0;
-    },
-    () => { if (last.v) report(last.v, last.db); });
+  const st = { v: null, db: null, dbAt: 0 };
+  const round = (fresh) => async () => {
+    const v = await apiRound(paths, dirs);
+    if (fresh || !st.db || Date.now() - st.dbAt >= DB_EVERY_MS) { st.db = dbState({ ...scope, paths }); st.dbAt = Date.now(); }
+    st.v = v;
+    const ok = apiClean(v) && st.db.ok && st.db.objs === 0 && st.db.dead === 0;
+    return { ok, evidence: { v, db: st.db } };
+  };
+  waiters.push({ label, triggeredAt, limitMs, poll: round(false), finalPoll: round(true), onReport: (ev) => { if (ev?.v) report(ev.v, ev.db); else if (ev?.error) note(`verification error: ${clean(ev.error)}`); } });
 }
 async function runWaiters() {
   if (waiters.length === 0) return;
-  console.log(`\n=== waiting for the scheduled workers (${waiters.length} expectations; each has its own limit) ===`);
-  const t0 = Date.now();
-  while (waiters.some((w) => !w.done)) {
-    for (const w of waiters.filter((x) => !x.done)) {
-      let ok = false;
-      try { ok = await w.poll(); } catch { ok = false; }
-      if (ok) { w.done = true; check(`${w.label} (after ${Math.round((Date.now() - t0) / 1000)} s of waiting)`, true); }
-      else if (Date.now() >= w.deadline) { w.done = true; check(`${w.label}`, false, `NOT satisfied within ${Math.round(w.limitMs / 1000)} s of the trigger; see the report below`); w.onReport?.(); }
+  console.log(`\n=== waiting for the scheduled workers (${waiters.length} expectations; deadlines run from each deletion trigger; one final fresh verification at each deadline) ===`);
+  await Promise.all(waiters.map(async (w) => {
+    const res = await settleExpectation({ label: w.label, triggeredAt: w.triggeredAt, limitMs: w.limitMs, poll: w.poll, finalPoll: w.finalPoll });
+    const secs = Math.round(res.elapsedMs / 1000), lim = Math.round(w.limitMs / 1000);
+    if (res.passed) check(`${w.label} (passed ${secs} s after the trigger${res.final ? ', at the final fresh verification' : ''}${secs > lim ? `; NOTE the limit was ${lim} s` : ''})`, true);
+    else {
+      check(w.label, false, `NOT satisfied ${secs} s after the trigger (limit ${lim} s); the final fresh verification also failed`);
+      w.onReport?.(res.evidence);
+      if (res.lastPollEvidence && w.onReport) { note('evidence of the last regular poll:'); w.onReport(res.lastPollEvidence); }
     }
-    if (waiters.some((w) => !w.done)) await sleep(5000);
-  }
+  }));
 }
 
-// ---------- cleanup ----------
-function runCleanupSql() {
+// ---------- cleanup (every step always runs; see runAllCleanupSteps) ----------
+function runCleanupFile() {
   const r = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', '-f', join(root, 'scripts', 'integration', 'cleanup.sql')], { encoding: 'utf8' });
-  let ok = r.status === 0;
-  // finished deletion-job rows of removed accounts and circles (their subject no longer exists, so cleanup.sql cannot match them); ids validated
+  return { ok: r.status === 0 };
+}
+// finished deletion-job rows of removed accounts and circles (their subject no longer exists, so cleanup.sql cannot match them); ids validated
+function deleteJobRows() {
   const jobs = [...accountSubjects.map((id) => ['account', id]), ...[...circleSet].map((id) => ['circle', id])].filter(([, id]) => UUIDR.test(id));
+  let ok = true;
   for (const [kind, id] of jobs) {
     const j = spawnSync('supabase', ['db', 'query', `--remote=${ref}`, '--yes', `delete from public.deletion_jobs where kind = '${kind}' and subject_id = '${id}'`], { encoding: 'utf8' });
     ok = ok && j.status === 0;
   }
-  return ok;
+  return { ok };
 }
-async function cleanup() {
-  const rm = await removeObjects();                              // Storage API with the service credential
-  return { objectsOk: rm.ok, rmCode: rm.code, dbOk: runCleanupSql() };
-}
+const removeStep = { name: 'remove every uploaded object through the Storage API', fn: () => removeObjects() };
+const sqlStep = { name: 'run the guarded cleanup.sql', fn: async () => runCleanupFile() };
+const jobsStep = { name: 'delete the finished deletion-job rows', fn: async () => deleteJobRows() };
 async function verifyRoundAll() {
   const paths = [...touched];
   const v = await apiRound(paths, postDirs);
-  const db = dbState({ circles: [...circleSet], paths });
+  const scope = { circles: [...circleSet], paths };
+  // nothing was ever created: there is nothing to verify (the only case where no database scope exists)
+  const db = noScope(scope) ? { ok: true, objs: 0, queue: 0, dead: 0, objIds: [], queueIds: [] } : dbState(scope);
   return { v, db, clean_: apiClean(v) && db.ok && db.objs === 0 && db.dead === 0 };
 }
 async function verifyGone() {
@@ -260,8 +290,24 @@ let cleaningUp = false;
 process.on('SIGINT', () => {
   if (cleaningUp) return; cleaningUp = true;
   console.log('\ninterrupted: cleaning up synthetic data...');
-  cleanup().finally(() => process.exit(130));
+  runAllCleanupSteps([removeStep, sqlStep, jobsStep]).finally(() => process.exit(130));
 });
+const runStart = Date.now();
+// Best-effort evidence from the hosted logs during this run (counts only; a failure is "unavailable", never pass or fail).
+function logCounts(service, patterns, sums = {}) {
+  const r = spawnSync('supabase', ['logs', `--remote=${ref}`, '--service', service, '--since', '1h', '--output-format', 'json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 90000 });
+  if (r.error || r.status !== 0) return null;
+  const entries = parseLogEntries(r.stdout);
+  if (!entries) return null;
+  const inWindow = entries.filter((e) => e.ts === null || e.ts >= runStart - 60000);
+  return { total: inWindow.length, ...countLog(inWindow, patterns), ...Object.fromEntries(Object.entries(sums).map(([k, re]) => [k, sumLog(inWindow, re)])) };
+}
+function printLogEvidence() {
+  const f = logCounts('functions', { cleanupRuns: /cleanup-storage/ }, { claimed: /claimed=(\d+)/, deleted: /deleted=(\d+)/, acknowledged: /acknowledged=(\d+)/, failed: /failed=(\d+)/ });
+  const s = logCounts('storage', { objectRemoved: /ObjectRemoved/, deleteRequests: /\bDELETE\b/ });
+  note(f ? `log evidence (functions, run window): cleanup-storage log lines=${f.cleanupRuns}; claimed=${f.claimed} deleted=${f.deleted} acknowledged=${f.acknowledged} failed=${f.failed}` : 'log evidence unavailable (functions)');
+  note(s ? `log evidence (storage, run window): ObjectRemoved events=${s.objectRemoved}; DELETE request lines=${s.deleteRequests}` : 'log evidence unavailable (storage)');
+}
 
 // Preflight BEFORE anything is created: the authoritative database check must work (a verifier that cannot run can never prove a clean state).
 {
@@ -316,11 +362,6 @@ async function upload(token, path, bytes, { type = 'image/webp', upsert = false 
   return http('POST', `/storage/v1/object/photos/${enc(path)}`, { token, headers: { 'Content-Type': type, 'x-upsert': String(upsert), 'cache-control': 'max-age=3600' }, body: bytes });
 }
 const isDuplicate = (r) => r.status === 409 || /duplicate|already exists/i.test(r.text) || (json(r)?.statusCode === '409');
-async function intact(path, expected) {
-  const d = await bucket().download(path);
-  if (d.error || !d.data) return false;
-  return Buffer.from(await d.data.arrayBuffer()).equals(expected);
-}
 // begin_submission with named options; registers every returned path for cleanup and verification
 async function begin(u, circle, o = {}) {
   const request = o.request ?? randomUUID();
@@ -682,9 +723,9 @@ try {
     const fresh = newClient(ANON);
     const fs = await signIn(D, fresh);
     check('D signs in again: a fresh session', fs.ok, fs.detail);
+    const trigger = Date.now();   // the deletion TRIGGER: every deadline below is measured from here
     const gone = await fresh.rpc('request_account_deletion');
     check('D requests account deletion with the fresh session', !gone.error, clean(err(gone)));
-    const trigger = Date.now();
     check('immediate denial: D\'s still-valid token lists nothing and gets no signed URL for his own ready post', ((await listOnce(D)).data ?? []).length === 0 && await getsNothing(D, d1a.id));
     check('every session was revoked: the refresh token of the old and the fresh client no longer works', !!(await D.client.auth.refreshSession()).error && !!(await fresh.auth.refreshSession()).error);
     check('begin_submission is refused for the deleting account', !!(await begin(D, dc1)).r.error);
@@ -692,11 +733,12 @@ try {
     check("another member's (X) contributions in the same circles are signable right now", stillX);
     // physical removal by the deletion worker (posts -> queue) and the cleanup worker (queue -> Storage API): ALL of D's objects
     expectGone('account deletion: ALL of D\'s photo objects (3 ready + 1 pending, 8 objects) are physically removed by the workers', 360000,
-      { paths: dPosts.flatMap((p) => [p.display, p.thumb]), users: [D.id] });
-    waitFor('account deletion: the Auth user eventually disappears', 360000 - (Date.now() - trigger), async () => {
+      { paths: dPosts.flatMap((p) => [p.display, p.thumb]), users: [D.id] }, trigger);
+    waitFor('account deletion: the Auth user eventually disappears', trigger, 360000, async () => {
       const u = await admin.auth.admin.getUserById(D.id);
-      return !!u.error ? (u.error.status === 404 || /not.?found/i.test(u.error.message ?? '')) : !u.data?.user;
-    });
+      const gone_ = !!u.error ? (u.error.status === 404 || /not.?found/i.test(u.error.message ?? '')) : !u.data?.user;
+      return { ok: gone_, evidence: { error: gone_ ? undefined : `user still present or lookup failed (${u.error?.status ?? 'ok'})` } };
+    }, (ev) => { if (ev?.error) note(ev.error); });
     for (const p of xPosts) endChecks.push({ label: "account deletion: another member's (X) post objects are untouched and still signable", post: p, user: X });
   });
 
@@ -783,25 +825,34 @@ try {
   else console.log(`FAIL  unexpected error: ${clean(e?.message ?? e)}`);
 } finally {
   cleaningUp = true;
-  const { objectsOk, rmCode, dbOk } = await cleanup();
-  console.log('\n--- cleanup verification (Storage API + directory listings + database; polls up to 120 s for the scheduled worker) ---');
-  const g = await verifyGone();
-  report(g.r.v, g.r.db);
-  note(`verification rounds=${g.rounds}; initial removal status=${rmCode}`);
-  if (g.pendingQueue) note(`note: ${g.r.db.queue} queue row(s) for this run still wait for the scheduled worker (their objects are already gone)`);
-  check('cleanup removed every uploaded object (Storage API) and verified none is left (four checks)', objectsOk && g.ok, `removal ok=${objectsOk} (status ${rmCode}); see the categorized report above`);
-  // zero leftovers: accounts, circles, posts, memberships, deletion jobs (database, read-only, retried; unknown = failure)
+  // Every step runs in its own try/catch: a verification exception can never skip removal, cleanup.sql, job-row deletion or leftover verification.
   const circleArr = `array[${[...circleSet].filter((i) => UUIDR.test(i)).map((i) => `'${i}'::uuid`).join(',')}]::uuid[]`;
   const subjArr = `array[${[...circleSet, ...accountSubjects].filter((i) => UUIDR.test(i)).map((i) => `'${i}'::uuid`).join(',')}]::uuid[]`;
-  const left = dbRow(`select (select count(*) from auth.users where email like 'zz-int-%@example.invalid') as users,
-    (select count(*) from public.circles where id = any(${circleArr})) as circles,
-    (select count(*) from public.daily_posts where circle_id = any(${circleArr})) as posts,
-    (select count(*) from public.circle_memberships where circle_id = any(${circleArr})) as members,
-    (select count(*) from public.deletion_jobs where subject_id = any(${subjArr})) as jobs`, ['users', 'circles', 'posts', 'members', 'jobs']);
-  const adminLeft = ((await admin.auth.admin.listUsers({ perPage: 200 })).data?.users ?? []).filter((u) => (u.email ?? '').startsWith('zz-int-')).length;
-  const z = left.ok ? left.row : null;
-  check('cleanup removed every synthetic account, circle, post, membership and finished deletion job (database verified)', dbOk && !!z && z.users === 0 && z.circles === 0 && z.posts === 0 && z.members === 0 && z.jobs === 0 && adminLeft === 0,
-    `cleanup.sql ok=${dbOk} ${z ? `users=${z.users} circles=${z.circles} posts=${z.posts} members=${z.members} jobs=${z.jobs}` : `verification query failed (${left.reason})`} authUsers=${adminLeft}`);
+  const outcomes = await runAllCleanupSteps([
+    removeStep, sqlStep, jobsStep,
+    { name: 'verify that no object is left (four checks)', fn: async () => {
+      console.log('\n--- cleanup verification (origin per path + directory listings + database objects + DEAD queue rows; polls up to 120 s for the scheduled worker) ---');
+      const g = await verifyGone();
+      report(g.r.v, g.r.db);
+      note(`verification rounds=${g.rounds}`);
+      if (g.pendingQueue) note(`note: ${g.r.db.queue} queue row(s) for this run still wait for the scheduled worker (their objects are already gone)`);
+      return { ok: g.ok };
+    } },
+    { name: 'verify zero leftover accounts, circles, posts, memberships and deletion jobs', fn: async () => {
+      const left = dbRow(`select (select count(*) from auth.users where email like 'zz-int-%@example.invalid') as users,
+        (select count(*) from public.circles where id = any(${circleArr})) as circles,
+        (select count(*) from public.daily_posts where circle_id = any(${circleArr})) as posts,
+        (select count(*) from public.circle_memberships where circle_id = any(${circleArr})) as members,
+        (select count(*) from public.deletion_jobs where subject_id = any(${subjArr})) as jobs`, ['users', 'circles', 'posts', 'members', 'jobs']);
+      const list = await admin.auth.admin.listUsers({ perPage: 200 });
+      const adminLeft = list.error ? -1 : (list.data?.users ?? []).filter((u) => (u.email ?? '').startsWith('zz-int-')).length;
+      const z = left.ok ? left.row : null;
+      note(z ? `leftovers: users=${z.users} circles=${z.circles} posts=${z.posts} members=${z.members} jobs=${z.jobs}; auth users=${adminLeft}` : `leftover verification query failed (${left.reason}) (unknown = failure)`);
+      return { ok: !!z && z.users === 0 && z.circles === 0 && z.posts === 0 && z.members === 0 && z.jobs === 0 && adminLeft === 0 };
+    } },
+  ]);
+  for (const o of outcomes) check(`cleanup step: ${o.name}`, o.ok, o.error ? `step threw: ${clean(o.error)}` : 'see the report above');
+  try { printLogEvidence(); } catch { note('log evidence unavailable'); }
   console.log(`\nskipped parts: ${skipped}${aborted ? `; ABORTED: ${clean(aborted)}` : ''}`);
   console.log(`PHOTOS-E2E: ${pass} passed, ${fail} failed`);
   process.exit(fail === 0 ? 0 : 1);
