@@ -209,7 +209,18 @@ def s_redeem_vs_create_at_cap():
 
 
 def new_circle(owner):
-    return as_user(owner, "select private.api_create_circle('Conc', null::smallint)::text as id")[0]["id"]
+    """Create a circle and (migration 19, strict sections) move its window so that section 1 of 4 is open NOW with about an
+    hour left: the window is 8 hours long, section 1 = [now - 1h, now + 1h), section length 2h. Independent of the time of day."""
+    circle = as_user(owner, "select private.api_create_circle('Conc', null::smallint)::text as id")[0]["id"]
+    must(f"update public.member_day_windows w set opens_at = now() - interval '2 hours', active_opens_at = now() - interval '1 hour', "
+         f"closes_at = now() + interval '7 hours' where w.story_id in (select s.id from public.daily_stories s where s.circle_id = '{circle}');")
+    return circle
+
+
+def section1_end(circle):
+    """Instant (text, microsecond precision) at which section 1 of the circle's open window ends."""
+    return must(f"select (w.active_opens_at + (w.closes_at - w.active_opens_at) / 4)::text as e from public.member_day_windows w "
+                f"join public.daily_stories s on s.id = w.story_id where s.circle_id = '{circle}' limit 1", readonly=True)[0]["e"]
 
 
 def begin_expr(circle, req, replaces=None):
@@ -230,14 +241,14 @@ def ready_post(owner, circle):
 
 
 def s_submit_capacity():
-    """Six parallel new submissions against a limit of 4: exactly four pending, two daily_limit_reached, slots 1..4."""
+    """Strict sections: six parallel new submissions in ONE section: exactly one pending (slot = section = 1), five section_in_progress."""
     setup_users(2)
     circle = new_circle(1)
     res = race([(1, begin_expr(circle, uuidlib.uuid4())) for _ in range(6)])
     ok = [r for r in res if r.endswith("|pending")]
-    lost = [r for r in res if r == "ERR P0001 daily_limit_reached"]
-    slots = must(f"select string_agg(slot::text, ',' order by slot) as s from public.daily_posts where circle_id = '{circle}' and status = 'pending'", readonly=True)[0]["s"]
-    return len(ok) == 4 and len(lost) == 2 and slots == "1,2,3,4", f"pending={len(ok)} refused={len(lost)} slots={slots} raw={sorted(set(res) - set(ok))}"
+    lost = [r for r in res if r == "ERR P0001 section_in_progress"]
+    rows = must(f"select string_agg(slot::text || '/' || section::text, ',') as s from public.daily_posts where circle_id = '{circle}' and status = 'pending'", readonly=True)[0]["s"]
+    return len(ok) == 1 and len(lost) == 5 and rows == "1/1", f"pending={len(ok)} refused={len(lost)} slot/section={rows} raw={sorted(set(res) - set(ok))}"
 
 
 def s_replace_race():
@@ -279,6 +290,200 @@ def s_commit_vs_delete():
     ok = (r["ready"] <= 1 and r["slot1"] == r["ready"] and
           ((res[0] == "ready" and r["ready"] == 1) or (res[0] == "ERR P0001 replacement_target_gone" and r["ready"] == 0)))
     return ok, f"commit={res[0]} delete={res[1][:30]} ready={r['ready']}"
+
+
+# ----- strict-section scenarios (migration 19). NOT RUN yet: they need the migration deployed to the dev project. ----------------
+def s_replace_vs_remove():
+    """A replacement begin races remove_submission of its target: no deadlock or lock timeout, at most one ready row; if the removal
+    won, the target is deleted (a later commit of the replacement would fail replacement_target_gone)."""
+    setup_users(2)
+    circle = new_circle(1)
+    target = ready_post(1, circle)
+    res = race([(1, begin_expr(circle, uuidlib.uuid4(), target)), (1, f"select public.remove_submission('{target}'::uuid)::text")])
+    r = must(f"select (select status from public.daily_posts where id = '{target}') as t, "
+             f"(select count(*) from public.daily_posts where circle_id = '{circle}' and status = 'ready') as ready", readonly=True)[0]
+    bad = [x for x in res if "40P01" in x or "55P03" in x or "unexpected status" in x]
+    removed = not res[1].startswith("ERR")
+    began = res[0].endswith("|pending")
+    # begin: either it ran before the removal (pending replacement) or after it (the target is gone: not_found); never anything else
+    begin_ok = began or res[0] == "ERR P0002 not_found"
+    ok = not bad and begin_ok and r["ready"] <= 1 and ((removed and r["t"] == "deleted") or (not removed and r["t"] == "ready")) and (removed or began)
+    return ok, f"begin={res[0][:40]} remove={res[1][:40]} target={r['t']} ready={r['ready']}"
+
+
+def s_commit_vs_boundary():
+    """Two commits of one pending post at the same wall-clock instant but different as-of values (one microsecond before the section
+    end, and exactly the end): the early one is always 'ready'; the late one is 'ready' (no-op after the early one) or section_closed."""
+    setup_users(2)
+    circle = new_circle(1)
+    end = section1_end(circle)
+    post = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', '{end}'::timestamptz - interval '5 minutes', "
+                f"'{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    fake_objects(post)
+    early = f"select private.commit_submission_core('{uid(1)}', '{end}'::timestamptz - interval '1 microsecond', '{post}'::uuid, 1080, 1440, null)"
+    late = f"select private.commit_submission_core('{uid(1)}', '{end}'::timestamptz, '{post}'::uuid, 1080, 1440, null)"
+    res = race_raw([early, late])
+    n = must(f"select count(*) as n from public.daily_posts where id = '{post}' and status = 'ready'", readonly=True)[0]["n"]
+    ok = res[0] == "ready" and res[1] in ("ready", "ERR P0001 section_closed") and n == 1
+    return ok, f"as_of early={end}-1us late={end}: early={res[0]} late={res[1]} ready_rows={n}"
+
+
+def s_sweeper_vs_commit():
+    """The expiry sweeper (as-of = the section end) races a commit one microsecond earlier: the post ends 'ready' (commit won) or
+    'expired' (sweeper won, commit then fails not_pending); never both, never a lost update."""
+    setup_users(2)
+    circle = new_circle(1)
+    end = section1_end(circle)
+    post = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', '{end}'::timestamptz - interval '5 minutes', "
+                f"'{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    fake_objects(post)
+    res = race_raw([f"select private.commit_submission_core('{uid(1)}', '{end}'::timestamptz - interval '1 microsecond', '{post}'::uuid, 1080, 1440, null)",
+                    f"select private.sweep_expired_pending('{end}'::timestamptz)::text"])
+    st = must(f"select status from public.daily_posts where id = '{post}'", readonly=True)[0]["status"]
+    ok = (res[0] == "ready" and st == "ready") or (res[0] == "ERR P0001 not_pending" and st == "expired")
+    return ok, f"as_of commit={end}-1us sweeper={end}: commit={res[0]} sweeper={res[1]} status={st}"
+
+
+def s_cross_circle_begins():
+    """One member begins in two different circles at once: both succeed (independent sections), no deadlock or lock timeout."""
+    setup_users(2)
+    a, b = new_circle(1), new_circle(1)
+    res = race([(1, begin_expr(a, uuidlib.uuid4())), (1, begin_expr(b, uuidlib.uuid4()))])
+    bad = [x for x in res if "40P01" in x or "55P03" in x or "unexpected status" in x]
+    return not bad and all(r.endswith("|pending") for r in res), f"results={[x[:40] for x in res]}"
+
+
+def s_setlimit_vs_begin():
+    """set_photo_limit races a begin: today's frozen story keeps its section count (4) and the begin lands in section 1."""
+    setup_users(2)
+    circle = new_circle(1)
+    res = race([(1, f"select public.set_photo_limit('{circle}'::uuid, 6::smallint)::text"), (1, begin_expr(circle, uuidlib.uuid4()))])
+    r = must(f"select (select string_agg(distinct photo_limit::text, ',') from public.daily_stories where circle_id = '{circle}') as lim, "
+             f"(select string_agg(section::text, ',') from public.daily_posts where circle_id = '{circle}') as sec", readonly=True)[0]
+    took = must(f"select count(*) as n from public.circle_photo_limits l where l.circle_id = '{circle}' and l.photo_limit = 6 and l.effective_from_date > "
+                f"(select min(s.local_date) from public.daily_stories s where s.circle_id = '{circle}')", readonly=True)[0]["n"]
+    return r["lim"] == "4" and res[1].endswith("|pending") and r["sec"] == "1" and took == 1 and not res[0].startswith("ERR"), (
+        f"set_limit={res[0][:30]} (took effect on a later date: {took}) begin={res[1][:30]} story_limits={r['lim']} sections={r['sec']}")
+
+
+# ----- more strict-section scenarios (migration 19 review). NOT RUN: they need the migration deployed. -------------------------------------
+def add_member_today(circle, n):
+    """Make synthetic user n a member who is eligible TODAY, with a copy of the owner's strict window (a real joiner is eligible from the next date)."""
+    must(f"insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) select '{circle}', '{uid(n)}', 'member', s.local_date "
+         f"from public.daily_stories s where s.circle_id = '{circle}' order by s.local_date desc limit 1;")
+    must(f"insert into public.member_day_windows (story_id, user_id, tz, has_window, opens_at, closes_at, active_opens_at) "
+         f"select w.story_id, '{uid(n)}', w.tz, w.has_window, w.opens_at, w.closes_at, w.active_opens_at from public.member_day_windows w "
+         f"join public.daily_stories s on s.id = w.story_id where s.circle_id = '{circle}' and w.user_id <> '{uid(n)}' limit 1;")
+
+
+def bad_results(res):
+    return [x for x in res if "40P01" in x or "55P03" in x or "57014" in x or "unexpected status" in x]
+
+
+def s_same_request_race():
+    """One request id sent from two sessions at once: exactly one row, both sessions get the same post id."""
+    setup_users(2)
+    circle = new_circle(1)
+    req = uuidlib.uuid4()
+    res = race([(1, begin_expr(circle, req)), (1, begin_expr(circle, req))])
+    n = must(f"select count(*) as n from public.daily_posts where circle_id = '{circle}'", readonly=True)[0]["n"]
+    ids = {x.split("|")[0] for x in res}
+    return n == 1 and len(ids) == 1 and all(x.endswith("|pending") for x in res), f"results={[x[:40] for x in res]} rows={n}"
+
+
+def _member_removed_commit(how):
+    setup_users(3)
+    circle = new_circle(1)
+    add_member_today(circle, 2)
+    post = as_user(2, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    fake_objects(post)
+    away = (1, f"select public.remove_member('{circle}'::uuid, '{uid(2)}'::uuid)::text") if how == "remove" else (2, f"select public.leave_circle('{circle}'::uuid)::text")
+    res = race([(2, f"select public.commit_submission('{post}'::uuid, 1080, 1440, null)"), away])
+    late = must(f"select count(*) as n from public.daily_posts d join public.circle_memberships m on m.circle_id = d.circle_id and m.user_id = d.user_id "
+                f"where d.id = '{post}' and d.status = 'ready' and m.left_at is not null and d.committed_at > m.left_at", readonly=True)[0]["n"]
+    return not bad_results(res) and late == 0, f"commit={res[0][:40]} {how}={res[1][:30]} ready_after_leaving={late}"
+
+
+def s_commit_vs_remove_member():
+    """A commit races the removal of the member: it is never ready AFTER the removal."""
+    return _member_removed_commit("remove")
+
+
+def s_commit_vs_leave():
+    """A commit races the member leaving the circle: it is never ready AFTER they left."""
+    return _member_removed_commit("leave")
+
+
+def s_boundary_adjacent_begins():
+    """Two begins of one member at end-1us and at end (as-of core): sections 1 and 2 both succeed, no deadlock."""
+    setup_users(2)
+    circle = new_circle(1)
+    end = section1_end(circle)
+    def core(t_expr):
+        return (f"select (select post_id::text || '|' || status from private.begin_submission_core('{uid(1)}', {t_expr}, '{circle}'::uuid, "
+                f"'{uuidlib.uuid4()}'::uuid, null))")
+    res = race_raw([core(f"'{end}'::timestamptz - interval '1 microsecond'"), core(f"'{end}'::timestamptz")])
+    secs = must(f"select string_agg(section::text, ',' order by section) as s from public.daily_posts where circle_id = '{circle}'", readonly=True)[0]["s"]
+    return not bad_results(res) and all(x.endswith("|pending") for x in res) and secs == "1,2", f"as_of {end}-1us and {end}: sections={secs} results={[x[:30] for x in res]}"
+
+
+def s_two_members_same_section():
+    """Two members of one circle begin in the same section at once: both succeed (one live contribution PER MEMBER)."""
+    setup_users(3)
+    circle = new_circle(1)
+    add_member_today(circle, 2)
+    res = race([(1, begin_expr(circle, uuidlib.uuid4())), (2, begin_expr(circle, uuidlib.uuid4()))])
+    return not bad_results(res) and all(x.endswith("|pending") for x in res), f"results={[x[:40] for x in res]}"
+
+
+def s_delete_vs_begin():
+    """delete_contribution of the ready post of the open section races a new begin in that section: either order is legal (the
+    begin is refused section_already_used, or lands after the delete); never two live posts in the section, no deadlock."""
+    setup_users(2)
+    circle = new_circle(1)
+    target = ready_post(1, circle)
+    res = race([(1, f"select public.delete_contribution('{target}'::uuid)::text"), (1, begin_expr(circle, uuidlib.uuid4()))])
+    live = must(f"select count(*) as n from public.daily_posts where circle_id = '{circle}' and section = 1 and (status = 'ready' or (status = 'pending' and replaces_post_id is null))", readonly=True)[0]["n"]
+    ok = not bad_results(res) and live <= 1 and (res[1].endswith("|pending") or res[1] == "ERR P0001 section_already_used")
+    return ok, f"delete={res[0][:20]} begin={res[1][:40]} live_in_section={live}"
+
+
+def s_begin_vs_circle_deletion():
+    """A begin races the deletion of its circle: no deadlock or lock timeout; the circle ends soft-deleted."""
+    setup_users(2)
+    circle = new_circle(1)
+    res = race([(1, begin_expr(circle, uuidlib.uuid4())), (1, f"select public.delete_circle('{circle}'::uuid, 'Conc')::text")])
+    d = must(f"select deleted_at is not null as gone from public.circles where id = '{circle}'", readonly=True)[0]["gone"]
+    return not bad_results(res) and d is True, f"begin={res[0][:40]} delete={res[1][:40]} deleted={d}"
+
+
+def _candidate_setup():
+    setup_users(2)
+    circle = new_circle(1)
+    must(f"insert into public.push_tokens (token, user_id, platform) values ('zz-conc-token-' || '{uid(1)}', '{uid(1)}', 'ios');")
+    end = section1_end(circle)
+    due = f"'{end}'::timestamptz - interval '20 minutes'"      # send_at = end - 30 minutes has passed, the section is still open
+    return circle, end, due
+
+
+def s_candidates_vs_commit_remove_sweeper():
+    """The reminder candidate query races a commit, a removal and the expiry sweeper: no deadlock, every call completes."""
+    circle, end, due = _candidate_setup()
+    target = ready_post(1, circle)
+    pend = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', {due}, '{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")
+    fake = pend[0]["id"] if pend else None
+    exprs = [f"select count(*)::text from private.capture_reminder_candidates({due})",
+             f"select private.delete_post_core('{uid(1)}', {due}, '{target}'::uuid, true)::text",
+             f"select private.sweep_expired_pending({due})::text"]
+    res = race_raw(exprs)
+    return not bad_results(res), f"as_of end-20min of {end}: results={[x[:30] for x in res]} pending={fake}"
+
+
+def s_two_candidate_calls():
+    """Two simultaneous reminder candidate calls: no deadlock, both complete with the same candidate count."""
+    circle, end, due = _candidate_setup()
+    res = race_raw([f"select count(*)::text from private.capture_reminder_candidates({due})"] * 2)
+    return not bad_results(res) and all(x.isdigit() for x in res), f"as_of end-20min of {end}: counts={res}"
 
 
 def s_limit_vs_freeze():
@@ -540,16 +745,23 @@ def s_dead_letter_requeue():
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
                                          s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
+                                         s_replace_vs_remove, s_commit_vs_boundary, s_sweeper_vs_commit, s_cross_circle_begins, s_setlimit_vs_begin,
+                                         s_same_request_race, s_commit_vs_remove_member, s_commit_vs_leave, s_boundary_adjacent_begins, s_two_members_same_section,
+                                         s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls,
                                          s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue)}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--allow-late", action="store_true", help="run even between 23:05 and 24:00 UTC (strict-section scenarios use the real clock and a day change breaks them)")
     ap.add_argument("--cleanup-only", action="store_true", help="remove leftover synthetic rows (after an interrupted run) and exit")
     ap.add_argument("names", nargs="*")
     a = ap.parse_args()
     names = a.names or list(SCENARIOS)
+    clk = must("select extract(hour from clock_timestamp() at time zone 'UTC')::int as h, extract(minute from clock_timestamp() at time zone 'UTC')::int as m", readonly=True)[0]
+    if clk["h"] == 23 and clk["m"] >= 5 and not a.allow_late and not a.cleanup_only:
+        print("refusing to start between 23:05 and 24:00 UTC (the strict-section scenarios use the real clock); rerun later or pass --allow-late"); return 2
     saved = must("select max_circle_members, max_circles_per_user from public.app_config", readonly=True)[0]
     u0, c0 = leftovers()
     if a.cleanup_only:

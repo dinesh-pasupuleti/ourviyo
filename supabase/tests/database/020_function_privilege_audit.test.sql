@@ -80,6 +80,10 @@ insert into zz_allowed_execute values ('private.api_get_submission_state(uuid)':
 insert into zz_allowed_execute values ('public.list_my_contributions(date,integer,timestamptz,uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_list_my_contributions(date,integer,timestamptz,uuid)'::regprocedure, 'authenticated');
 
+-- Migration 19 (strict sections): get_today_sections; the options, state and list RPCs keep their signatures
+insert into zz_allowed_execute values ('public.get_today_sections()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_today_sections()'::regprocedure, 'authenticated');
+
 -- Migration 7 (deletion_and_jobs)
 insert into zz_allowed_execute values ('public.delete_circle(uuid,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.request_account_deletion()'::regprocedure, 'authenticated');

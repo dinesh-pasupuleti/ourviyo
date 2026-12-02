@@ -7,6 +7,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 select plan(99);
+update public.app_config set max_circle_members = 20, max_circles_per_user = 5, pending_upload_ttl_minutes = 30, reminder_lead_minutes = 30, active_day_start = '06:00';   -- pinned transaction-locally: shared committed state (e.g. a concurrency run) must not leak in
 
 create function pg_temp.zv_u(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000240' || lpad(to_hex(n), 4, '0'))::uuid $$;
 create function pg_temp.zv_k(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000241' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -71,6 +72,8 @@ begin
       values (pg_temp.zv_k(p_n), pg_temp.zv_u(u), case when u = p_users[1] then 'owner' else 'member' end, p_date);
   end loop;
   perform private.ensure_frozen_as_of(pg_temp.zv_k(p_n), p_at);
+  -- migration 19: new windows are strict sections; this file proves the LEGACY capture-window rules (windows without active_opens_at)
+  update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = pg_temp.zv_k(p_n));
 end $f$;
 select pg_temp.zv_circle(1, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[1, 2, 3]);                 -- KA: UTC, New York, London
 select pg_temp.zv_circle(2, date '2026-03-08', timestamptz '2026-03-08 12:00:00+00', array[11]);                    -- New York spring-forward day
@@ -133,6 +136,8 @@ select pg_temp.zv_clear(1);
 select is(pg_temp.zv_b(1, 21, '2026-06-15 12:00:00+00', 1, 'camera', '2020-01-01 00:00:00', 7) ~ '\|pending$' and pg_temp.zv_cap(21) = '06-15 12:00:00|camera_server', true, '21 a camera capture ignores any declared old timestamp or offset');
 select pg_temp.zv_clear(1);
 
+select private.ensure_frozen_as_of(pg_temp.zv_k(1), timestamptz '2026-06-15 23:30:00+00');
+update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = pg_temp.zv_k(1));   -- legacy rules (migration 19)
 -- ===== midnight boundary in two zones ==============================================================================================
 select is(pg_temp.zv_b(1, 30, '2026-06-15 23:30:00+00', 1, 'library', '2026-06-15 23:10:00', 0) ~ '\|pending$' and pg_temp.zv_b(3, 31, '2026-06-15 23:30:00+00', 1, 'library', '2026-06-15 23:10:00', 0) ~ '\|pending$', true,
           '22 23:10Z is today for a UTC member and for a London member whose window opened at 23:00Z');
@@ -245,6 +250,7 @@ select is((select string_agg(p.proname || ':' || p.prosecdef::text, ',' order by
 
 -- ===== direct API call (real clock, role authenticated) ==============================================================================
 create temp table zv_circ as select pg_temp.zv_as(5, $$select public.create_circle('ZT')::text$$) as circle;
+update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = (select circle::uuid from zv_circ));   -- legacy rules: real clock
 select is(pg_temp.zv_as(5, format($$select (select post_id from public.begin_submission(%L::uuid, %L::uuid, null, 'library', '2020-01-01 10:00:00', 0))::text$$, (select circle from zv_circ), pg_temp.zv_r(80))),
           'ERR P0001 capture_outside_window', '54 a direct API call declaring an old library timestamp is rejected');
 select is((select count(*) from public.daily_posts where user_id = pg_temp.zv_u(5)), 0::bigint, '55 and leaves no row behind');

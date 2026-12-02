@@ -9,6 +9,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 select plan(56);
+select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick'));   -- the live per-minute cron tick would otherwise race this file's tick calls (skipped result, extra job_runs row); a skipped real tick is harmless
 
 create function pg_temp.zc_t0() returns timestamptz language sql immutable as $$ select timestamptz '2026-06-14 10:00:00+00' $$;
 create function pg_temp.zc_pfx(n int) returns text language sql immutable as $$ select '00000230-0000-4000-8000-' || lpad(to_hex(n), 12, '0') $$;

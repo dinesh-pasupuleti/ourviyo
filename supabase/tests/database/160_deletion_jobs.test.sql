@@ -7,6 +7,8 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 select plan(40);
+select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick'));   -- the live per-minute cron tick would otherwise race this file's tick calls (skipped result, extra job_runs row); a skipped real tick is harmless
+update public.app_config set max_circle_members = 20, max_circles_per_user = 5, pending_upload_ttl_minutes = 30, reminder_lead_minutes = 30, active_day_start = '06:00';   -- pinned transaction-locally: shared committed state (e.g. a concurrency run) must not leak in
 
 create function pg_temp.zd_u(n int) returns uuid language sql immutable
   as $$ select ('00000000-0000-4000-8000-00000010' || lpad(to_hex(n), 4, '0'))::uuid $$;

@@ -6,6 +6,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 select plan(48);
+update public.app_config set max_circle_members = 20, max_circles_per_user = 5, pending_upload_ttl_minutes = 30, reminder_lead_minutes = 30, active_day_start = '06:00';   -- pinned transaction-locally: shared committed state (e.g. a concurrency run) must not leak in
 
 create function pg_temp.zm_u(n int) returns uuid language sql immutable
   as $$ select ('00000000-0000-4000-8000-00000013' || lpad(to_hex(n), 4, '0'))::uuid $$;

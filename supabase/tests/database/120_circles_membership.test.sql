@@ -7,6 +7,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 select plan(85);
+update public.app_config set max_circle_members = 20, max_circles_per_user = 5, pending_upload_ttl_minutes = 30, reminder_lead_minutes = 30, active_day_start = '06:00';   -- pinned transaction-locally: shared committed state (e.g. a concurrency run) must not leak in
 
 -- ----- helpers (temp; never reach a migration) ---------------------------------------------------------------
 create function pg_temp.zz_u(n int) returns uuid language sql immutable

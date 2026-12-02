@@ -8,6 +8,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 select plan(51);
+update public.app_config set max_circle_members = 20, max_circles_per_user = 5, pending_upload_ttl_minutes = 30, reminder_lead_minutes = 30, active_day_start = '06:00';   -- pinned transaction-locally: shared committed state (e.g. a concurrency run) must not leak in
 
 create function pg_temp.zp_u(n int) returns uuid language sql immutable
   as $$ select ('00000000-0000-4000-8000-0000000e' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -82,6 +83,8 @@ begin
   insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values (p_id, pg_temp.zp_u(1), 'owner', date '2026-06-15');
   insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values (p_id, pg_temp.zp_u(2), 'member', date '2026-06-15');
   perform private.ensure_frozen_as_of(p_id, timestamptz '2026-06-15 00:00:00+00');
+  -- migration 19: new windows are strict sections; this file proves the LEGACY whole-day rules (windows without active_opens_at)
+  update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = p_id);
 end $f$;
 select pg_temp.zp_circle('00000000-0000-4000-8000-0000000ea001');   -- K
 select pg_temp.zp_circle('00000000-0000-4000-8000-0000000ea002');   -- K2
@@ -103,6 +106,8 @@ select is((select string_agg(slot::text, ',' order by slot) from public.daily_po
 select is(pg_temp.zp_begin(1, 5, '2026-06-15 12:00:20+00'), 'ERR P0001 daily_limit_reached', '9 the fifth new photo is refused (frozen limit 4)');
 select is(pg_temp.zp_begin(1, 6, '2026-06-15 12:31:00+00') ~ '\|pending$', true, '10 after the 30 minutes, expired pendings free the capacity at REQUEST time');
 select is((select count(*) from public.daily_posts where user_id = pg_temp.zp_u(1) and circle_id = '00000000-0000-4000-8000-0000000ea001' and status = 'expired'), 4::bigint, '11 the four expired pendings are marked expired and release their slots');
+select private.ensure_frozen_as_of('00000000-0000-4000-8000-0000000ea001', timestamptz '2026-06-16 00:00:00+00');
+update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = '00000000-0000-4000-8000-0000000ea001');   -- legacy rules (migration 19)
 insert into zp_ids values ('p7', pg_temp.zp_begin(1, 7, '2026-06-16 00:00:00+00'));
 select is((select split_part(v, '|', 2) from zp_ids where k = 'p7') || ',' || (select local_date::text from public.daily_posts where request_id = pg_temp.zp_req(7)),
           'pending,2026-06-16', '12 at the closing instant the next date''s window opens (windows tile): the request freezes 06-16 and lands there');
@@ -181,6 +186,7 @@ select is((select (b.public, b.file_size_limit, b.allowed_mime_types)::text from
 insert into auth.users (id, email, raw_user_meta_data) values (pg_temp.zp_u(4), 'zp-4@example.invalid', '{"timezone":"UTC"}');
 update public.profiles set onboarded_at = now(), age_confirmed_at = now() where onboarded_at is null;   -- Migration 10: circle entry requires onboarding
 insert into zp_ids values ('real', pg_temp.zp_as(4, $$select public.create_circle('Real')::text$$));
+update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = (select v::uuid from zp_ids where k = 'real'));   -- legacy rules: this test uses the real clock
 select matches(pg_temp.zp_as(4, format($$select (select post_id || '|' || status from public.begin_submission(%L::uuid, %L::uuid))$$, (select v from zp_ids where k = 'real'), pg_temp.zp_req(900))),
                '^[0-9a-f-]{36}\|pending$', '49 the public RPC begins a submission for the creator''s open window with the real clock');
 select is(pg_temp.zp_as(4, $$select (select count(*) from public.get_submission_options() where used = 1 and remaining = 3 and has_window and photo_limit = 4)::text$$), '1', '50 get_submission_options reports the deadline window, used 1 and remaining 3');

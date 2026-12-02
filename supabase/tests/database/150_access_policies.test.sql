@@ -10,6 +10,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
 select plan(52);
+update public.app_config set max_circle_members = 20, max_circles_per_user = 5, pending_upload_ttl_minutes = 30, reminder_lead_minutes = 30, active_day_start = '06:00';   -- pinned transaction-locally: shared committed state (e.g. a concurrency run) must not leak in
 
 create function pg_temp.zq_u(n int) returns uuid language sql immutable
   as $$ select ('00000000-0000-4000-8000-0000000f' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -41,6 +42,7 @@ insert into public.circle_photo_limits (circle_id, effective_from_date, photo_li
 insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values
   (pg_temp.zq_k(), pg_temp.zq_u(1), 'owner', date '2026-06-15'), (pg_temp.zq_k(), pg_temp.zq_u(2), 'member', date '2026-06-15');
 select private.ensure_frozen_as_of(pg_temp.zq_k(), timestamptz '2026-06-15 00:00:00+00');
+update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = pg_temp.zq_k());   -- migration 19: this file proves the legacy whole-day rules
 -- story S (06-15): reveals u1 06-16 08:00Z, u2 06-16 07:00Z. Posts: u1 ready P1, u1 pending P3, u2 ready P2.
 create temp table zq_s as select id from public.daily_stories where circle_id = pg_temp.zq_k();
 create function pg_temp.zq_post(p_id text, p_user int, p_status text) returns void language plpgsql as $f$
@@ -149,6 +151,7 @@ update public.profiles set deletion_requested_at = null where id = pg_temp.zq_u(
 
 -- ===== Storage INSERT / UPDATE / DELETE policies (real clock: a circle created now) =================================================
 create temp table zq_r as select pg_temp.zq_as(1, $$select public.create_circle('R')::text$$) as circle;
+update public.member_day_windows set active_opens_at = null where story_id in (select id from public.daily_stories where circle_id = (select circle::uuid from zq_r));   -- legacy rules: real clock
 create temp table zq_p as select split_part(pg_temp.zq_as(1, format($$select (select post_id || '|' || status from public.begin_submission(%L::uuid, gen_random_uuid()))$$, (select circle from zq_r))), '|', 1) as post;
 select is((select count(*) from zq_p where post ~ '^[0-9a-f-]{36}$'), 1::bigint, '40 setup: a pending submission exists in a freshly created circle');
 select is(pg_temp.zq_as(1, format($$insert into storage.objects (bucket_id, name) select 'photos', display_path from public.daily_posts where id = %L::uuid returning 'inserted'$$, (select post from zq_p))), 'inserted', '41 the author may insert the object of their matching pending post');
