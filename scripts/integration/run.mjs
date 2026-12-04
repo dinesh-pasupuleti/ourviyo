@@ -135,7 +135,7 @@ try {
   check('B redeems the invite', !red.error && red.data?.[0]?.status === 'ok', err(red));
   check('B and A see the circle; C (a stranger) does not', (await B.client.from('circles').select('id')).data?.length === 1 && (await A.client.from('circles').select('id')).data?.length === 1 && (await C.client.from('circles').select('id')).data?.length === 0);
   check('invite hash is not readable', !!(await A.client.from('circle_invites').select('secret_hash')).error);
-  check('C cannot begin a submission in a circle they are not in', !!(await C.client.rpc('begin_submission', { p_circle: circle.data, p_request: randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5') })).error);
+  check('C cannot begin a submission in a circle they are not in (not_authorized)', /not_authorized/.test((await C.client.rpc('begin_submission', { p_circle: circle.data, p_request: randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5') })).error?.message ?? ''));
   check('the owner cannot request account deletion while owning a circle', /owns_circles/.test((await A.client.rpc('request_account_deletion')).error?.message ?? ''));
   check('B can leave the circle', !(await B.client.rpc('leave_circle', { p_circle: circle.data })).error);
   check('after leaving, B no longer sees the circle', (await B.client.from('circles').select('id')).data?.length === 0);

@@ -34,10 +34,14 @@ end $f$;
 create function pg_temp.zk_try(p_sql text) returns text language plpgsql as $f$
 declare r text;
 begin execute p_sql into r; return coalesce(r, 'null'); exception when others then if sqlstate in ('55P03', '57014', '40P01', '40001') then raise; end if; return 'ERR ' || sqlstate || ' ' || sqlerrm; end $f$;
+-- migration 21: a strict camera begin needs a capture time. Unless a test passes one, a camera call declares a capture at p_asof
+-- (UTC, offset 0); an idempotent RETRY of a camera request must pass the ORIGINAL instant explicitly.
+create function pg_temp.zk_at(t timestamptz) returns text language sql stable as $$ select to_char(t at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') $$;
 create function pg_temp.zk_b(p_u int, p_req int, p_asof timestamptz, p_circle int, p_src text default 'camera', p_local text default null,
                              p_off int default null, p_rep uuid default null) returns text language plpgsql as $f$
 declare v text;
 begin
+  if p_src = 'camera' and p_local is null then p_local := pg_temp.zk_at(p_asof); p_off := 0; end if;
   select r.post_id::text || '|' || r.status into v
     from private.begin_submission_core(pg_temp.zk_u(p_u), p_asof, pg_temp.zk_k(p_circle), pg_temp.zk_r(p_req), p_rep, p_src, p_local, p_off) r;
   return v;
@@ -282,12 +286,12 @@ select is(pg_temp.zk_b(1, 147, timestamptz '2026-06-15 12:00:00+00', 1, 'library
 select pg_temp.zk_clear(1);
 select is(pg_temp.zk_b(1, 148, timestamptz '2026-06-15 03:00:00+00', 1, 'library', '2026-06-15 03:00:00', 0), 'ERR P0001 no_open_section', '57 a gallery photo in the quiet period has no section to go to');
 create temp table zk_cam as select pg_temp.zk_b(1, 149, timestamptz '2026-06-15 12:00:00+00', 1, 'camera', '2020-01-01 00:00:00', 0) as v;
-select is((select v from zk_cam) ~ '\|pending$' and (select section from public.daily_posts where request_id = pg_temp.zk_r(149)) = 2, true, '58 a camera capture uses the server time (section 2) and ignores declared timestamps');
+select is((select v from zk_cam) || ',' || (select count(*) from public.daily_posts where request_id = pg_temp.zk_r(149))::text, 'ERR P0001 capture_outside_section,0', '58 a strict camera capture is judged by its declared time (migration 21): an old one is refused and never replaced by the server time');
 select pg_temp.zk_clear(1);
 
 -- ===== idempotent retry across a boundary ===================================================================================================================
 create temp table zk_i as select pg_temp.zk_b(1, 150, timestamptz '2026-06-15 10:29:00+00', 1) as v;
-select is(pg_temp.zk_b(1, 150, timestamptz '2026-06-15 10:31:00+00', 1), split_part((select v from zk_i), '|', 1) || '|expired', '59 a retry of the same request after the section boundary returns the ORIGINAL post with its CURRENT status expired (it was capped at the section end); no new section is consumed');
+select is(pg_temp.zk_b(1, 150, timestamptz '2026-06-15 10:31:00+00', 1, 'camera', '2026-06-15 10:29:00', 0), split_part((select v from zk_i), '|', 1) || '|expired', '59 a retry of the same request after the section boundary returns the ORIGINAL post with its CURRENT status expired (it was capped at the section end); no new section is consumed');
 select is((select section from public.daily_posts where request_id = pg_temp.zk_r(150)), 1::smallint, '60 and it is still the section-1 row');
 select is(pg_temp.zk_b(1, 150, timestamptz '2026-06-15 10:31:00+00', 1, 'library', '2026-06-15 10:30:30', 0), 'ERR P0001 idempotency_conflict', '61 a retry with different capture inputs is a conflict');
 select pg_temp.zk_clear(1);
@@ -478,11 +482,11 @@ select is((select count(*) from public.storage_cleanup_queue q where q.reason = 
 create temp table zk_c1 as select pg_temp.zk_ready(25, 200, timestamptz '2026-06-15 07:00:00+00', timestamptz '2026-06-15 07:05:00+00', 18) as v;
 select is(pg_temp.zk_commit(25, (select v::uuid from zk_c1), timestamptz '2026-06-15 12:00:00+00'), 'ready', 'R8 a commit retried after the section closed is a no-op success (the post is already ready)');
 create temp table zk_c2 as select pg_temp.zk_b(1, 201, timestamptz '2026-06-15 12:00:00+00', 1) as v;
-select is(pg_temp.zk_b(1, 201, timestamptz '2026-06-15 12:00:01+00', 4), 'ERR P0001 idempotency_conflict', 'R9 the same request id for a different circle is a conflict');
+select is(pg_temp.zk_b(1, 201, timestamptz '2026-06-15 12:00:01+00', 4, 'camera', '2026-06-15 12:00:00', 0), 'ERR P0001 idempotency_conflict', 'R9 the same request id for a different circle is a conflict');
 select pg_temp.zk_clear(1);
 create temp table zk_c3 as select pg_temp.zk_ready(26, 202, timestamptz '2026-06-15 07:00:00+00', timestamptz '2026-06-15 07:05:00+00', 18) as v;
 select pg_temp.zk_del(26, (select v::uuid from zk_c3), timestamptz '2026-06-15 08:00:00+00', true);
-select is(pg_temp.zk_b(26, 202, timestamptz '2026-06-15 08:30:00+00', 18), (select v from zk_c3) || '|deleted', 'R10 a retry of a request whose post was removed returns the original post with status deleted (it never creates a second one)');
+select is(pg_temp.zk_b(26, 202, timestamptz '2026-06-15 08:30:00+00', 18, 'camera', '2026-06-15 07:00:00', 0), (select v from zk_c3) || '|deleted', 'R10 a retry of a request whose post was removed returns the original post with status deleted (it never creates a second one)');
 -- strict commit after the member was removed, and a rejoiner's pre-rejoin pending post
 create temp table zk_d1 as select pg_temp.zk_b(25, 203, timestamptz '2026-06-15 11:00:00+00', 18) as v;
 update public.circle_memberships set left_at = now(), left_reason = 'removed' where circle_id = pg_temp.zk_k(18) and user_id = pg_temp.zk_u(25);
@@ -620,7 +624,7 @@ create temp table zk_st as select pg_temp.zk_as(24, $$select public.create_circl
 -- section 1 ends in 10 minutes: window 8 hours long, active start 110 minutes ago
 update public.member_day_windows w set opens_at = clock_timestamp() - interval '2 hours', active_opens_at = clock_timestamp() - interval '110 minutes', closes_at = clock_timestamp() - interval '110 minutes' + interval '8 hours'
  where w.story_id in (select id from public.daily_stories where circle_id = (select circle::uuid from zk_st));
-create temp table zk_sp as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid))$$, (select circle from zk_st), pg_temp.zk_r(300))) as post;
+create temp table zk_sp as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid, null, 'camera', %L, 0))$$, (select circle from zk_st), pg_temp.zk_r(300), pg_temp.zk_at(clock_timestamp()))) as post;
 select is((select (d.expires_at = e.ends_at)::text from public.daily_posts d join public.member_day_windows w on w.story_id = d.story_id and w.user_id = d.user_id
              join public.daily_stories s on s.id = d.story_id cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer) e
             where d.id = (select post::uuid from zk_sp) and e.k = 1), 'true', 'R64 the pending post of the real-clock circle expires exactly at the section end (10 minutes away, not 30)');
@@ -635,10 +639,10 @@ select is(pg_temp.zk_as(24, format($$insert into storage.objects (bucket_id, nam
 delete from public.daily_posts where id = (select post::uuid from zk_sp);
 update public.member_day_windows w set opens_at = clock_timestamp() - interval '2 hours', active_opens_at = clock_timestamp() - interval '110 minutes', closes_at = clock_timestamp() - interval '110 minutes' + interval '8 hours'
  where w.story_id in (select id from public.daily_stories where circle_id = (select circle::uuid from zk_st));
-create temp table zk_sr as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid))$$, (select circle from zk_st), pg_temp.zk_r(301))) as post;
+create temp table zk_sr as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid, null, 'camera', %L, 0))$$, (select circle from zk_st), pg_temp.zk_r(301), pg_temp.zk_at(clock_timestamp()))) as post;
 select pg_temp.zk_objs((select post::uuid from zk_sr));
 select is(pg_temp.zk_as(24, format($$select public.commit_submission(%L::uuid, 1080, 1440, null)$$, (select post from zk_sr))), 'ready', 'R68 a strict post of the real-clock circle commits through the public RPC');
-create temp table zk_sq as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid, %L::uuid))$$, (select circle from zk_st), pg_temp.zk_r(302), (select post from zk_sr))) as post;
+create temp table zk_sq as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid, %L::uuid, 'camera', %L, 0))$$, (select circle from zk_st), pg_temp.zk_r(302), (select post from zk_sr), pg_temp.zk_at(clock_timestamp()))) as post;
 select is((select (slot is null)::text || ',' || section::text || ',' || status from public.daily_posts where id = (select post::uuid from zk_sq)), 'true,1,pending', 'R69 the pending replacement holds no slot and inherits section 1');
 select is(pg_temp.zk_as(24, format($$insert into storage.objects (bucket_id, name) select 'photos', display_path from public.daily_posts where id = %L::uuid returning 'inserted'$$, (select post from zk_sq))), 'inserted', 'R70 a replacement upload before the section end is allowed');
 update public.member_day_windows w set opens_at = clock_timestamp() - interval '4 hours', active_opens_at = clock_timestamp() - interval '3 hours', closes_at = clock_timestamp() - interval '3 hours' + interval '8 hours'

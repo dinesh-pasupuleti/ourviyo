@@ -155,7 +155,8 @@ const opt = (extra: Partial<SubmissionOption> = {}): SubmissionOption => ({
 const mine = (extra: Partial<Contribution> = {}): Contribution => ({
   postId: 'old', circleId: 'a', circleName: 'Family', localDate: '2026-12-01', slot: 2, section: 2, caption: null, capturedAtMs: null, committedAtMs: 1, width: 1, height: 1, canRemove: true, canReplace: true, ...extra,
 });
-const camera = { source: 'camera' as const, capture: { kind: 'missing' as const } };
+// a camera shot taken at 11:00, inside moment 2
+const camera = { source: 'camera' as const, capture: { kind: 'instant' as const, iso: '2026-12-01T11:00:00.000Z', local: '2026-12-01T11:00:00', offsetMinutes: 0 } };
 const lib = (iso: string) => ({ source: 'library' as const, capture: { kind: 'instant' as const, iso, local: iso.slice(0, 19), offsetMinutes: 0 } });
 const row = (o: SubmissionOption, photo: Parameters<typeof buildDestinationRows>[3] = camera, now = at('2026-12-01T12:00:00Z'), list: Contribution[] = [], ctx?: Parameters<typeof buildDestinationRows>[6]) =>
   buildDestinationRows([{ id: 'a', name: 'Family' }], [o], list, photo, now, 'UTC', ctx)[0];
@@ -184,8 +185,10 @@ test('picker: no active section, quiet period, last section over, and a boundary
   assert.equal(row(none, camera, at('2026-12-01T03:00:00Z'), [], { sections: [], quietCircles: new Set(['a']) }).disabledReason, 'Moments open at 6:00 AM.');
   assert.match(row({ ...none, nextSectionStartsAtMs: SE }).disabledReason ?? '', /Next moment opens at 3:00 PM/);
   assert.match(row({ ...none, nextSectionStartsAtMs: null }).disabledReason ?? '', /no more moments today/);
-  assert.equal(row(opt({ nextSectionStartsAtMs: null }), camera, SE).disabledReason, 'This moment closed at 3:00 PM. There are no more moments today.');
-  assert.equal(row(opt({ nextSectionStartsAtMs: SE + H }), camera, SE).disabledReason, 'This moment closed at 3:00 PM. The next one opens at 4:00 PM.');
+  const inTime = lib('2026-12-01T11:00:00Z');
+  assert.equal(row(opt({ nextSectionStartsAtMs: null }), inTime, SE).disabledReason, 'This moment closed at 3:00 PM. There are no more moments today.');
+  assert.equal(row(opt({ nextSectionStartsAtMs: SE + H }), inTime, SE).disabledReason, 'This moment closed at 3:00 PM. The next one opens at 4:00 PM.');
+  assert.match(row(opt(), camera, SE).disabledReason ?? '', /belongs to a section that has ended/);
   assert.equal(row(opt(), camera, SE - 1).disabledReason, null);
 });
 

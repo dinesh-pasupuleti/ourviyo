@@ -2,6 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
+import type { Result } from '../auth/api';
 import { useAuth } from '../auth/provider';
 import type { AuthFailure } from '../auth/errors.ts';
 import { useMyCircles } from '../circles/hooks.ts';
@@ -9,6 +10,7 @@ import { useResource } from '../circles/use-resource.ts';
 import { createRecheckBudget, startBoundaryTimers, type BoundaryPlan, type Timers } from './boundary-refresh.ts';
 import { getSubmissionOptions, getTodaySections, listMyContributions } from './api.ts';
 import { usePhotos } from './provider.tsx';
+import { rememberServerClock, type ClockAnchor } from './server-clock.ts';
 import type { Variant } from './signed-url-cache.ts';
 import type { Contribution, ContributionCursor } from './types.ts';
 
@@ -18,9 +20,15 @@ export function useViewerTimeZone(): string {
   return state.status === 'signedIn' && state.profile.kind === 'ready' ? state.profile.profile.timezone : 'UTC';
 }
 
+/** Keeps the latest server clock offset, which stamps the next camera shot. */
+function anchorClock<T extends ClockAnchor>(res: Result<T[]>): Result<T[]> {
+  if (res.ok) rememberServerClock(res.value[0]);
+  return res;
+}
+
 export function useSubmissionOptions() {
   const { changeToken } = usePhotos();
-  const load = useCallback(() => getSubmissionOptions(), []);
+  const load = useCallback(async () => anchorClock(await getSubmissionOptions()), []);
   const r = useResource(load);
   const { refetch } = r;
   useEffect(() => {
@@ -31,7 +39,7 @@ export function useSubmissionOptions() {
 
 export function useTodaySections() {
   const { changeToken } = usePhotos();
-  const load = useCallback(() => getTodaySections(), []);
+  const load = useCallback(async () => anchorClock(await getTodaySections()), []);
   const r = useResource(load);
   const { refetch } = r;
   useEffect(() => {

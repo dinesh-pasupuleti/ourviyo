@@ -19,6 +19,10 @@ How it works (no extra dependency, no password: it uses the already-authorized `
     Their cleanup deletes only rows matching that exact path pattern (and, in a normal run, only the ids this run created),
     refuses to delete more than 500, and also runs in --cleanup-only. Scenario 16 runs entirely inside ONE transaction so the
     dead rows it creates are never visible to the live tick.
+Camera captures (docs/PHASE4_PLAN.md section 0.11, strict windows): every camera begin, public or core, passes a capture time
+(UTC wall clock, offset 0) consistent with its as-of: the server clock for public calls, an instant at or just before the explicit
+as-of for core calls. The suite therefore needs the camera-capture-eligibility migration deployed.
+
 The project reference is read from supabase/.temp/project-ref at run time and is never printed or committed.
 """
 import argparse, concurrent.futures as cf, json, os, re, subprocess, sys, tempfile, time, uuid as uuidlib
@@ -223,9 +227,34 @@ def section1_end(circle):
                 f"join public.daily_stories s on s.id = w.story_id where s.circle_id = '{circle}' limit 1", readonly=True)[0]["e"]
 
 
-def begin_expr(circle, req, replaces=None):
+def local_text(ts_expr):
+    """SQL expression: the instant `ts_expr` as the app sends a capture time (UTC wall clock text; pass offset 0 with it)."""
+    return f"to_char(({ts_expr}) at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US')"
+
+
+NOW_LOCAL = local_text("clock_timestamp()")   # "captured now": evaluated before the call, so never ahead of the clock read under the locks
+
+
+def camera_args(captured=NOW_LOCAL):
+    """The (source, captured local, offset) arguments of a camera begin."""
+    return f"'camera', {captured}, 0"
+
+
+def begin_expr(circle, req, replaces=None, captured=NOW_LOCAL):
     rep = f"'{replaces}'::uuid" if replaces else "null::uuid"
-    return f"select (select post_id::text || '|' || status from public.begin_submission('{circle}'::uuid, '{req}'::uuid, {rep}))"
+    return f"select (select post_id::text || '|' || status from public.begin_submission('{circle}'::uuid, '{req}'::uuid, {rep}, {camera_args(captured)}))"
+
+
+def api_begin(circle, replaces=None):
+    """Setup SELECT (run with as_user): a camera begin captured now through the definer implementation; returns the post id as `id`."""
+    rep = f"'{replaces}'::uuid" if replaces else "null::uuid"
+    return f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, {rep}, {camera_args()})"
+
+
+def core_begin_from(user, as_of, circle, captured_at, req=None):
+    """FROM item: a camera begin through the core with an explicit as-of; `captured_at` is a timestamptz expression consistent with it."""
+    return (f"private.begin_submission_core('{uid(user)}', {as_of}, '{circle}'::uuid, '{req or uuidlib.uuid4()}'::uuid, null, "
+            f"{camera_args(local_text(captured_at))})")
 
 
 def fake_objects(post):
@@ -234,7 +263,7 @@ def fake_objects(post):
 
 
 def ready_post(owner, circle):
-    r = as_user(owner, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    r = as_user(owner, api_begin(circle))[0]["id"]
     fake_objects(r)
     as_user(owner, f"select private.api_commit_submission('{r}'::uuid, 1080, 1440, null) as s")
     return r
@@ -267,7 +296,7 @@ def s_double_commit():
     """Three parallel identical commits of one pending post: all succeed as 'ready', exactly one ready row and contribution."""
     setup_users(2)
     circle = new_circle(1)
-    post = as_user(1, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    post = as_user(1, api_begin(circle))[0]["id"]
     fake_objects(post)
     res = race([(1, f"select public.commit_submission('{post}'::uuid, 1080, 1440, 'x')") for _ in range(3)])
     r = must(f"select (select count(*) from public.daily_posts where id = '{post}' and status = 'ready') as ready, "
@@ -281,7 +310,7 @@ def s_commit_vs_delete():
     setup_users(2)
     circle = new_circle(1)
     target = ready_post(1, circle)
-    rep = as_user(1, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, '{target}'::uuid)")[0]["id"]
+    rep = as_user(1, api_begin(circle, target))[0]["id"]
     fake_objects(rep)
     res = race([(1, f"select public.commit_submission('{rep}'::uuid, 1080, 1440, null)"),
                 (1, f"select public.delete_contribution('{target}'::uuid)::text")])
@@ -317,8 +346,9 @@ def s_commit_vs_boundary():
     setup_users(2)
     circle = new_circle(1)
     end = section1_end(circle)
-    post = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', '{end}'::timestamptz - interval '5 minutes', "
-                f"'{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    as_of = f"'{end}'::timestamptz - interval '5 minutes'"
+    shot = f"'{end}'::timestamptz - interval '6 minutes'"                  # captured a minute before the as-of, inside section 1
+    post = must(f"select post_id::text as id from {core_begin_from(1, as_of, circle, shot)}")[0]["id"]
     fake_objects(post)
     early = f"select private.commit_submission_core('{uid(1)}', '{end}'::timestamptz - interval '1 microsecond', '{post}'::uuid, 1080, 1440, null)"
     late = f"select private.commit_submission_core('{uid(1)}', '{end}'::timestamptz, '{post}'::uuid, 1080, 1440, null)"
@@ -334,8 +364,9 @@ def s_sweeper_vs_commit():
     setup_users(2)
     circle = new_circle(1)
     end = section1_end(circle)
-    post = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', '{end}'::timestamptz - interval '5 minutes', "
-                f"'{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    as_of = f"'{end}'::timestamptz - interval '5 minutes'"
+    shot = f"'{end}'::timestamptz - interval '6 minutes'"                  # captured a minute before the as-of, inside section 1
+    post = must(f"select post_id::text as id from {core_begin_from(1, as_of, circle, shot)}")[0]["id"]
     fake_objects(post)
     res = race_raw([f"select private.commit_submission_core('{uid(1)}', '{end}'::timestamptz - interval '1 microsecond', '{post}'::uuid, 1080, 1440, null)",
                     f"select private.sweep_expired_pending('{end}'::timestamptz)::text"])
@@ -385,7 +416,8 @@ def s_same_request_race():
     setup_users(2)
     circle = new_circle(1)
     req = uuidlib.uuid4()
-    res = race([(1, begin_expr(circle, req)), (1, begin_expr(circle, req))])
+    shot = must(f"select {NOW_LOCAL} as t", readonly=True)[0]["t"]      # one literal instant: a retry must repeat the same capture
+    res = race([(1, begin_expr(circle, req, captured=f"'{shot}'")), (1, begin_expr(circle, req, captured=f"'{shot}'"))])
     n = must(f"select count(*) as n from public.daily_posts where circle_id = '{circle}'", readonly=True)[0]["n"]
     ids = {x.split("|")[0] for x in res}
     return n == 1 and len(ids) == 1 and all(x.endswith("|pending") for x in res), f"results={[x[:40] for x in res]} rows={n}"
@@ -395,7 +427,7 @@ def _member_removed_commit(how):
     setup_users(3)
     circle = new_circle(1)
     add_member_today(circle, 2)
-    post = as_user(2, f"select post_id::text as id from private.api_begin_submission('{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    post = as_user(2, api_begin(circle))[0]["id"]
     fake_objects(post)
     away = (1, f"select public.remove_member('{circle}'::uuid, '{uid(2)}'::uuid)::text") if how == "remove" else (2, f"select public.leave_circle('{circle}'::uuid)::text")
     res = race([(2, f"select public.commit_submission('{post}'::uuid, 1080, 1440, null)"), away])
@@ -419,12 +451,34 @@ def s_boundary_adjacent_begins():
     setup_users(2)
     circle = new_circle(1)
     end = section1_end(circle)
-    def core(t_expr):
-        return (f"select (select post_id::text || '|' || status from private.begin_submission_core('{uid(1)}', {t_expr}, '{circle}'::uuid, "
-                f"'{uuidlib.uuid4()}'::uuid, null))")
+    def core(t_expr):      # each begin is captured at exactly its own as-of: the last microsecond of section 1 and the first instant of section 2
+        return f"select (select post_id::text || '|' || status from {core_begin_from(1, t_expr, circle, t_expr)})"
     res = race_raw([core(f"'{end}'::timestamptz - interval '1 microsecond'"), core(f"'{end}'::timestamptz")])
     secs = must(f"select string_agg(section::text, ',' order by section) as s from public.daily_posts where circle_id = '{circle}'", readonly=True)[0]["s"]
     return not bad_results(res) and all(x.endswith("|pending") for x in res) and secs == "1,2", f"as_of {end}-1us and {end}: sections={secs} results={[x[:30] for x in res]}"
+
+
+def s_camera_previous_section_race():
+    """Camera previous section races the new section (as-of core, one second into section 2): two begins carrying captures of section 1
+    (a minute and a microsecond before its end) are refused capture_outside_section and never create a row, in whatever order they run,
+    while a concurrent begin captured inside section 2 succeeds; the only row is that one, in section 2, stored as camera_client with
+    exactly its capture instant."""
+    setup_users(2)
+    circle = new_circle(1)
+    end = section1_end(circle)
+    as_of = f"'{end}'::timestamptz + interval '1 second'"
+    good = f"'{end}'::timestamptz + interval '500 milliseconds'"
+    stale = [f"'{end}'::timestamptz - interval '1 minute'", f"'{end}'::timestamptz - interval '1 microsecond'"]
+    reqs = [uuidlib.uuid4() for _ in range(3)]
+    res = race_raw([f"select (select post_id::text || '|' || status from {core_begin_from(1, as_of, circle, shot, req)})"
+                    for shot, req in zip([stale[0], good, stale[1]], reqs)])
+    r = must(f"select count(*) as n, count(*) filter (where request_id = '{reqs[1]}' and section = 2 and status = 'pending' "
+             f"and captured_at_source = 'camera_client' and captured_at = {good}) as good, "
+             f"count(*) filter (where request_id in ('{reqs[0]}', '{reqs[2]}')) as stale "
+             f"from public.daily_posts where circle_id = '{circle}'", readonly=True)[0]
+    refused = [res[0], res[2]] == ["ERR P0001 capture_outside_section"] * 2
+    ok = not bad_results(res) and refused and res[1].endswith("|pending") and r["n"] == 1 and r["good"] == 1 and r["stale"] == 0
+    return ok, f"as_of {end}+1s: results={[x[:40] for x in res]} rows={r['n']} good_row={r['good']} stale_rows={r['stale']}"
 
 
 def s_two_members_same_section():
@@ -480,7 +534,7 @@ def s_candidates_vs_commit_remove_sweeper():
     circle, end, due = _candidate_setup()
     # not readonly=True: the function is definer-only (the read-only role has no EXECUTE) and it also marks rows of ended sections skipped
     before = must(f"select count(*) as n from private.capture_reminder_candidates({due})")[0]["n"]
-    post = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', {due}, '{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    post = must(f"select post_id::text as id from {core_begin_from(1, due, circle, f'{due} - make_interval(mins => 1)')}")[0]["id"]
     fake_objects(post)
     res = race_raw([f"select count(*)::text from private.capture_reminder_candidates({due})",
                     f"select private.commit_submission_core('{uid(1)}', {due}, '{post}'::uuid, 1080, 1440, null)",
@@ -762,7 +816,7 @@ SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
                                          s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
                                          s_replace_vs_remove, s_commit_vs_boundary, s_sweeper_vs_commit, s_cross_circle_begins, s_setlimit_vs_begin,
-                                         s_same_request_race, s_commit_vs_remove_member, s_commit_vs_leave, s_boundary_adjacent_begins, s_two_members_same_section,
+                                         s_same_request_race, s_camera_previous_section_race, s_commit_vs_remove_member, s_commit_vs_leave, s_boundary_adjacent_begins, s_two_members_same_section,
                                          s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls,
                                          s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue)}
 

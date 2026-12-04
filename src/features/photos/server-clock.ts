@@ -18,3 +18,15 @@ export function serverNow(anchor: ClockAnchor | undefined, deviceNowMs: number):
 export function deviceInstant(anchor: ClockAnchor | undefined, serverInstantMs: number): number {
   return serverInstantMs - offset(anchor);
 }
+
+/**
+ * The offset of the most recent server answer, for stamping a camera shot (camera-time.ts). A bare number: nothing about
+ * the user is kept. 0 until any answer carried server_now.
+ */
+let latestOffsetMs = 0;
+
+export function rememberServerClock(anchor: ClockAnchor | undefined): void {
+  if (anchor && typeof anchor.serverNowMs === 'number' && typeof anchor.fetchedAtMs === 'number') latestOffsetMs = offset(anchor);
+}
+
+export const latestServerOffsetMs = (): number => latestOffsetMs;

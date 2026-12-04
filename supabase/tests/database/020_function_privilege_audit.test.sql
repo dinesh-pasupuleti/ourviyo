@@ -86,6 +86,9 @@ insert into zz_allowed_execute values ('private.api_get_today_sections()'::regpr
 
 -- Migration 20 (section expectation): begin signatures replaced above (two optional parameters); the read RPCs keep their names and arguments
 
+-- Migration 21 (camera capture eligibility): no new allow-list row. private.claim_section_reminders and the replaced begin core have NO
+-- execute grant for any client role, service_role included; the second assertion below fails if one ever appears.
+
 -- Migration 7 (deletion_and_jobs)
 insert into zz_allowed_execute values ('public.delete_circle(uuid,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.request_account_deletion()'::regprocedure, 'authenticated');

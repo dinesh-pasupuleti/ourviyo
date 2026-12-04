@@ -6,7 +6,7 @@ import {
   canReleaseFiles, circleStatusText, createSubmission, isInFlight, isSettled, MAX_RECONCILE_ATTEMPTS, reduce, summarize,
   type BeginResult, type CommitResult, type Destination, type Effect, type Event, type StateResult, type SubmissionState, type UploadResult,
 } from '../src/features/photos/submission-machine.ts';
-import { infoForCode, SERVER_ERROR_CODES, SERVER_ERROR_TABLE } from '../src/features/photos/submission-errors.ts';
+import { infoForCode, SECTION_ENDED_MESSAGE, SERVER_ERROR_CODES, SERVER_ERROR_TABLE } from '../src/features/photos/submission-errors.ts';
 
 const dest = (id: string, name = id, extra: Partial<Destination> = {}): Destination => ({ circleId: id, circleName: name, requestId: `req-${id}`, replacePostId: null, canReplace: false, ...extra });
 const post = (id: string, status = 'pending', expiresAtMs: number | null = 10_000) => ({ postId: `post-${id}`, status, displayPath: `${id}/display.webp`, thumbPath: `${id}/thumb.webp`, expiresAtMs });
@@ -404,11 +404,12 @@ test('section_changed is final for the attempt: never success, no restart into a
   assert.equal(state.circles.a.phase, 'failed');
   assert.equal(state.circles.a.failure?.retryable, false);
   assert.equal(state.circles.a.failure?.offerReplace, false);
-  assert.match(state.circles.a.failure?.message ?? '', /That moment has ended.*not shared/);
+  assert.equal(state.circles.a.failure?.message, SECTION_ENDED_MESSAGE);
   assert.equal(log.length, 1);
   assert.equal(reduce(state, { type: 'retry', circleId: 'a', freshRequestId: 'x' }).state, state);
   assert.equal(summarize(state).outcome, 'none');
-  for (const code of ['no_open_section', 'no_open_window', 'section_closed', 'section_changed']) assert.match(infoForCode(code).message, /not (shared|be added)/, code);
+  for (const code of ['no_open_section', 'no_open_window']) assert.match(infoForCode(code).message, /not (shared|be added)/, code);
+  for (const code of ['section_closed', 'section_changed']) assert.equal(infoForCode(code).message, SECTION_ENDED_MESSAGE, code);
 });
 
 test('original request retried after the boundary with no server row: section_changed, failed, not sent', () => {

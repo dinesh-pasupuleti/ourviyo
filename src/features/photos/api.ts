@@ -5,7 +5,7 @@ import type { Result } from '../auth/api';
 import { mapAuthError, type AuthFailure } from '../auth/errors.ts';
 import { classifyRpcError, classifyUploadError } from './rpc-errors.ts';
 import { httpsHostOf, parseSigned, type SignedBatch, type Variant } from './signed-url-cache.ts';
-import { infoForCode } from './submission-errors.ts';
+import { infoForCode, removalMessage } from './submission-errors.ts';
 import type { ApiFailure, BeginResult, CommitResult, Expectation, StateResult, UploadResult } from './submission-machine.ts';
 import type { CaptureParams } from './submission-runner.ts';
 import { parseSectionRows, type SectionRow } from './sections.ts';
@@ -74,8 +74,9 @@ export async function beginSubmission(a: { circleId: string; requestId: string; 
       p_capture_source: a.capture.source,
       // reject-only: the server refuses (section_changed) when its own section or date differs from what the user chose
       ...(a.expected ? { p_expected_section: a.expected.section, p_expected_date: a.expected.date } : {}),
-      ...(a.capture.source === 'library' && a.capture.local ? { p_captured_local: a.capture.local } : {}),
-      ...(a.capture.source === 'library' && a.capture.offsetMinutes !== undefined ? { p_captured_offset_minutes: a.capture.offsetMinutes } : {}),
+      // camera and library alike: the time fixed when the photo was picked, identical for every circle and retry
+      ...(a.capture.local ? { p_captured_local: a.capture.local } : {}),
+      ...(a.capture.offsetMinutes !== undefined ? { p_captured_offset_minutes: a.capture.offsetMinutes } : {}),
     });
     if (error) return classifyRpcError(error, status);
     const row = data?.[0];
@@ -126,7 +127,16 @@ async function voidRpc(call: () => PromiseLike<PgLike>): Promise<Result> {
   }
 }
 /** Takes the photo back before the deadline (frees the slot). */
-export const removeSubmission = (postId: string): Promise<Result> => voidRpc(() => getSupabase().rpc('remove_submission', { p_post: postId }));
+export async function removeSubmission(postId: string): Promise<Result> {
+  let code = '';
+  const res = await voidRpc(async () => {
+    const answer = await getSupabase().rpc('remove_submission', { p_post: postId });
+    code = answer.error?.message ?? '';
+    return answer;
+  });
+  const message = removalMessage(code);
+  return !res.ok && message ? { ok: false, failure: { kind: 'unknown', message } } : res;
+}
 /** Permanently deletes one of my photos in one circle (any time, including after leaving the circle). */
 export const deleteContribution = (postId: string): Promise<Result> => voidRpc(() => getSupabase().rpc('delete_contribution', { p_post: postId }));
 

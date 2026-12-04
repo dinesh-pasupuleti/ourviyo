@@ -16,7 +16,7 @@ export const expoPickerPort: PickerPort = {
     return { granted: p.granted, canAskAgain: p.canAskAgain, status: p.status };
   },
   async launchCamera() {
-    return toResult(await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 1, exif: false }));
+    return toResult(await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 1, exif: true }));
   },
   async launchLibrary() {
     return toResult(await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, allowsMultipleSelection: false, quality: 1, exif: true }));

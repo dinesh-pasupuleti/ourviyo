@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Phase 4 Storage REST probe. OWNER-RUN; run it only AFTER migration 16 is deployed (docs/PHASE4_PLAN.md sections 0, 0.1).
+// Phase 4 Storage REST probe. OWNER-RUN; run it only AFTER migrations 16 to 20 and the camera-capture-eligibility migration
+// (docs/PHASE4_PLAN.md section 0.11) are deployed. Every begin is a camera capture with a time inside the circle's active section, built
+// from the server's server_now and section bounds (UTC wall clock, offset 0), never from the local clock.
 //   node --env-file=.env.local scripts/integration/storage-probe.mjs
 // Reads EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY from .env.local and asks for the privileged (service-role)
 // key at a HIDDEN prompt: held in memory only, never printed, logged or written. The privileged key is used only to create and
@@ -271,8 +273,18 @@ async function absent(path) { return (await objState(path)).s === 'absent'; }   
 const isDuplicate = (r) => r.status === 409 || /duplicate|already exists/i.test(r.text) || (json(r)?.statusCode === '409');
 const denied = (r) => r.status >= 400 || r.status === 0;
 
+// Camera begin arguments: "captured one second before the server's now", clamped into the circle's active section. Fail closed when the server
+// does not report its clock or an active section: a local-clock guess could pass or fail for the wrong reason.
+async function cameraArgs(u, circle) {
+  const r = await u.client.rpc('get_submission_options');
+  const row = (r.data ?? []).find((o) => o.circle_id === circle);
+  const now = Date.parse(row?.server_now ?? ''), start = Date.parse(row?.section_starts_at ?? '');
+  if (r.error || !Number.isFinite(now) || !Number.isFinite(start)) throw new Error(`cannot build a capture time (no server clock or active section): ${clean(err(r))}`);
+  const captured = new Date(Math.max(now - 1000, start + 1)).toISOString().slice(0, 23);   // UTC wall clock with milliseconds
+  return { p_circle: circle, p_request: randomUUID(), p_capture_source: 'camera', p_captured_local: captured, p_captured_offset_minutes: 0 };
+}
 async function begin(u, circle) {
-  const r = await u.client.rpc('begin_submission', { p_circle: circle, p_request: randomUUID() });
+  const r = await u.client.rpc('begin_submission', await cameraArgs(u, circle));
   const row = r.data?.[0];
   if (r.error || !row) throw new Error(`begin_submission failed: ${clean(err(r))}`);
   postDirs.add(row.display_path.split('/').slice(0, -1).join('/'));
@@ -320,7 +332,7 @@ try {
   const shape = /^[0-9a-f-]{36}\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(display|thumb)\.webp$/;
   check('begin_submission returns display and thumb paths of the expected shape', [P1, P2, P3, PB].every((p) => shape.test(p.display) && shape.test(p.thumb)));
   check('a pending post never outlives its section (expires_at is at most the section end, and in the future)', P1.expires <= sectionEnds[0] + 1500 && P1.expires > Date.now() && PB.expires <= sectionEnds[3] + 1500);
-  const second = await A.client.rpc('begin_submission', { p_circle: c1.data, p_request: randomUUID() });
+  const second = await A.client.rpc('begin_submission', await cameraArgs(A, c1.data));
   check('a second contribution in the same circle and section is refused while the first is pending (section_in_progress)', /section_in_progress/.test(err(second)) && !second.data?.length, clean(err(second)));
   console.log('SKIP  upload AFTER a pending post expires: the earliest expiry is min(30 minutes, section end), at least 30 minutes away, and building a section that is about to end would need waiting or a clock change; covered by the pgTAP suite. The 90-minute margin check above keeps every step of this probe inside its section.');
 

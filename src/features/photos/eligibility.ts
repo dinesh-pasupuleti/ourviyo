@@ -1,5 +1,6 @@
 import { offsetMinutes } from '../profile/timezones.ts';
 import { instantInWindow, type CaptureTime } from './capture-time.ts';
+import { SECTION_ENDED_MESSAGE } from './submission-errors.ts';
 
 /**
  * ADVISORY explanations only. The server (begin_submission) is authoritative for every eligibility rule; nothing here
@@ -44,6 +45,20 @@ export function explainForSection(capture: CaptureTime, section: Window, nowMs: 
     return { level: 'blocked', text: `This photo was taken after the current moment ended. ${CAMERA_HINT}`, offerCamera: true };
   }
   return explainLibraryPhoto(capture, section, nowMs);
+}
+
+const SECTION_ENDED: Advice = { level: 'blocked', text: SECTION_ENDED_MESSAGE, offerCamera: true };
+
+/**
+ * Camera shot against ONE circle's ACTIVE section: the instant fixed at capture (server clock) must lie inside it. A shot
+ * from an earlier section never counts for a later one, whenever the circle is chosen.
+ */
+export function explainCameraForSection(capture: CaptureTime, section: Window, nowMs: number): Advice {
+  if (capture.kind !== 'instant') return SECTION_ENDED; // a camera photo always carries an instant; fail closed
+  const r = instantInWindow(capture.iso, section.opensAtMs, section.closesAtMs, nowMs);
+  if (r === 'ok') return { level: 'ok', text: 'This photo was taken during the current moment.', offerCamera: false };
+  if (r === 'future') return { level: 'blocked', text: "This photo's time is in the future. Check your phone's date and time, or take a new photo with the camera.", offerCamera: true };
+  return SECTION_ENDED;
 }
 
 /** "3 of 4 left", "Last one left", "No photos left today". `used` counts the photos already sent in that circle today. */

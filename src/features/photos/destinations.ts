@@ -1,4 +1,5 @@
-import { deadlineText, explainForSection, explainLibraryPhoto, quotaText, timeOfDay, type Advice } from './eligibility.ts';
+import { deadlineText, explainCameraForSection, explainForSection, explainLibraryPhoto, quotaText, timeOfDay, type Advice } from './eligibility.ts';
+import { SECTION_ENDED_MESSAGE } from './submission-errors.ts';
 import { remainingText, waitingText, type SectionRow } from './sections.ts';
 import { deviceInstant, serverNow } from './server-clock.ts';
 import type { Expectation } from './submission-machine.ts';
@@ -71,15 +72,22 @@ function strictRow(c: CircleRef, o: SubmissionOption, mine: readonly Contributio
   const ss = o.sectionStartsAtMs;
   const se = o.sectionEndsAtMs;
   if (!o.hasWindow) return { ...base, quota: '', deadline: '', disabledReason: "Photos can't be added to this circle right now." };
+  // the instant a camera shot was fixed at; null for library photos
+  const shotAt = photo.source === 'camera' && photo.capture.kind === 'instant' ? Date.parse(photo.capture.iso) : null;
+  const ended = { ...base, offerCamera: true, disabledReason: SECTION_ENDED_MESSAGE };
   if (o.currentSection === null || ss === null || se === null) {
+    // nothing is open: a shot from a section that is known to be over says so
+    if (shotAt !== null && ctx.sections.some((r) => r.circleId === c.id && shotAt >= r.startsAtMs && shotAt < r.endsAtMs && r.endsAtMs <= nowMs)) return { ...ended, quota: '', deadline: '' };
     if (ctx.quietCircles.has(c.id) && o.nextSectionStartsAtMs !== null) return { ...base, quota: '', deadline: '', disabledReason: `Moments open at ${clock(o.nextSectionStartsAtMs, tz)}.` };
     return { ...base, quota: '', deadline: '', disabledReason: o.nextSectionStartsAtMs !== null && o.nextSectionStartsAtMs > nowMs ? `No moment is open right now. Next moment opens at ${clock(o.nextSectionStartsAtMs, tz)}.` : 'No moment is open right now. There are no more moments today.' };
   }
   const quota = `Moment ${o.currentSection} of ${o.sectionCount}`;
+  if (nowMs >= se && shotAt !== null && shotAt < se) return { ...ended, quota, deadline: '' };
   if (nowMs >= se) return { ...base, quota, deadline: '', disabledReason: `This moment closed at ${clock(se, tz)}. ${nextText}` }; // the boundary was crossed while the screen was open
   const deadline = `${clock(ss, tz)} to ${clock(se, tz)}, ${remainingText(se - nowMs)}`;
-  // eligibility of a gallery photo applies to a replacement too: it must belong to this circle's ACTIVE section
-  const advice = photo.source === 'library' ? explainForSection(photo.capture, { opensAtMs: ss, closesAtMs: se }, nowMs, tz) : null;
+  // eligibility applies to a replacement too: the photo, from camera or gallery, must belong to this circle's ACTIVE section
+  const window = { opensAtMs: ss, closesAtMs: se };
+  const advice = photo.source === 'library' ? explainForSection(photo.capture, window, nowMs, tz) : explainCameraForSection(photo.capture, window, nowMs);
   if (!o.sectionAvailable) {
     const row = ctx.sections.find((r) => r.circleId === c.id && r.section === o.currentSection);
     if (row && row.postStatus === 'pending') return { ...base, quota, deadline, disabledReason: waitingText(se, tz) };

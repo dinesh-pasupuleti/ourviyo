@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Phase 4 photos END-TO-END suite. OWNER-RUN; NOT RUN yet. Needs migrations 16, 17 and 18 deployed, the `sign-images` and `cleanup-storage`
-// Edge Functions deployed, and the per-minute scheduler running (docs/PHASE4_PLAN.md).
+// Phase 4 photos END-TO-END suite. OWNER-RUN; NOT RUN yet. Needs migrations 16 to 20 AND the camera-capture-eligibility migration
+// (docs/PHASE4_PLAN.md section 0.11) deployed, the `sign-images` and `cleanup-storage` Edge Functions deployed, and the per-minute scheduler running (docs/PHASE4_PLAN.md).
 //   node --env-file=.env.local scripts/integration/photos-e2e.mjs
 // Reads EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY from .env.local and asks for the privileged (service-role) key at a
 // HIDDEN prompt: held in memory only, never printed, logged or written. The privileged key is used only to create and delete confirmed
@@ -11,7 +11,8 @@
 //
 // STRICT TIME SECTIONS (migration 19, docs/ARCHITECTURE.md "Strict time sections"): the active day is the member's local 06:00 to midnight split
 // into N equal sections (N = 4 here), ONE contribution per member, circle and section, nothing 00:00-06:00 local, a gallery photo must be captured
-// inside the ACTIVE section. The suite therefore depends on the TIME OF DAY: it picks, at run time, a zone for every synthetic user that is in the
+// inside the ACTIVE section, and so must a CAMERA capture (docs/PHASE4_PLAN.md section 0.11: camera begins send p_captured_local as a UTC wall
+// clock with offset 0, computed from the server's server_now and section bounds, never from the local clock alone). The suite therefore depends on the TIME OF DAY: it picks, at run time, a zone for every synthetic user that is in the
 // middle of a section with at least 90 minutes left (and a zone in quiet hours for the quiet-hours user), prints the choice, checks the backend's
 // section numbers against that computation, aborts with exit 2 and nothing created when no suitable zone exists, and re-checks the minutes left
 // before every posting section (aborting cleanly with cleanup when fewer than 12 are left). All submissions must finish inside the active section.
@@ -23,7 +24,7 @@
 // unknown = failure. Those waits are deferred to one shared polling phase at the end so the scheduled workers run once for everything.
 // Not constructible inside a run (a section lasts hours): section_closed for replace/remove after the section ended; covered by pgTAP, printed as SKIP.
 //
-// FIXTURE FACTS this script relies on (read from migrations 1-19):
+// FIXTURE FACTS this script relies on (read from migrations 1-20 and docs/PHASE4_PLAN.md section 0.11):
 //   * a circle's creator is eligible on the creation day; a JOINER is first eligible on the next unfrozen date, so only creators can post
 //     on the day of creation (hence each poster creates their own circle, and ownership is transferred where a member is needed);
 //   * a joiner whose local DATE is already one day ahead of the circle's frozen date gets a section the same day: used only to give the
@@ -91,6 +92,7 @@ const UUIDR = UUID_STRICT;
 const dirOf = (p) => p.split('/').slice(0, -1).join('/');
 const tail8 = (p) => p.split('/').slice(-2, -1)[0]?.slice(-8) ?? '?';
 const fmtLocal = (ms) => new Date(ms).toISOString().slice(0, 19);   // YYYY-MM-DDTHH:MM:SS (UTC wall clock)
+const fmtLocalMs = (ms) => new Date(ms).toISOString().slice(0, 23);  // the same with milliseconds
 const cps = (s) => [...s].length;
 
 // ---------- raw HTTP (no client library: exact statuses) ----------
@@ -397,8 +399,18 @@ async function transfer(owner, to, circle) {
   const a = q.error ? null : await to.client.rpc('accept_ownership_transfer', { p_request: q.data });
   return a?.data === 'accepted';
 }
+// ---------- server clock: every capture time is derived from the server's server_now, so a skewed local clock cancels out ----------
+let serverSkewMs = null;   // server_now minus the local clock at the moment the answer arrived (slightly behind the server: never in its future)
+function learnClock(serverNowText) { const t = Date.parse(serverNowText ?? ''); if (Number.isFinite(t)) serverSkewMs = t - Date.now(); }
+function serverNow() {
+  if (serverSkewMs === null) throw new Error('no server clock yet (server_now never received): a capture time cannot be built');
+  return Date.now() + serverSkewMs;
+}
+// a camera capture of the given instant in the app's wire form: UTC wall clock, offset 0
+const camAt = (ms) => ({ source: 'camera', local: fmtLocalMs(ms), offset: 0 });
 async function opts(u, circle) {
   const r = await u.client.rpc('get_submission_options');
+  learnClock(r.data?.[0]?.server_now);
   const o = (r.data ?? []).find((x) => x.circle_id === circle);
   return o ? { ...o, opens: Date.parse(o.opens_at), closes: Date.parse(o.closes_at) } : null;
 }
@@ -407,14 +419,26 @@ async function upload(token, path, bytes, { type = 'image/webp', upsert = false 
   return http('POST', `/storage/v1/object/photos/${enc(path)}`, { token, headers: { 'Content-Type': type, 'x-upsert': String(upsert), 'cache-control': 'max-age=3600' }, body: bytes });
 }
 const isDuplicate = (r) => r.status === 409 || /duplicate|already exists/i.test(r.text) || (json(r)?.statusCode === '409');
-// begin_submission with named options; registers every returned path for cleanup and verification
+// "captured just now" for this circle: one second before the server's now, clamped into the active section when there is one. Without a row
+// for the circle (quiet hours has no section; a removed or deleting member has no row) it is simply the server's now minus one second, so the
+// refusal under test is the real one and never capture_time_missing.
+async function captureNow(u, circle) {
+  const o = await opts(u, circle);
+  const start = Date.parse(o?.section_starts_at ?? '');
+  const t = serverNow() - 1000;
+  return camAt(Number.isFinite(start) ? Math.max(t, start + 1) : t);
+}
+// begin_submission with named options; registers every returned path for cleanup and verification. A camera begin (source omitted or 'camera')
+// without an explicit time gets captureNow(); noCapture: true sends none. The sent time is returned so an idempotent retry can repeat it.
 async function begin(u, circle, o = {}) {
   const request = o.request ?? randomUUID();
   const args = { p_circle: circle, p_request: request };
   if (o.replaces) args.p_replaces = o.replaces;
   if (o.source !== undefined) args.p_capture_source = o.source;
-  if (o.local !== undefined) args.p_captured_local = o.local;
-  if (o.offset !== undefined) args.p_captured_offset_minutes = o.offset;
+  let { local, offset } = o;
+  if ((o.source === undefined || o.source === 'camera') && local === undefined && !o.noCapture) ({ local, offset } = await captureNow(u, circle));
+  if (local !== undefined) args.p_captured_local = local;
+  if (offset !== undefined) args.p_captured_offset_minutes = offset;
   if (o.expectSection !== undefined) args.p_expected_section = o.expectSection;
   if (o.expectDate !== undefined) args.p_expected_date = o.expectDate;
   const r = await u.client.rpc('begin_submission', args);
@@ -424,7 +448,7 @@ async function begin(u, circle, o = {}) {
     post = { id: row.post_id, display: row.display_path, thumb: row.thumb_path, circle, request, owner: u, status: row.status, expires: Date.parse(row.expires_at) };
     touched.add(post.display); touched.add(post.thumb); postDirs.add(dirOf(post.display)); circleSet.add(circle);
   }
-  return { r, post, request };
+  return { r, post, request, local, offset };
 }
 async function putBoth(u, post) {
   const d = await upload(u.token, post.display, DISPLAY_BYTES), t = await upload(u.token, post.thumb, THUMB_BYTES);
@@ -526,11 +550,12 @@ try {
     if (!o || o.current_section === null || o.current_section === undefined) throw new Abort(`a freshly created circle has NO current submission section for its creator (zone ${A.tz}, expected section ${A.zone.k}); the zone selection or the policy assumption is wrong`);
     assertSections(o, A.zone, 'A');
     const k = o.current_section, secStart = Date.parse(o.section_starts_at), secEnd = Date.parse(o.section_ends_at), sLen = SEC_S * 1000;
-    const zNow = zoneNow(A.tz), offMin = Math.round(zNow.offsetMs / 60000);
+    const sNow = serverNow();                                                        // learned from the options call above
+    const zNow = zoneNow(A.tz, sNow), offMin = Math.round(zNow.offsetMs / 60000);
     const localStr = (ms) => fmtLocal(ms + zNow.offsetMs);                           // wall clock of A's zone
-    const quietInstant = Date.now() - zNow.todS * 1000 + 3 * 3600000;                // 03:00 local today: before the active day
+    const quietInstant = sNow - zNow.todS * 1000 + 3 * 3600000;                      // 03:00 local today: before the active day
     note(`A: zone ${A.tz}, section ${k} of ${o.section_count}, ${Math.round((secEnd - Date.now()) / 60000)} minutes left`);
-    const tIn = Math.max(Math.ceil(secStart / 1000) * 1000, Math.floor(Date.now() / 1000) * 1000 - 120000);   // inside the active section, never in the future
+    const tIn = Math.max(Math.ceil(secStart / 1000) * 1000, Math.floor(serverNow() / 1000) * 1000 - 120000);  // inside the active section, never in the future
     const base = fmtLocal(tIn);
     const lib = (local, offset) => ({ source: 'library', local, offset });
     const rejects = [
@@ -540,7 +565,7 @@ try {
       ['00:00-06:00 local today (03:00, explicit offset): outside the active day', lib(localStr(quietInstant), offMin), /capture_outside_section/],
       ['00:00-06:00 local today (03:00, zone-less)', lib(localStr(quietInstant)), /capture_outside_section/],
       ...(k >= 3 ? [['earlier today, two sections back (explicit offset)', lib(localStr(secStart - sLen - sLen / 2), offMin), /capture_outside_section/]] : []),
-      ['10 minutes in the future (beyond the 2-minute skew)', lib(fmtLocal(Date.now() + 600000), 0), /capture_in_future/],
+      ['10 minutes in the future (beyond the 2-minute skew)', lib(fmtLocal(serverNow() + 600000), 0), /capture_in_future/],
       ['library with no captured time at all', { source: 'library' }, /capture_time_missing/],
       ['trailing Z', lib(`${base}Z`), /capture_time_invalid/],
       ['trailing +05:30', lib(`${base}+05:30`), /capture_time_invalid/],
@@ -560,9 +585,17 @@ try {
       ['offset 7 (not a multiple of 15)', lib(base, 7), /capture_time_invalid/],
       ["capture source 'gallery'", { source: 'gallery', local: base }, /invalid_capture_source/],
       ['capture source null', { source: null, local: base }, /invalid_capture_source/],
+      // camera captures follow the same strict rule (docs/PHASE4_PLAN.md section 0.11)
+      ['camera with no capture time (source omitted)', { noCapture: true }, /capture_time_missing/],
+      ["camera with no capture time (source 'camera')", { source: 'camera', noCapture: true }, /capture_time_missing/],
+      ['camera with only an offset and no capture time', { source: 'camera', offset: 0, noCapture: true }, /capture_time_missing/],
+      ['camera with a garbage time and offset (no longer ignored)', { source: 'camera', local: 'not a time', offset: 9999 }, /capture_time_invalid/],
+      ['camera captured in the PREVIOUS section (its middle), no expected section', camAt(secStart - sLen / 2), /capture_outside_section/],
+      ['camera captured one second before the active section started, no expected section', camAt(secStart - 1000), /capture_outside_section/],
+      ['camera captured 3 minutes in the future (beyond the 2-minute skew)', () => camAt(serverNow() + 180000), /capture_in_future/],
     ];
     for (const [label, o2, re] of rejects) {
-      const b = await begin(A, cA, o2);
+      const b = await begin(A, cA, typeof o2 === 'function' ? o2() : o2);   // a function is evaluated at send time
       const st = await stateOf(A, b.request);
       const msg = `${b.r.error?.message ?? ''} ${b.r.error?.details ?? ''}`;
       check(`rejected: ${label}; and it left no daily_posts row`, !b.post && re.test(msg) && st.length === 0, `post=${!!b.post} err=${clean(err(b.r))} stateRows=${st.length}`);
@@ -580,6 +613,9 @@ try {
       ['another section than the active one', { expectSection: (k % N_SECTIONS) + 1, expectDate: today }, /section_changed/],
       ['yesterday as the expected story date', { expectSection: k, expectDate: shiftDay(today, -1) }, /section_changed/],
       ['an expected section outside 1..6', { expectSection: 7, expectDate: today }, /invalid_request/],
+      ['camera captured in the previous section, expecting the ACTIVE section', { ...camAt(secStart - sLen / 2), expectSection: k, expectDate: today }, /capture_outside_section/],
+      ['camera captured one second before the active section, expecting the ACTIVE section', { ...camAt(secStart - 1000), expectSection: k, expectDate: today }, /capture_outside_section/],
+      ['camera captured in the previous section, expecting that PREVIOUS section (the expectation is checked first)', { ...camAt(secStart - sLen / 2), expectSection: k === 1 ? N_SECTIONS : k - 1, expectDate: today }, /section_changed/],
     ]) {
       const b = await begin(A, cA, o3);
       const msg = `${b.r.error?.message ?? ''} ${b.r.error?.details ?? ''}`;
@@ -588,10 +624,25 @@ try {
     const serverRows = await todaySections(A, cA);
     check('get_today_sections and get_submission_options report the server clock', serverRows.every((r) => Number.isFinite(Date.parse(r.server_now))) && Number.isFinite(Date.parse((await opts(A, cA))?.server_now)));
 
+    const afterExp = await opts(A, cA);
+    check('the refused expectations and previous-section camera captures used nothing: same used count, section still available', afterExp?.used === o.used && afterExp?.section_available === true, `used ${o.used}->${afterExp?.used} available=${afterExp?.section_available}`);
+
     // accepted cases: ONE live contribution per section, so each case replaces the previous one (privacy delete frees the open section)
     const cam = await begin(A, cA, { expectSection: k, expectDate: today });
-    check('camera capture is accepted (server clock) and is pending', !!cam.post && cam.post.status === 'pending', clean(err(cam.r)));
+    check('camera captured now (inside the active section) is accepted and is pending', !!cam.post && cam.post.status === 'pending', clean(err(cam.r)));
     const stCam = (await stateOf(A, cam.request))[0];
+    check('the camera capture is stored with source camera_client', stCam?.captured_at_source === 'camera_client', `source=${stCam?.captured_at_source}`);
+    if (cam.post) {
+      const retry = { request: cam.request, source: 'camera', local: cam.local, offset: cam.offset, expectSection: k, expectDate: today };
+      const same = await begin(A, cA, retry);
+      check('idempotent camera retry with the SAME request id and the SAME instant returns the same post', same.post?.id === cam.post.id, clean(err(same.r)));
+      const other = await begin(A, cA, { ...retry, ...camAt(Date.parse(`${cam.local}Z`) - 1000) });
+      check('the same camera request id with a DIFFERENT instant (still inside the section) is an idempotency_conflict', !other.post && /idempotency_conflict/.test(err(other.r)), clean(err(other.r)));
+      const bare = await begin(A, cA, { ...retry, local: undefined, offset: undefined, noCapture: true });
+      check('a camera retry without a capture time is refused (capture_time_missing)', !bare.post && /capture_time_missing/.test(err(bare.r)), clean(err(bare.r)));
+      const kept = await stateOf(A, cam.request);
+      check('the retries left exactly the original pending post', kept.length === 1 && kept[0].post_id === cam.post.id && kept[0].status === 'pending', `rows=${kept.length} status=${kept[0]?.status}`);
+    }
     check('the pending post belongs to the active section and expires no later than the section end', cam.post && stCam?.section === k && Math.abs(Date.parse(stCam.section_ends_at) - secEnd) <= 2000 && cam.post.expires <= secEnd + 1500 && cam.post.expires > Date.now(), `section=${stCam?.section} expires-end=${cam.post ? Math.round((cam.post.expires - secEnd) / 1000) : '?'} s`);
     const dup1 = await begin(A, cA);
     check('a second camera capture in the same section is refused while the first is pending (section_in_progress) and leaves no row', !dup1.post && /section_in_progress/.test(err(dup1.r)) && (await stateOf(A, dup1.request)).length === 0, clean(err(dup1.r)));
@@ -607,8 +658,8 @@ try {
       check('idempotent retry with the SAME request id and SAME capture inputs returns the same post (checked before any section rule) and uses nothing more', again.post?.id === libOff.post.id, clean(err(again.r)));
       const diffTime = await begin(A, cA, { request: libOff.request, source: 'library', local: fmtLocal(tIn + 330 * 60000 + 1000), offset: 330 });
       check('the same request id with a different capture time (still inside the section) is an idempotency_conflict', !diffTime.post && /idempotency_conflict/.test(err(diffTime.r)), clean(err(diffTime.r)));
-      const diffSrc = await begin(A, cA, { request: libOff.request });
-      check('the same request id re-sent as a camera capture is an idempotency_conflict', !diffSrc.post && /idempotency_conflict/.test(err(diffSrc.r)), clean(err(diffSrc.r)));
+      const diffSrc = await begin(A, cA, { request: libOff.request, source: 'camera', local: libOff.local, offset: libOff.offset });
+      check('the same request id re-sent as a camera capture of the same instant is an idempotency_conflict', !diffSrc.post && /idempotency_conflict/.test(err(diffSrc.r)), clean(err(diffSrc.r)));
       const diffOff = await begin(A, cA, { request: libOff.request, source: 'library', local: base });
       check('the same request id re-sent without the offset (different source) is an idempotency_conflict', !diffOff.post && /idempotency_conflict/.test(err(diffOff.r)), clean(err(diffOff.r)));
       check('the offset capture is stored as library_exif_offset', (await stateOf(A, libOff.request))[0]?.captured_at_source === 'library_exif_offset');
@@ -621,26 +672,28 @@ try {
       await A.client.rpc('delete_contribution', { p_post: libLocal.post.id });
     }
     // a READY contribution uses the section up
-    const garbage = await begin(A, cA, { source: 'camera', local: 'not a time', offset: 9999 });
-    check('camera capture ignores any declared time and offset (garbage is not an error)', !!garbage.post, clean(err(garbage.r)));
-    if (!garbage.post) throw new Error('cannot continue the section A flow without a pending post');
-    check('setup: both objects uploaded', (await putBoth(A, garbage.post)).ok);
-    const done = await commit(A, garbage.post, 'g');
+    const shot = await begin(A, cA, { source: 'camera' });
+    check('a camera capture taken now is accepted again in the freed section', !!shot.post, clean(err(shot.r)));
+    if (!shot.post) throw new Error('cannot continue the section A flow without a pending post');
+    check('setup: both objects uploaded', (await putBoth(A, shot.post)).ok);
+    const done = await commit(A, shot.post, 'g');
     check('commit makes the contribution ready', !done.error && done.data === 'ready', clean(err(done)));
+    const storedShot = ((await listOnce(A, { p_limit: 50 })).data ?? []).find((x) => x.post_id === shot.post.id);
+    check('the ready camera post keeps source camera_client and exactly the capture instant that was sent', (await stateOf(A, shot.request))[0]?.captured_at_source === 'camera_client' && Date.parse(storedShot?.captured_at) === Date.parse(`${shot.local}Z`), `off by ${storedShot ? Date.parse(storedShot.captured_at) - Date.parse(`${shot.local}Z`) : '?'} ms`);
     const used1 = await begin(A, cA), used2 = await begin(A, cA, { source: 'library', local: base });
     check('a second contribution in an already used section is refused (section_already_used), for camera and for library, leaving no row', !used1.post && !used2.post && /section_already_used/.test(err(used1.r)) && /section_already_used/.test(err(used2.r)) && (await stateOf(A, used1.request)).length === 0, `${clean(err(used1.r))} / ${clean(err(used2.r))}`);
     const full = await opts(A, cA);
     check('options after a ready post: section_available false, used 1', full?.section_available === false && full?.used === 1);
     const ts1 = await todaySections(A, cA);
-    check('get_today_sections shows the current section as used with the post, the others unchanged', ts1.find((r) => r.section === k)?.state === 'used' && ts1.find((r) => r.section === k)?.post_id === garbage.post.id && ts1.filter((r) => r.section !== k).every((r) => r.state === (r.section < k ? 'missed' : 'upcoming')), ts1.map((r) => `${r.section}:${r.state}`).join(' '));
-    check('list_my_contributions reports the section of the post', ((await listOnce(A, { p_limit: 50 })).data ?? []).find((x) => x.post_id === garbage.post.id)?.section === k);
-    const rm = await A.client.rpc('remove_submission', { p_post: garbage.post.id });
+    check('get_today_sections shows the current section as used with the post, the others unchanged', ts1.find((r) => r.section === k)?.state === 'used' && ts1.find((r) => r.section === k)?.post_id === shot.post.id && ts1.filter((r) => r.section !== k).every((r) => r.state === (r.section < k ? 'missed' : 'upcoming')), ts1.map((r) => `${r.section}:${r.state}`).join(' '));
+    check('list_my_contributions reports the section of the post', ((await listOnce(A, { p_limit: 50 })).data ?? []).find((x) => x.post_id === shot.post.id)?.section === k);
+    const rm = await A.client.rpc('remove_submission', { p_post: shot.post.id });
     check('remove_submission works while the original section is open', !rm.error, clean(err(rm)));
     check('after the removal the same still-open section can be used again (remove-then-resubmit)', (await opts(A, cA))?.section_available === true);
     const resub = await begin(A, cA);
     check('remove-then-resubmit in the same open section succeeds', !!resub.post, clean(err(resub.r)));
     if (resub.post) await A.client.rpc('delete_contribution', { p_post: resub.post.id });
-    expectGone('section A: the abandoned/removed test post objects are physically removed by the scheduled worker', 180000, { paths: [garbage.post.display, garbage.post.thumb] });
+    expectGone('section A: the abandoned/removed test post objects are physically removed by the scheduled worker', 180000, { paths: [shot.post.display, shot.post.thumb] });
   });
 
   // =====================================================================================================================
@@ -655,7 +708,7 @@ try {
     check('get_today_sections in quiet hours: all four sections are upcoming, the first starts at local 06:00', ts.length === N_SECTIONS && ts.every((r) => r.state === 'upcoming') && Math.abs(Date.parse(ts[0]?.starts_at) - next6) <= 3000, ts.map((r) => `${r.section}:${r.state}`).join(' '));
     const cam = await begin(Q, kq);
     check('a camera capture in quiet hours is refused (no_open_section) and creates nothing', !cam.post && /no_open_section/.test(err(cam.r)) && (await stateOf(Q, cam.request)).length === 0, clean(err(cam.r)));
-    const libr = await begin(Q, kq, { source: 'library', local: fmtLocal(Date.now() - 60000 + zq.offsetMs), offset: Math.round(zq.offsetMs / 60000) });
+    const libr = await begin(Q, kq, { source: 'library', local: fmtLocal(serverNow() - 60000 + zq.offsetMs), offset: Math.round(zq.offsetMs / 60000) });
     check('a library capture in quiet hours is refused (no_open_section) and creates nothing', !libr.post && /no_open_section/.test(err(libr.r)) && (await stateOf(Q, libr.request)).length === 0, clean(err(libr.r)));
     check('nothing was used or listed for the quiet-hours member', (await opts(Q, kq))?.used === 0 && ((await listOnce(Q)).data ?? []).length === 0);
   });
@@ -685,18 +738,38 @@ try {
     const camOther = await begin(T, rejectedCircle);
     check('sections are independent per circle: the rejection consumed nothing, a camera capture in the rejected circle succeeds while the other circle has its own pending post', !!camOther.post, clean(err(camOther.r)));
     for (const b of [b1, b2, camOther]) if (b.post) await T.client.rpc('delete_contribution', { p_post: b.post.id });
+    // the same CAMERA capture (same instant) against both circles
+    const m1 = await begin(T, k1, camAt(t)), m2 = await begin(T, k2, camAt(t));
+    for (const [n, b, o] of [[1, m1, o1], [2, m2, o2]]) {
+      check(`the same camera capture is accepted exactly where it lies inside that circle's ACTIVE section and rejected (capture_outside_section) where it does not (circle ${n})`, !!b.post === inSec(o) && (!!b.post || /capture_outside_section/.test(err(b.r))), `expected ${inSec(o)} got ${!!b.post} ${clean(err(b.r))}`);
+      const st = await stateOf(T, b.request);
+      check(`circle ${n}: ${b.post ? 'the accepted camera capture is stored as camera_client' : 'the rejected camera capture left no row'}`, b.post ? st[0]?.captured_at_source === 'camera_client' : st.length === 0, `rows=${st.length} source=${st[0]?.captured_at_source}`);
+    }
+    check('the camera pair really differs (one accepted, one rejected)', !!m1.post !== !!m2.post);
+    for (const b of [m1, m2]) if (b.post) await T.client.rpc('delete_contribution', { p_post: b.post.id });
   });
 
   // =====================================================================================================================
   await section('A3. churn cap: at most 5 rows per circle, member, date and section', async () => {
     checkpoint('section A3');
     const cc = await mkCircle(C, 'E2E churn');
+    // more previous-section camera captures than the cap of 5, with and without an expected section: none may count
+    const co = await opts(C, cc);
+    if (!co?.section_starts_at) throw new Error('no active section for the churn circle');
+    let refused = 0, rows = 0;
+    for (let i = 0; i < 6; i++) {
+      const b = await begin(C, cc, { ...camAt(Date.parse(co.section_starts_at) - 1000), ...(i % 2 ? { expectSection: co.current_section, expectDate: co.local_date } : {}) });
+      if (!b.post && /capture_outside_section/.test(err(b.r))) refused++;
+      rows += (await stateOf(C, b.request)).length;
+    }
+    const co2 = await opts(C, cc);
+    check('six previous-section camera captures (with and without expected section) are all refused (capture_outside_section), create nothing and use nothing', refused === 6 && rows === 0 && co2?.used === 0 && co2?.section_available === true, `refused=${refused} rows=${rows} used=${co2?.used} available=${co2?.section_available}`);
     let ok = 0;
     for (let i = 0; i < 5; i++) {
       const b = await begin(C, cc);
       if (b.post && !(await C.client.rpc('delete_contribution', { p_post: b.post.id })).error) ok++;
     }
-    check('five begin-then-abandon cycles in one section are allowed', ok === 5, `cycles=${ok}`);
+    check('five begin-then-abandon cycles in one section are allowed (the refused previous-section captures did not count)', ok === 5, `cycles=${ok}`);
     const sixth = await begin(C, cc);
     check('the sixth row in the same circle and section is refused (section_attempts_exhausted) and creates nothing', !sixth.post && /section_attempts_exhausted/.test(err(sixth.r)) && (await stateOf(C, sixth.request)).length === 0, clean(err(sixth.r)));
   });

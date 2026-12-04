@@ -44,8 +44,16 @@ export type CodeInfo = {
 
 const CAMERA = 'Take a new photo with the camera instead.';
 
+/** A photo whose section is over: the one sentence used before sending (picker) and for the server's refusals. */
+export const SECTION_ENDED_MESSAGE = 'This moment belongs to a section that has ended. Take a new photo to share in your current section.';
+
+/** remove_submission also raises section_closed, where nothing is being sent; null keeps the table's wording. */
+export function removalMessage(code: string): string | null {
+  return code === 'section_closed' ? "This moment has ended, so that photo can't be taken back. You can still delete it permanently." : null;
+}
+
 export const SERVER_ERROR_TABLE = {
-  // capture time (begin_submission; library photos)
+  // capture time (begin_submission; library photos, and camera photos in strict windows)
   capture_time_missing: { kind: 'capture_time', message: `This photo has no capture time, so we can't tell if it was taken today. ${CAMERA}`, retryable: false, offerCamera: true },
   capture_time_invalid: { kind: 'capture_time', message: `We couldn't read when this photo was taken. ${CAMERA}`, retryable: false, offerCamera: true },
   capture_time_ambiguous: { kind: 'capture_time', message: `We couldn't tell exactly when this photo was taken, because the clocks changed around then. ${CAMERA}`, retryable: false, offerCamera: true },
@@ -53,13 +61,13 @@ export const SERVER_ERROR_TABLE = {
   capture_in_future: { kind: 'capture_time', message: "This photo's time is in the future. Check your phone's date and time, or take a new photo with the camera.", retryable: false, offerCamera: true },
   invalid_capture_source: { kind: 'invalid', message: 'Something went wrong with this photo. Please start again.', retryable: false },
   // strict time sections
-  section_changed: { kind: 'section', message: 'That moment has ended, so this photo was not shared. Add it again if you want it in a new moment.', retryable: false },
+  section_changed: { kind: 'section', message: SECTION_ENDED_MESSAGE, retryable: false, offerCamera: true },
   no_open_section: { kind: 'section', message: "There isn't an open moment in this circle right now, so this photo was not shared.", retryable: false },
-  section_closed: { kind: 'section', message: 'This moment has ended, so the photo was not shared. The next one opens later.', retryable: false },
+  section_closed: { kind: 'section', message: SECTION_ENDED_MESSAGE, retryable: false, offerCamera: true },
   section_already_used: { kind: 'capacity', message: "You've already shared your photo for this moment in this circle.", retryable: false },
   section_in_progress: { kind: 'conflict', message: 'A photo is waiting to finish for this moment. It expires after about 30 minutes. Tap retry later; we will check first so nothing is sent twice.', retryable: true, resume: 'reconcile' },
   section_attempts_exhausted: { kind: 'section', message: "You've tried too many times in this moment. Please wait for the next one.", retryable: false },
-  capture_outside_section: { kind: 'capture_time', message: `This photo wasn't taken during the current moment. ${CAMERA}`, retryable: false, offerCamera: true },
+  capture_outside_section: { kind: 'capture_time', message: SECTION_ENDED_MESSAGE, retryable: false, offerCamera: true },
   // windows and deadlines
   no_open_window: { kind: 'deadline', message: "Photos can't be added to this circle right now, so this photo was not shared.", retryable: false },
   window_closed: { kind: 'deadline', message: 'The deadline for this circle has passed, so this photo could not be added.', retryable: false },

@@ -14,7 +14,7 @@ import { Layout, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import { PhotoImage } from '../components/photo-image';
-import { chooseFromLibrary, recoverPendingPhoto, takePhoto, trackPickedPhoto, type CaptureOutcome, type PickedPhoto } from '../capture.ts';
+import { captureParams, chooseFromLibrary, recoverPendingPhoto, takePhoto, trackPickedPhoto, type CaptureOutcome, type PickedPhoto } from '../capture.ts';
 import { expoPickerPort } from '../capture-expo.ts';
 import { confirmAction } from '../../circles/confirmations.ts';
 import { buildDestinationRows, captureSelection, needsReplaceConfirmation, nextOptionBoundary, overdueBoundary, pruneSelection, replaceConfirmation, type DestinationRow, type Selection } from '../destinations.ts';
@@ -39,6 +39,7 @@ type Notice = { kind: 'error' | 'info'; text: string; settings: boolean };
 export function AddPhotoScreen() {
   const router = useRouter();
   const { send, replaceIntent } = usePhotos();
+  useSubmissionOptions(); // learns the server clock before the camera can be opened (a shot is stamped as it returns)
   // A replacement target comes ONLY from in-app navigation (a one-time intent held in the provider), never from the URL.
   const [lock, setLock] = useState<{ circleId: string; replacePostId: string } | null>(null);
   useEffect(() => {
@@ -154,6 +155,10 @@ export function AddPhotoScreen() {
     setProcessing({ status: 'idle' });
     setStep('choose');
   };
+  const newShot = () => {
+    startOver();
+    void pick('camera');
+  };
 
   const startSend = (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>, chosen: ReadonlyMap<string, Selection>) => {
     const confirmation = needsReplaceConfirmation(rows) ? replaceConfirmation(rows) : null;
@@ -166,12 +171,9 @@ export function AddPhotoScreen() {
     // If a boundary passed while a dialog was open, the server refuses the send (section_changed): the choice is sent as made.
     setSent(chosen);
     processed.current = null; // the runner owns the processed photo from here
-    const c = picked.capture;
     send.start(
       photo,
-      picked.source === 'camera'
-        ? { source: 'camera' }
-        : { source: 'library', ...(c.kind === 'instant' || c.kind === 'local' ? { local: c.local } : {}), ...(c.kind === 'instant' ? { offsetMinutes: c.offsetMinutes } : {}) },
+      captureParams(picked),
       rows.map((r) => ({ circleId: r.circleId, circleName: r.name, replacePostId: r.replacePostId, canReplace: canReplaceIn.has(r.circleId), expected: chosen.get(r.circleId)?.expected ?? null })),
       normalizeCaption(caption),
     );
@@ -201,7 +203,7 @@ export function AddPhotoScreen() {
 
       {step === 'destinations' && picked ? <DestinationsStep picked={picked} lock={lock} processingReady={processing.status === 'ready'} onSend={startSend} onCamera={() => { setStep('choose'); void pick('camera'); }} /> : null}
 
-      {step === 'progress' ? <ProgressStep sent={sent} onDone={() => router.back()} onStartOver={startOver} /> : null}
+      {step === 'progress' ? <ProgressStep sent={sent} onDone={() => router.back()} onStartOver={startOver} onCamera={newShot} /> : null}
     </Screen>
   );
 }
@@ -338,7 +340,7 @@ function DestinationItem({ row, selected, onToggle }: { row: DestinationRow; sel
   );
 }
 
-function ProgressStep({ sent, onDone, onStartOver }: { sent: ReadonlyMap<string, Selection>; onDone: () => void; onStartOver: () => void }) {
+function ProgressStep({ sent, onDone, onStartOver, onCamera }: { sent: ReadonlyMap<string, Selection>; onDone: () => void; onStartOver: () => void; onCamera: () => void }) {
   const tz = useViewerTimeZone();
   const options = useSubmissionOptions();
   const { refetch } = options;
@@ -385,7 +387,7 @@ function ProgressStep({ sent, onDone, onStartOver }: { sent: ReadonlyMap<string,
         );
       })}
       {settled ? <Banner kind={summary.outcome === 'all_sent' ? 'success' : summary.outcome === 'partial' ? 'info' : 'error'} message={summary.text} /> : <ThemedText themeColor="textSecondary" accessibilityLiveRegion="polite">{summary.text}</ThemedText>}
-      {settled && camera ? <Button label="Take a photo with the camera instead" variant="secondary" onPress={onStartOver} /> : null}
+      {settled && camera ? <Button label="Take a new photo with the camera" variant="secondary" onPress={onCamera} /> : null}
       {settled && momentGone && !camera ? <Button label="Add a new photo" variant="secondary" onPress={onStartOver} /> : null}
       {settled ? <Button label="Done" size="lg" onPress={onDone} /> : null}
     </View>

@@ -31,11 +31,15 @@ begin
     return 'ERR ' || sqlstate || ' ' || sqlerrm;
   end;
 end $f$;
+-- migration 21: a strict camera begin needs a capture time. Unless a test passes one, a camera call declares a capture at p_asof
+-- (UTC, offset 0); an idempotent RETRY of a camera request must pass the ORIGINAL instant explicitly.
+create function pg_temp.zl_at(t timestamptz) returns text language sql stable as $$ select to_char(t at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') $$;
 -- begin with an expectation: 'post|status|section' or the error. A raised error rolls back everything the call did (as a real request does).
 create function pg_temp.zl_b(p_u int, p_req int, p_asof timestamptz, p_circle int, p_sec int default null, p_date date default null,
                              p_src text default 'camera', p_local text default null, p_off int default null, p_rep uuid default null) returns text language plpgsql as $f$
 declare v_id uuid; v_status text;
 begin
+  if p_src = 'camera' and p_local is null then p_local := pg_temp.zl_at(p_asof); p_off := 0; end if;
   select r.post_id, r.status into v_id, v_status
     from private.begin_submission_core(pg_temp.zl_u(p_u), p_asof, pg_temp.zl_k(p_circle), pg_temp.zl_r(p_req), p_rep, p_src, p_local, p_off, p_sec::smallint, p_date) r;
   return v_id::text || '|' || v_status || '|' || coalesce((select d.section::text from public.daily_posts d where d.id = v_id), '-');
@@ -43,12 +47,12 @@ exception when others then
   if sqlstate in ('55P03', '57014', '40P01', '40001') then raise; end if;
   return 'ERR ' || sqlstate || ' ' || sqlerrm;
 end $f$;
--- the migration 19 call shape (no expectation arguments at all)
+-- the call shape without expectation arguments (since migration 21 a strict camera begin still passes its capture time)
 create function pg_temp.zl_old(p_u int, p_req int, p_asof timestamptz, p_circle int) returns text language plpgsql as $f$
 declare v_id uuid; v_status text;
 begin
   select r.post_id, r.status into v_id, v_status
-    from private.begin_submission_core(pg_temp.zl_u(p_u), p_asof, pg_temp.zl_k(p_circle), pg_temp.zl_r(p_req), null, 'camera', null, null) r;
+    from private.begin_submission_core(pg_temp.zl_u(p_u), p_asof, pg_temp.zl_k(p_circle), pg_temp.zl_r(p_req), null, 'camera', pg_temp.zl_at(p_asof), 0) r;
   return v_id::text || '|' || v_status || '|' || coalesce((select d.section::text from public.daily_posts d where d.id = v_id), '-');
 exception when others then
   if sqlstate in ('55P03', '57014', '40P01', '40001') then raise; end if;
@@ -104,8 +108,8 @@ select pg_temp.zl_clear(1);
 
 -- ===== null parameters behave exactly as before =========================================================================================
 create temp table zl_n as select pg_temp.zl_old(1, 4, timestamptz '2026-06-15 12:00:00+00', 1) as v;
-select is(pg_temp.zl_tail((select v from zl_n)), 'pending|2', '4 the migration 19 call shape still works');
-select is(pg_temp.zl_b(1, 4, timestamptz '2026-06-15 12:01:00+00', 1), (select v from zl_n), '5 explicit nulls on a retry of it return the same post');
+select is(pg_temp.zl_tail((select v from zl_n)), 'pending|2', '4 a call without expectation arguments still works (with a camera capture time since migration 21)');
+select is(pg_temp.zl_b(1, 4, timestamptz '2026-06-15 12:01:00+00', 1, null, null, 'camera', '2026-06-15 12:00:00', 0), (select v from zl_n), '5 explicit nulls on a retry of it return the same post');
 select is(pg_temp.zl_old(1, 5, timestamptz '2026-06-15 12:01:00+00', 1) || ' / ' || pg_temp.zl_b(1, 6, timestamptz '2026-06-15 12:01:00+00', 1),
           'ERR P0001 section_in_progress / ERR P0001 section_in_progress', '6 and the error of a second post is the same with and without the null arguments');
 
@@ -160,21 +164,21 @@ select is(pg_temp.zl_b(5, 64, timestamptz '2026-06-15 12:00:00+00', 1, 6, null),
 -- ===== idempotent retry ==================================================================================================================
 create temp table zl_i as select pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:00:00+00', 1, 2, date '2026-06-15') as v;
 create temp table zl_i0 as select pg_temp.zl_snap(5) as s;
-select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1), (select v from zl_i), '31 a retry without expectation returns the same post');
-select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, 2, date '2026-06-15'), (select v from zl_i), '32 a retry with the matching expectation returns the same post');
-select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, 3, null) || ' / ' || pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, null, date '2026-06-16'),
+select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, null, null, 'camera', '2026-06-15 12:00:00', 0), (select v from zl_i), '31 a retry without expectation returns the same post');
+select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, 2, date '2026-06-15', 'camera', '2026-06-15 12:00:00', 0), (select v from zl_i), '32 a retry with the matching expectation returns the same post');
+select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, 3, null, 'camera', '2026-06-15 12:00:00', 0) || ' / ' || pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, null, date '2026-06-16', 'camera', '2026-06-15 12:00:00', 0),
           'ERR P0001 section_changed / ERR P0001 section_changed', '33 a retry whose expectation contradicts the existing row (section, or date) is section_changed');
-select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 15:05:00+00', 1, 3, date '2026-06-15'), 'ERR P0001 section_changed', '34 also after the boundary, even when the expectation equals the NOW active section');
+select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 15:05:00+00', 1, 3, date '2026-06-15', 'camera', '2026-06-15 12:00:00', 0), 'ERR P0001 section_changed', '34 also after the boundary, even when the expectation equals the NOW active section');
 select is(pg_temp.zl_snap(5), (select s from zl_i0), '35 and none of these touched the row (not even request-time expiry)');
-select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 15:05:00+00', 1, 2, date '2026-06-15'), split_part((select v from zl_i), '|', 1) || '|expired|2',
+select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 15:05:00+00', 1, 2, date '2026-06-15', 'camera', '2026-06-15 12:00:00', 0), split_part((select v from zl_i), '|', 1) || '|expired|2',
           '36 after the boundary the original expectation gets the original post with its current status expired: the existing row is judged by its own section');
-select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-16 07:00:00+00', 1, 2, date '2026-06-15'), split_part((select v from zl_i), '|', 1) || '|expired|2', '37 the same across midnight');
-select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-16 07:00:00+00', 1, 2, date '2026-06-16'), 'ERR P0001 section_changed', '38 and a retry expecting the new day is refused');
+select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-16 07:00:00+00', 1, 2, date '2026-06-15', 'camera', '2026-06-15 12:00:00', 0), split_part((select v from zl_i), '|', 1) || '|expired|2', '37 the same across midnight');
+select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-16 07:00:00+00', 1, 2, date '2026-06-16', 'camera', '2026-06-15 12:00:00', 0), 'ERR P0001 section_changed', '38 and a retry expecting the new day is refused');
 select is(pg_temp.zl_b(5, 70, timestamptz '2026-06-15 12:01:00+00', 1, 3, null, 'library', '2026-06-15 11:00:00', 0), 'ERR P0001 idempotency_conflict', '39 different capture inputs stay an idempotency_conflict');
 create temp table zl_rd as select pg_temp.zl_ready(8, 71, timestamptz '2026-06-15 12:00:00+00', timestamptz '2026-06-15 12:01:00+00', 1) as id;
 create temp table zl_rd0 as select pg_temp.zl_snap(8) as s;
-select is(pg_temp.zl_b(8, 71, timestamptz '2026-06-15 15:05:00+00', 1, 3, null), 'ERR P0001 section_changed', '40 a ready post retried with a contradicting expectation is not reported as success');
-select is(pg_temp.zl_b(8, 71, timestamptz '2026-06-15 15:05:00+00', 1, 2, null) || ',' || (pg_temp.zl_snap(8) = (select s from zl_rd0))::text, (select id::text from zl_rd) || '|ready|2,true', '41 with the matching one it is returned as ready, unchanged');
+select is(pg_temp.zl_b(8, 71, timestamptz '2026-06-15 15:05:00+00', 1, 3, null, 'camera', '2026-06-15 12:00:00', 0), 'ERR P0001 section_changed', '40 a ready post retried with a contradicting expectation is not reported as success');
+select is(pg_temp.zl_b(8, 71, timestamptz '2026-06-15 15:05:00+00', 1, 2, null, 'camera', '2026-06-15 12:00:00', 0) || ',' || (pg_temp.zl_snap(8) = (select s from zl_rd0))::text, (select id::text from zl_rd) || '|ready|2,true', '41 with the matching one it is returned as ready, unchanged');
 
 -- ===== replacements ======================================================================================================================
 create temp table zl_t as select pg_temp.zl_ready(7, 80, timestamptz '2026-06-15 12:00:00+00', timestamptz '2026-06-15 12:01:00+00', 1) as id;
@@ -185,8 +189,8 @@ select is(pg_temp.zl_b(7, 81, timestamptz '2026-06-15 12:02:00+00', 1, 1, null, 
 select is(pg_temp.zl_snap(7), (select s from zl_t0), '43 nothing was created and the target is untouched');
 create temp table zl_rp as select pg_temp.zl_b(7, 83, timestamptz '2026-06-15 12:02:00+00', 1, 2, date '2026-06-15', 'camera', null, null, (select id from zl_t)) as v;
 select is(pg_temp.zl_tail((select v from zl_rp)), 'pending|2', '44 a replacement with the matching expectation is accepted');
-select is(pg_temp.zl_b(7, 83, timestamptz '2026-06-15 12:03:00+00', 1, 3, null, 'camera', null, null, (select id from zl_t)) || ' / '
-          || (pg_temp.zl_b(7, 83, timestamptz '2026-06-15 12:03:00+00', 1, 2, null, 'camera', null, null, (select id from zl_t)) = (select v from zl_rp))::text,
+select is(pg_temp.zl_b(7, 83, timestamptz '2026-06-15 12:03:00+00', 1, 3, null, 'camera', '2026-06-15 12:02:00', 0, (select id from zl_t)) || ' / '
+          || (pg_temp.zl_b(7, 83, timestamptz '2026-06-15 12:03:00+00', 1, 2, null, 'camera', '2026-06-15 12:02:00', 0, (select id from zl_t)) = (select v from zl_rp))::text,
           'ERR P0001 section_changed / true', '45 retrying the replacement request follows the existing-row rule');
 select is(pg_temp.zl_b(7, 84, timestamptz '2026-06-15 15:00:00+00', 1, 2, null, 'camera', null, null, (select id from zl_t)), 'ERR P0001 section_changed', '46 a replacement arriving after its section reports section_changed when the expectation is given');
 select is(pg_temp.zl_b(7, 85, timestamptz '2026-06-15 15:00:00+00', 1, null, null, 'camera', null, null, (select id from zl_t)), 'ERR P0001 section_closed', '47 and section_closed without one, as before');
@@ -241,8 +245,9 @@ update public.member_day_windows w set opens_at = clock_timestamp() - interval '
  where w.story_id in (select id from public.daily_stories where circle_id = (select circle from zl_c));
 create temp table zl_d as select s.local_date as d from public.daily_stories s join public.member_day_windows w on w.story_id = s.id
   where s.circle_id = (select circle from zl_c) and w.opens_at <= clock_timestamp() and clock_timestamp() < w.closes_at order by s.local_date desc limit 1;
+create temp table zl_cap as select pg_temp.zl_at(clock_timestamp()) as t;      -- one capture instant, repeated by every retry
 create function pg_temp.zl_pub(p_req int, p_extra text) returns text language sql as $$
-  select pg_temp.zl_as(14, format('select (select post_id::text || ''|'' || status from public.begin_submission(p_circle => %L::uuid, p_request => %L::uuid%s))', (select circle from zl_c), pg_temp.zl_r(p_req), p_extra)) $$;
+  select pg_temp.zl_as(14, format('select (select post_id::text || ''|'' || status from public.begin_submission(p_circle => %L::uuid, p_request => %L::uuid, p_captured_local => %L, p_captured_offset_minutes => 0%s))', (select circle from zl_c), pg_temp.zl_r(p_req), (select t from zl_cap), p_extra)) $$;
 select is(pg_temp.zl_pub(120, ', p_expected_section => 2::smallint') || ' / ' || pg_temp.zl_pub(120, format(', p_expected_date => %L::date', (select d - 1 from zl_d))),
           'ERR P0001 section_changed / ERR P0001 section_changed', '68 the public RPC refuses a wrong section or date');
 select is(pg_temp.zl_snap(14), '0:-', '69 and leaves no row');

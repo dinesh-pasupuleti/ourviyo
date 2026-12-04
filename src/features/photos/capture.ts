@@ -1,20 +1,24 @@
+import { cameraCapture, selectCameraInstant, systemCaptureClock, type CaptureClock } from './camera-time.ts';
 import { parseExifCaptureTime, type CaptureTime } from './capture-time.ts';
+import type { CaptureParams } from './submission-runner.ts';
 import type { TempGroup } from './temp-files.ts';
 
 /**
  * Thin, typed wrappers around the system picker (expo-image-picker). The picker itself is injected (see capture-expo.ts),
  * so permission, cancellation and recovery mapping is unit-tested with fakes.
  *
- * Library photos: no permission is needed for the system picker. EXIF is requested ONLY so the original capture time can
- * be read; the exif object is parsed and dropped immediately, never stored, returned or logged.
- * Camera photos: permission is requested just in time; EXIF is not requested and no capture time is sent (the server
- * uses its own receive time).
+ * EXIF is requested ONLY so the capture time can be read (DateTimeOriginal and OffsetTimeOriginal); the exif object is
+ * parsed and dropped immediately, never stored, returned or logged.
+ * Library photos: no permission is needed for the system picker; the original capture time is sent as recorded.
+ * Camera photos: permission is requested just in time; the shot's time is fixed as the camera returns (camera-time.ts),
+ * so it stays with the section it was taken in however long choosing circles or retrying takes.
  */
 export type PickedPhoto = {
   source: 'camera' | 'library';
   uri: string;
   width: number;
   height: number;
+  /** Camera: always an instant on the SERVER clock, fixed at capture. Library: the original EXIF time. */
   capture: CaptureTime;
   /** True when the photo came back through Android's pending-result recovery (treated as a library photo). */
   recovered: boolean;
@@ -33,7 +37,7 @@ export type PortResult = { canceled: true } | { canceled: false; assets: readonl
 export type PortPending = PortResult | { code: string; message: string } | null;
 export type PickerPort = {
   requestCameraPermission(): Promise<PortPermission>;
-  /** Launches the system camera (exif off, images only, no editing). */
+  /** Launches the system camera (images only, no editing, exif on for the capture time). */
   launchCamera(): Promise<PortResult>;
   /** Launches the system library picker (images only, single selection, exif on). */
   launchLibrary(): Promise<PortResult>;
@@ -52,25 +56,28 @@ export const CAPTURE_MESSAGES = {
 
 const err = (message: string): CaptureOutcome => ({ kind: 'error', message });
 
-function fromResult(result: PortResult, source: 'camera' | 'library', recovered: boolean): CaptureOutcome {
+function fromResult(result: PortResult, source: 'camera' | 'library', recovered: boolean, captureOf: (exif: CaptureTime) => CaptureTime = (exif) => exif): CaptureOutcome {
   if (result.canceled) return { kind: 'cancelled' };
   const asset = result.assets[0];
   if (!asset) return { kind: 'cancelled' };
   if (asset.type !== undefined && asset.type !== null && asset.type !== 'image') return err(CAPTURE_MESSAGES.unreadable);
   if (typeof asset.uri !== 'string' || asset.uri === '' || !(asset.width > 0) || !(asset.height > 0)) return err(CAPTURE_MESSAGES.unreadable);
-  // Library photos only: read the original capture time, then let the exif object go out of scope (never stored or logged).
-  const capture: CaptureTime = source === 'library' ? parseExifCaptureTime(asset.exif ?? null) : { kind: 'missing' };
+  // Only the capture time is read; the exif object goes out of scope here (never stored or logged).
+  const capture = captureOf(parseExifCaptureTime(asset.exif ?? null));
   return { kind: 'photo', photo: { source, uri: asset.uri, width: asset.width, height: asset.height, capture, recovered } };
 }
 
-export async function takePhoto(port: PickerPort): Promise<CaptureOutcome> {
+export async function takePhoto(port: PickerPort, clock: CaptureClock = systemCaptureClock): Promise<CaptureOutcome> {
   try {
     const perm = await port.requestCameraPermission();
     if (!perm.granted) {
       if (perm.status === 'restricted') return { kind: 'permission_restricted', message: CAPTURE_MESSAGES.restricted };
       return { kind: 'permission_denied', canAskAgain: perm.canAskAgain, message: perm.canAskAgain ? CAPTURE_MESSAGES.denied : CAPTURE_MESSAGES.deniedSettings };
     }
-    return fromResult(await port.launchCamera(), 'camera', false);
+    const openedAtMs = clock.now(); // immediately around the camera: a permission dialog is not part of the session
+    const result = await port.launchCamera();
+    const returnedAtMs = clock.now();
+    return fromResult(result, 'camera', false, (exif) => cameraCapture(exif, { openedAtMs, returnedAtMs }, clock));
   } catch {
     return err(CAPTURE_MESSAGES.failed);
   }
@@ -86,19 +93,36 @@ export async function chooseFromLibrary(port: PickerPort): Promise<CaptureOutcom
 
 /**
  * Android: if the system killed the app while the picker was open, the selection can be recovered once at launch.
- * The picker does not say which one was used, so the result is treated as a library photo (stricter server rules).
- * Returns null when nothing is pending. A recovered camera photo may therefore be refused for a missing capture time.
+ * The picker does not say which one was used, so the result is treated as a library photo (stricter server rules, no clock
+ * correction). The camera's opening time died with the app, so only the photo's own EXIF time counts: without one that is
+ * readable and not in the future the capture time is missing, and the photo is refused for strict sections.
+ * Returns null when nothing is pending.
  */
-export async function recoverPendingPhoto(port: PickerPort): Promise<CaptureOutcome | null> {
+export async function recoverPendingPhoto(port: PickerPort, clock: CaptureClock = systemCaptureClock): Promise<CaptureOutcome | null> {
   try {
     const pending = await port.getPending();
     if (pending === null) return null;
     if ('code' in pending) return err(CAPTURE_MESSAGES.failed);
     if (pending.canceled) return null;
-    return fromResult(pending, 'library', true);
+    return fromResult(pending, 'library', true, (exif) => recoveredCapture(exif, clock));
   } catch {
     return null;
   }
+}
+
+function recoveredCapture(exif: CaptureTime, clock: CaptureClock): CaptureTime {
+  if (exif.kind === 'invalid') return exif;
+  return selectCameraInstant(exif, null, clock.now(), clock.deviceOffsetMinutes) === null ? { kind: 'missing' } : exif;
+}
+
+/** What begin_submission is told about a photo. Built once per send and reused unchanged for every circle and retry. */
+export function captureParams(photo: Pick<PickedPhoto, 'source' | 'capture'>): CaptureParams {
+  const c = photo.capture;
+  return {
+    source: photo.source,
+    ...(c.kind === 'instant' || c.kind === 'local' ? { local: c.local } : {}),
+    ...(c.kind === 'instant' ? { offsetMinutes: c.offsetMinutes } : {}),
+  };
 }
 
 export function openAppSettings(port: PickerPort): Promise<void> {

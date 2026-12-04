@@ -157,7 +157,7 @@ test('a retryable failure keeps the files; abandoning it releases them', async (
   assert.equal(fs.files.size, 0);
 });
 
-test('capture parameters reach begin (camera sends no capture time)', async () => {
+test('the capture parameters given to the runner reach begin unchanged', async () => {
   const seen: unknown[] = [];
   const f = fakeApi({ begin: async (a) => (seen.push(a.capture), { ok: false, kind: 'server', code: 'window_closed' }) });
   const { runner } = mk(f.api, undefined, ['a']);

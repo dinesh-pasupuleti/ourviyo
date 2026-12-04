@@ -20,12 +20,13 @@ function port(over: Partial<PickerPort> = {}) {
   return { p, calls };
 }
 
-test('camera: permission is requested first, then the camera; no capture time is read', async () => {
+test('camera: permission is requested first, then the camera; the shot gets a capture instant', async () => {
   const { p, calls } = port({ launchCamera: async () => ok(asset({ exif: { DateTimeOriginal: '2026:12:01 10:00:00' } })) });
-  const r = await takePhoto(p);
+  const at = Date.parse('2026-12-01T10:00:30Z');
+  const r = await takePhoto(p, { now: () => at, serverOffsetMs: () => 0, deviceOffsetMinutes: () => 0 });
   assert.ok(r.kind === 'photo');
   assert.equal(r.photo.source, 'camera');
-  assert.deepEqual(r.photo.capture, { kind: 'missing' }); // server time is used for camera photos
+  assert.deepEqual(r.photo.capture, { kind: 'instant', iso: '2026-12-01T10:00:00.000Z', local: '2026-12-01T10:00:00', offsetMinutes: 0 });
   assert.deepEqual(Object.keys(r.photo).sort(), ['capture', 'height', 'recovered', 'source', 'uri', 'width']);
   assert.deepEqual(calls.slice(0, 1), ['permission']);
 });
