@@ -38,7 +38,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDbQuery as runDbQueryShared, SYNC_SLEEP } from '../lib/db-query.mjs';
-import { UUID_RE as UUID_STRICT, countLog, describeConflicts, originProbe, parseLogEntries, runAllCleanupSteps, scopePred, settleExpectation, sumLog } from '../lib/storage-verify.mjs';
+import { UUID_RE as UUID_STRICT, countLog, describeConflicts, originProbe, runAllCleanupSteps, scopePred, settleExpectation, sumLog } from '../lib/storage-verify.mjs';
+import { fetchLogs } from '../lib/logs.mjs';
+import { resolveZoneLess, zoneLessLocal } from '../lib/capture-times.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const URL_ = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -306,18 +308,18 @@ process.on('SIGINT', () => {
 const runStart = Date.now();
 // Best-effort evidence from the hosted logs during this run (counts only; a failure is "unavailable", never pass or fail).
 function logCounts(service, patterns, sums = {}) {
-  const r = spawnSync('supabase', ['logs', `--remote=${ref}`, '--service', service, '--since', '1h', '--output-format', 'json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 90000 });
-  if (r.error || r.status !== 0) return null;
-  const entries = parseLogEntries(r.stdout);
-  if (!entries) return null;
-  const inWindow = entries.filter((e) => e.ts === null || e.ts >= runStart - 60000);
-  return { total: inWindow.length, ...countLog(inWindow, patterns), ...Object.fromEntries(Object.entries(sums).map(([k, re]) => [k, sumLog(inWindow, re)])) };
+  const f = fetchLogs(ref, service, runStart - 60000, Date.now());
+  if (f.failed === f.calls) return null;
+  const e = f.entries;
+  return { ...countLog(e, patterns), ...Object.fromEntries(Object.entries(sums).map(([k, re]) => [k, sumLog(e, re)])), incomplete: f.failed + f.truncated };
 }
 function printLogEvidence() {
   const f = logCounts('functions', { cleanupRuns: /cleanup-storage/ }, { claimed: /claimed=(\d+)/, deleted: /deleted=(\d+)/, acknowledged: /acknowledged=(\d+)/, failed: /failed=(\d+)/ });
-  const s = logCounts('storage', { objectRemoved: /ObjectRemoved/, deleteRequests: /\bDELETE\b/ });
-  note(f ? `log evidence (functions, run window): cleanup-storage log lines=${f.cleanupRuns}; claimed=${f.claimed} deleted=${f.deleted} acknowledged=${f.acknowledged} failed=${f.failed}` : 'log evidence unavailable (functions)');
-  note(s ? `log evidence (storage, run window): ObjectRemoved events=${s.objectRemoved}; DELETE request lines=${s.deleteRequests}` : 'log evidence unavailable (storage)');
+  const s = logCounts('storage', { objectRemoved: /Lifecycle\]: ObjectRemoved/, deleteRequests: /\|\s*DELETE\s*\|/ });
+  const note_ = (x) => (x.incomplete ? ' (some ranges failed or were truncated: lower bounds)' : '');
+  note(f ? `log evidence (functions, run window): cleanup-storage log lines=${f.cleanupRuns}; claimed=${f.claimed} deleted=${f.deleted} acknowledged=${f.acknowledged} failed=${f.failed}${note_(f)}` : 'log evidence unavailable (functions)');
+  note(s ? `log evidence (storage, run window): ObjectRemoved events=${s.objectRemoved}; DELETE request lines=${s.deleteRequests}${note_(s)}` : 'log evidence unavailable (storage)');
+  note('log ingestion lags by minutes: zero here proves nothing either way; re-check later with: node scripts/ops/cleanup-timeline.mjs 3');
 }
 
 // Preflight BEFORE anything is created: the authoritative database check must work (a verifier that cannot run can never prove a clean state).
@@ -552,11 +554,14 @@ try {
     const k = o.current_section, secStart = Date.parse(o.section_starts_at), secEnd = Date.parse(o.section_ends_at), sLen = SEC_S * 1000;
     const sNow = serverNow();                                                        // learned from the options call above
     const zNow = zoneNow(A.tz, sNow), offMin = Math.round(zNow.offsetMs / 60000);
-    const localStr = (ms) => fmtLocal(ms + zNow.offsetMs);                           // wall clock of A's zone
+    const localStr = (ms) => zoneLessLocal(ms, A.tz);                                // wall clock of A's zone
     const quietInstant = sNow - zNow.todS * 1000 + 3 * 3600000;                      // 03:00 local today: before the active day
     note(`A: zone ${A.tz}, section ${k} of ${o.section_count}, ${Math.round((secEnd - Date.now()) / 60000)} minutes left`);
     const tIn = Math.max(Math.ceil(secStart / 1000) * 1000, Math.floor(serverNow() / 1000) * 1000 - 120000);  // inside the active section, never in the future
-    const base = fmtLocal(tIn);
+    // zone-less captures are read in the circle's frozen zone: `base` must be A's wall clock, never the UTC one
+    const base = localStr(tIn);
+    const baseAt = resolveZoneLess(base, A.tz);
+    check('fixture: the zone-less base capture time resolves, in the user zone, to an instant inside the active section', baseAt >= secStart && baseAt < secEnd && Math.abs(baseAt - tIn) < 1000, `base=${base} resolves to ${new Date(baseAt).toISOString()}, section ${new Date(secStart).toISOString()}..${new Date(secEnd).toISOString()}`);
     const lib = (local, offset) => ({ source: 'library', local, offset });
     const rejects = [
       ['the PREVIOUS section (its middle, explicit offset)', lib(localStr(secStart - sLen / 2), offMin), /capture_outside_section/],

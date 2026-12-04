@@ -159,7 +159,7 @@ test('client clock says pending is expired: starts fresh', () => {
   }
 });
 
-test('lost begin response: reconcile pending re-begins with the SAME id; none starts fresh; ready is done', () => {
+test('lost begin response: pending or no row re-begins with the SAME id (never a second row); ready is done', () => {
   let n = 0;
   const pending = run(createSubmission([dest('a')], null), send('a'), {
     begin: (e) => (n++ === 0 ? { ok: false, kind: 'ambiguous' } : { ok: true, post: post(e.circleId) }),
@@ -169,7 +169,8 @@ test('lost begin response: reconcile pending re-begins with the SAME id; none st
   assert.ok(pending.log.every((e) => e.requestId === 'req-a'));
   n = 0;
   const none = run(createSubmission([dest('a')], null), send('a'), { begin: (e) => (n++ === 0 ? { ok: false, kind: 'ambiguous' } : { ok: true, post: post(e.circleId) }) });
-  assert.notEqual(none.state.circles.a.requestId, 'req-a');
+  assert.equal(none.state.circles.a.requestId, 'req-a'); // the original may still arrive: only the same id can be safe
+  assert.ok(none.log.every((e) => e.requestId === 'req-a'));
   assert.equal(none.state.circles.a.phase, 'done');
   const ready = run(createSubmission([dest('a')], null), send('a'), { begin: () => ({ ok: false, kind: 'ambiguous' }), reconcile: () => ({ ok: true, row: { postId: 'p', status: 'ready', expiresAtMs: null } }) });
   assert.equal(ready.state.circles.a.phase, 'done');
@@ -446,4 +447,24 @@ test('restarts and replacements keep the original expectation, so the server ref
   // legacy circles send nothing
   const legacy = reduce(createSubmission([dest('a')], null), { type: 'send', circleId: 'a' });
   assert.equal(legacy.effects[0].type === 'begin' && legacy.effects[0].expected, null);
+});
+
+test('a begin that keeps getting lost never loops and never makes a new id: one automatic repeat, then a user retry with the same id', () => {
+  const stuck = run(createSubmission([dest('a')], null), send('a'), { begin: () => ({ ok: false, kind: 'ambiguous' }), reconcile: () => ({ ok: true, row: null }) });
+  assert.equal(stuck.log.filter((e) => e.type === 'begin').length, 2);
+  assert.ok(stuck.log.every((e) => e.requestId === 'req-a'));
+  assert.equal(stuck.state.circles.a.phase, 'failed');
+  assert.equal(stuck.state.circles.a.failure?.retryable, true);
+  const again = reduce(stuck.state, { type: 'retry', circleId: 'a', freshRequestId: 'x' });
+  assert.deepEqual(again.effects.map((e) => ('requestId' in e ? e.requestId : '')), ['req-a']);
+});
+
+test('using up the section tries is a final, honest failure: not retryable, no restart, no "moment ended" wording', () => {
+  const r = run(createSubmission([dest('a')], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'section_attempts_exhausted' }) });
+  const f = r.state.circles.a.failure;
+  assert.equal(f?.kind, 'limit');
+  assert.equal(f?.retryable, false);
+  assert.equal(f?.restart, false);
+  assert.match(f?.message ?? '', /used all the tries for this moment, including photos you removed or replaced/);
+  assert.deepEqual(r.log.map((e) => e.type), ['begin']);
 });

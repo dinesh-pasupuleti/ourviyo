@@ -50,6 +50,8 @@ export type Failure = {
 };
 
 export type CircleSubmission = {
+  /** A begin whose outcome was unknown has been repeated once with the SAME request id (see state_result). */
+  rebegun?: boolean;
   circleId: string;
   circleName: string;
   canReplace: boolean;
@@ -180,7 +182,7 @@ const done = (s: SubmissionState, c: CircleSubmission): Step =>
   withCircle(s, { ...c, phase: 'done', failure: null, reconcile: null, uploaded: { display: true, thumb: true } }, []);
 const failed = (s: SubmissionState, c: CircleSubmission, f: Failure): Step => withCircle(s, { ...c, phase: 'failed', failure: f, reconcile: null }, []);
 const startFresh = (s: SubmissionState, c: CircleSubmission, requestId: string, replacePostId: string | null = c.replacePostId): Step => {
-  const next: CircleSubmission = { ...c, requestId, replacePostId, phase: 'begun', post: null, uploaded: { display: false, thumb: false }, failure: null, reconcile: null };
+  const next: CircleSubmission = { ...c, rebegun: false, requestId, replacePostId, phase: 'begun', post: null, uploaded: { display: false, thumb: false }, failure: null, reconcile: null };
   return withCircle(s, next, [beginEffect(next)]);
 };
 function reconcileStep(s: SubmissionState, c: CircleSubmission, from: 'begin' | 'commit', attempts: number): Step {
@@ -271,7 +273,14 @@ export function reduce(s: SubmissionState, e: Event): Step {
       }
       // a post the user removed or deleted is FINAL: never resubmit it under a new request id
       if (row && (row.status === 'deleted' || row.status === 'removed')) return failed(s, c, local('removed', FAILURE_TEXT.removed, 'begin', false));
-      // expired or no row: the old request is dead, only now start a fresh attempt with a NEW request id
+      // No row after an unknown BEGIN: the request may still be on its way. Repeating it with the SAME id can only create or
+      // return that one row, so a late arrival can never leave a second row behind (which would use up one of the section's
+      // limited tries and hold the section). Once automatically; after that only when the user taps retry (same id again).
+      if (row === null && from === 'begin') {
+        if (!c.rebegun) return withCircle(s, { ...c, rebegun: true, phase: 'begun', reconcile: null }, [beginEffect(c)]);
+        return failed(s, c, local('network', FAILURE_TEXT.network, 'begin'));
+      }
+      // expired (or the committed post no longer exists): the old request is dead, only now a fresh attempt with a NEW id
       return startFresh(s, c, e.freshRequestId);
     }
 

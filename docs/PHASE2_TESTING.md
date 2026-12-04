@@ -170,3 +170,6 @@ It reads only `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` fro
 
 ### Camera capture rule: verification status (2026-12-04)
 Migration 21 deployed to `ourviyo-dev`. Live database regression **1182/1182** (1153 combined + 29 standalone); concurrency runner against the final backend **32/32**, including a previous-section camera capture racing a valid one, and two concurrent reminder claims (exactly one claim, never a second). Mobile unit tests **275/275**; typecheck, lint and both bundles pass. Independent follow-up review: no critical or high findings. **NOT run yet: the updated owner-run Storage probe and photos end-to-end suites, and all physical iPhone testing.**
+
+### Owner run under strict sections (2026-12-04, commit 0ade648)
+Preflight PASS; Storage probe 86/0 (1 documented skip); API regression 61/61; photos E2E 224 passed, **2 failed**, 2 documented skips. Both failures were one fixture defect (a UTC wall clock sent zone-less); fixed, reproduced against the deployed backend, and covered by `tests/capture-times.test.ts`. Details and the reconciled log evidence: `docs/PHASE4_PLAN.md` 0.12. **Corrected photos E2E: NOT re-run yet (owner-run).** The Storage probe and API suites were not changed in behaviour and do not need a rerun.

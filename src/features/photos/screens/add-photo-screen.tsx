@@ -23,7 +23,7 @@ import { CAPTION_MAX_CHARS, captionError, captionLength, normalizeCaption } from
 import type { ProcessedPhoto } from '../processing.ts';
 import { processPickedPhoto } from '../processing-expo.ts';
 import { usePhotos } from '../provider.tsx';
-import { buildDays, momentEndedText, sectionClosedText } from '../sections.ts';
+import { buildDays, momentEndedText, nextTryText, sectionClosedText } from '../sections.ts';
 import { deviceInstant, serverNow } from '../server-clock.ts';
 import { circleStatusText, isInFlight, isSettled, summarize, type CircleSubmission } from '../submission-machine.ts';
 import { newTempGroup, type TempGroup } from '../temp-files.ts';
@@ -377,6 +377,7 @@ function ProgressStep({ sent, onDone, onStartOver, onCamera }: { sent: ReadonlyM
         const serverTime = serverNow(option, Math.max(now, fetchedAt));
         const changed = f?.code === 'section_changed';
         const closed = f?.code === 'section_closed' || f?.code === 'no_open_section';
+        const exhausted = f?.kind === 'limit';
         // While still sending past the boundary nothing is decided here: only the server's answer says sent or not.
         const crossed = end !== null && serverTime >= end && c.phase !== 'done' && c.phase !== 'failed';
         return (
@@ -385,6 +386,7 @@ function ProgressStep({ sent, onDone, onStartOver, onCamera }: { sent: ReadonlyM
             <ThemedText themeColor={c.phase === 'failed' ? 'danger' : c.phase === 'done' ? 'success' : 'textSecondary'}>{c.phase === 'done' ? '✓ Sent' : c.phase === 'failed' ? `Couldn't send: ${circleStatusText(c)}` : circleStatusText(c)}</ThemedText>
             {changed ? <ThemedText type="caption">{momentEndedText(nextStart, serverTime, tz)}</ThemedText> : null}
             {closed ? <ThemedText type="caption">{sectionClosedText(end, nextStart, serverTime, tz)}</ThemedText> : null}
+            {exhausted ? <ThemedText type="caption">{nextTryText(nextStart, serverTime, tz)}</ThemedText> : null}
             {crossed ? <ThemedText type="caption">{`${sectionClosedText(end, nextStart, serverTime, tz)} We are checking with Ourviyo whether this photo arrived in time.`}</ThemedText> : null}
             {f?.retryable ? <Button label="Retry" size="sm" variant="secondary" onPress={() => send.retry(id)} /> : null}
             {target ? <Button label="Replace my latest photo here" size="sm" variant="secondary" onPress={() => { const c2 = replaceConfirmation([{ name: c.circleName, replacePostId: target }]); if (c2) confirmAction(c2, () => send.chooseReplace(id, target)); }} /> : null}

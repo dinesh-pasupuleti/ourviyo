@@ -181,7 +181,7 @@ test('every begin (original and restart) carries the expectation captured at sel
   const runner = createRunner(photo, { source: 'camera' }, [dest('a', { expected })], null, { api: f.api, newId: () => `fresh-${++n}`, now: () => 0, onChange: () => undefined });
   runner.start();
   await settle();
-  assert.deepEqual(begins, [['r-a', expected], ['fresh-1', expected]]);
+  assert.deepEqual(begins, [['r-a', expected], ['r-a', expected]]); // the lost begin is repeated with the same id and expectation
   assert.equal(runner.state().circles.a.phase, 'failed');
   assert.equal(runner.state().circles.a.failure?.code, 'section_changed');
 });

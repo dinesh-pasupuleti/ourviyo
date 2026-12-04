@@ -37,6 +37,7 @@ Use `npx expo start` and Expo Go on the physical iPhone with **two accounts** wh
 | S.18c | Airplane mode, then Take a photo (or change the phone clock while the camera is open) | "We couldn't check the time with Ourviyo..." and no photo is accepted; retaking online works |
 | S.19 | Change the phone's clock by hand 20 minutes ahead or behind, then reopen the screen | Moment states, countdown and Add moment still follow the server's time; no success appears for a closed section |
 | S.20 | Leave the Today screen open for a long time, or open another screen on top | The state updates at boundaries; no constant reloading or battery drain |
+| S.21 | (Optional) Remove and re-add in one open section until it is refused (the 6th try) | "You've used all the tries for this moment, including photos you removed or replaced..." with when you can try again; no "Add a new photo" button for that circle; the next moment works |
 
 ## 1. Home, entry and states
 | # | Case | Expected |

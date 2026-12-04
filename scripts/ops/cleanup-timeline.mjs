@@ -5,12 +5,11 @@
 // supabase/.temp/project-ref (never printed). Output is COUNTS ONLY per minute (cleanup-storage runs with claimed/deleted/acknowledged/failed,
 // Storage DELETE requests, ObjectRemoved events, cache-purge webhook completions) plus the scheduler heartbeat notes. No paths, ids, URLs.
 // A source that cannot be read is reported as "unavailable", never as zero.
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDbQuery, scrub } from '../lib/db-query.mjs';
-import { parseLogEntries } from '../lib/storage-verify.mjs';
+import { fetchLogs } from '../lib/logs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const hours = process.argv[2] === undefined || process.argv[2] === '--all' ? 3 : Number(process.argv[2]);
@@ -18,28 +17,12 @@ const showAll = process.argv.includes('--all');   // by default only minutes wit
 if (!Number.isInteger(hours) || hours < 1 || hours > 24) { console.error('usage: cleanup-timeline.mjs [hours 1..24] [--all]'); process.exit(2); }
 const ref = readFileSync(join(root, 'supabase', '.temp', 'project-ref'), 'utf8').trim();
 
-// The CLI returns at most 1000 records per call (the default is only 100), so the window is fetched in time ranges that are
-// split in half whenever a range comes back full. A range that is still full at the smallest size is reported as TRUNCATED, and
-// its counts are then lower bounds, never presented as exact.
-const LIMIT = 1000;
 const stats = { calls: 0, failed: 0, truncated: 0 };
-function fetchRange(service, fromMs, toMs, depth = 0) {
-  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  stats.calls++;
-  const r = spawnSync('supabase', ['logs', `--remote=${ref}`, '--service', service, '--from', iso(fromMs), '--to', iso(toMs), '--limit', String(LIMIT), '--output-format', 'json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120000 });
-  const rows = r.error || r.status !== 0 ? null : parseLogEntries(r.stdout);
-  if (rows === null) { stats.failed++; return []; }
-  if (rows.length >= LIMIT) {
-    if (depth >= 5 || toMs - fromMs <= 60000) { stats.truncated++; return rows; }
-    const mid = Math.floor((fromMs + toMs) / 2);
-    return [...fetchRange(service, fromMs, mid, depth + 1), ...fetchRange(service, mid, toMs, depth + 1)];
-  }
-  return rows;
-}
 function logs(service) {
-  const end = Date.now(), out = [];
-  for (let i = hours - 1; i >= 0; i--) out.push(...fetchRange(service, end - (i + 1) * 3600000, end - i * 3600000));
-  return out;
+  const end = Date.now();
+  const r = fetchLogs(ref, service, end - hours * 3600000, end);
+  stats.calls += r.calls; stats.failed += r.failed; stats.truncated += r.truncated;
+  return r.entries;
 }
 const minute = (ts) => new Date(Math.floor(ts / 60000) * 60000).toISOString().slice(0, 16).replace('T', ' ');
 const rows = new Map();   // minute -> counters

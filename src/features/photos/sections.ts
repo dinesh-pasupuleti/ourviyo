@@ -249,7 +249,7 @@ export function momentLabel(item: MomentItem, rows: readonly SectionRow[], tz: s
 
 export const MOMENT_ENDED_TEXT = 'This moment has ended; you can still delete it permanently.';
 export const DELETE_NOTE = 'Deleting does not reopen a moment that has ended.';
-export const DELETE_FREES_NOTE = 'This moment is still open, so deleting frees it for a new photo.';
+export const DELETE_FREES_NOTE = 'This moment is still open, so deleting frees it for a new photo (each moment allows a limited number of tries).';
 
 const endedNow = (item: MomentItem, rows: readonly SectionRow[], deviceNowMs: number): boolean | null => {
   const r = item.section === null ? undefined : rowFor(item, rows);
@@ -288,6 +288,11 @@ export function boundaryAnnouncement(previous: ReadonlyMap<string, string>, days
 }
 
 /** "That moment has ended. The next opens at 3:00 PM." */
+export function nextTryText(nextStartsAtMs: number | null, serverNowMs: number, tz: string): string {
+  const next = nextStartsAtMs !== null && nextStartsAtMs > serverNowMs ? clock(nextStartsAtMs, tz) : '';
+  return next ? `You can try again from ${next}.` : 'You can try again in your next open moment.';
+}
+
 export function momentEndedText(nextStartsAtMs: number | null, serverNowMs: number, tz: string): string {
   const next = nextStartsAtMs !== null && nextStartsAtMs > serverNowMs ? clock(nextStartsAtMs, tz) : '';
   return next ? `That moment has ended. The next opens at ${next}.` : 'That moment has ended.';

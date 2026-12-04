@@ -196,7 +196,7 @@ test('cleanup-timeline.mjs needs no key and prints counts only', () => {
 });
 
 test('every script that reads hosted logs raises the capture buffer (an hour of storage logs is several MB; the default is 1 MB)', () => {
-  for (const f of ['scripts/ops/cleanup-timeline.mjs', 'scripts/integration/photos-e2e.mjs', 'scripts/integration/storage-probe.mjs']) {
+  for (const f of ['scripts/lib/logs.mjs', 'scripts/ops/cleanup-timeline.mjs', 'scripts/integration/photos-e2e.mjs', 'scripts/integration/storage-probe.mjs']) {
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(/spawnSync\('supabase',\s*\['logs'[\s\S]*?\}\)/g)) {
       assert.match(m[0], /maxBuffer:\s*\d+/, `${f}: a supabase logs call must set maxBuffer`);
@@ -206,7 +206,9 @@ test('every script that reads hosted logs raises the capture buffer (an hour of 
 
 test('the timeline tool fetches in bounded ranges at the platform maximum and counts a cache-purge webhook before a lifecycle removal', () => {
   const src = readFileSync('scripts/ops/cleanup-timeline.mjs', 'utf8');
-  assert.match(src, /'--limit', String\(LIMIT\)/);
-  assert.match(src, /const LIMIT = 1000/);
+  const lib = readFileSync('scripts/lib/logs.mjs', 'utf8');
+  assert.match(lib, /'--limit', String\(LIMIT\)/);
+  assert.match(lib, /LIMIT = 1000/);
+  assert.match(src, /fetchLogs\(/);
   assert.ok(src.indexOf('Webhook\\]: ObjectRemoved') < src.indexOf('Lifecycle\\]: ObjectRemoved'), 'purge webhooks also contain "ObjectRemoved" and must be matched first');
 });

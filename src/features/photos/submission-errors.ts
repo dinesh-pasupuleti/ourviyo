@@ -22,6 +22,7 @@ export type FailureKind =
   | 'unknown_outcome'
   | 'abandoned'
   | 'section'
+  | 'limit'
   | 'start_over'
   | 'removed';
 
@@ -66,7 +67,7 @@ export const SERVER_ERROR_TABLE = {
   section_closed: { kind: 'section', message: SECTION_ENDED_MESSAGE, retryable: false, offerCamera: true },
   section_already_used: { kind: 'capacity', message: "You've already shared your photo for this moment in this circle.", retryable: false },
   section_in_progress: { kind: 'conflict', message: 'A photo is waiting to finish for this moment. It expires after about 30 minutes. Tap retry later; we will check first so nothing is sent twice.', retryable: true, resume: 'reconcile' },
-  section_attempts_exhausted: { kind: 'section', message: "You've tried too many times in this moment. Please wait for the next one.", retryable: false },
+  section_attempts_exhausted: { kind: 'limit', message: "You've used all the tries for this moment, including photos you removed or replaced, so this photo was not shared. Wait for the next moment.", retryable: false },
   capture_outside_section: { kind: 'capture_time', message: SECTION_ENDED_MESSAGE, retryable: false, offerCamera: true },
   // windows and deadlines
   no_open_window: { kind: 'deadline', message: "Photos can't be added to this circle right now, so this photo was not shared.", retryable: false },
