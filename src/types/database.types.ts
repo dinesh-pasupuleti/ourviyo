@@ -1017,6 +1017,8 @@ export type Database = {
           p_captured_local?: string
           p_captured_offset_minutes?: number
           p_circle: string
+          p_expected_date?: string
+          p_expected_section?: number
           p_replaces?: string
           p_request: string
         }
@@ -1158,6 +1160,7 @@ export type Database = {
           section_count: number
           section_ends_at: string
           section_starts_at: string
+          server_now: string
           used: number
         }[]
       }
@@ -1183,6 +1186,7 @@ export type Database = {
           post_status: string
           section: number
           section_count: number
+          server_now: string
           starts_at: string
           state: string
         }[]
