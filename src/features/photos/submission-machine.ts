@@ -20,7 +20,15 @@ import { infoForCode, type FailureKind, type Resume, type Stage } from './submis
 export type Phase = 'idle' | 'begun' | 'uploading_display' | 'uploading_thumb' | 'committing' | 'reconciling' | 'done' | 'failed';
 export type VariantName = 'display' | 'thumb';
 
-export type Destination = { circleId: string; circleName: string; requestId: string; replacePostId: string | null; canReplace: boolean };
+export type Destination = {
+  circleId: string;
+  circleName: string;
+  requestId: string;
+  replacePostId: string | null;
+  canReplace: boolean;
+  /** Strict sections: when the section this send was chosen for ends. A restarted request never moves to a later section. */
+  sectionEndsAtMs?: number | null;
+};
 export type PostRef = { postId: string; status: string; displayPath: string; thumbPath: string; expiresAtMs: number | null };
 
 export type Failure = {
@@ -60,7 +68,7 @@ export type ApiFailure = { ok: false; kind: 'server'; code: string } | { ok: fal
 export type BeginResult = { ok: true; post: PostRef } | ApiFailure;
 export type UploadResult = { kind: 'uploaded' } | { kind: 'exists' } | { kind: 'denied' } | { kind: 'network' } | { kind: 'rejected' };
 export type CommitResult = { ok: true; status: string } | ApiFailure;
-export type StateRow = { postId: string; status: string; expiresAtMs: number | null };
+export type StateRow = { postId: string; status: string; expiresAtMs: number | null; /** When the post's section ends (strict windows), null otherwise. */ sectionEndsAtMs?: number | null };
 export type StateResult = { ok: true; row: StateRow | null } | ApiFailure;
 
 export type Event =
@@ -119,7 +127,8 @@ function makeFailure(code: string, stage: Stage, c: CircleSubmission): Failure {
     retryable: info.retryable,
     restart: info.restart ?? false,
     offerCamera: info.offerCamera ?? false,
-    offerReplace: code === 'daily_limit_reached' && c.canReplace && c.replacePostId === null,
+    // strict sections: the section is already used; legacy windows: the daily limit. Replace only when the server allows it.
+    offerReplace: (code === 'section_already_used' || code === 'daily_limit_reached') && c.canReplace && c.replacePostId === null,
     resume: info.resume ?? stage,
     resetUploads: info.resetUploads ?? false,
   };
@@ -245,7 +254,11 @@ export function reduce(s: SubmissionState, e: Event): Step {
       }
       const row = r.row;
       if (row && row.status === 'ready') return done(s, c); // the commit (or begin) did succeed: no duplicate
-      const live = row !== null && row.status === 'pending' && (row.expiresAtMs === null || row.expiresAtMs > e.nowMs);
+      // A pending post in a strict section is always resumed: only the server may say that its section has closed.
+      const strictPending = row !== null && row.status === 'pending' && row.sectionEndsAtMs != null;
+      // An expired post whose section is over can never be committed or restarted: say so, now that the server was asked.
+      if (row && row.status === 'expired' && row.sectionEndsAtMs != null && row.sectionEndsAtMs <= e.nowMs) return failed(s, c, makeFailure('section_closed', 'reconcile', c));
+      const live = strictPending || (row !== null && row.status === 'pending' && (row.expiresAtMs === null || row.expiresAtMs > e.nowMs));
       if (live) {
         // Resume the same request. After an ambiguous begin the paths are unknown, so begin again (idempotent).
         return from === 'begin' ? withCircle(s, { ...c, phase: 'begun', reconcile: null }, [beginEffect(c)]) : proceed(s, c);

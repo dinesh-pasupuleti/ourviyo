@@ -6,7 +6,7 @@ import { useAuth } from '../auth/provider';
 import type { AuthFailure } from '../auth/errors.ts';
 import { useMyCircles } from '../circles/hooks.ts';
 import { useResource } from '../circles/use-resource.ts';
-import { getSubmissionOptions, listMyContributions } from './api.ts';
+import { getSubmissionOptions, getTodaySections, listMyContributions } from './api.ts';
 import { usePhotos } from './provider.tsx';
 import type { Variant } from './signed-url-cache.ts';
 import type { Contribution, ContributionCursor } from './types.ts';
@@ -26,6 +26,51 @@ export function useSubmissionOptions() {
     if (changeToken > 0) void refetch();
   }, [changeToken, refetch]);
   return r;
+}
+
+export function useTodaySections() {
+  const { changeToken } = usePhotos();
+  const load = useCallback(() => getTodaySections(), []);
+  const r = useResource(load);
+  const { refetch } = r;
+  useEffect(() => {
+    if (changeToken > 0) void refetch();
+  }, [changeToken, refetch]);
+  return r;
+}
+
+const MAX_TIMEOUT = 2_147_000_000;
+
+/**
+ * The device time used to word countdowns: advances every minute, at the next section boundary and when the app returns to
+ * the foreground. At a boundary `onBoundary` is called so the server is asked again. Timers are cleared on unmount; nothing
+ * relies on them while backgrounded (the foreground event recomputes).
+ */
+export function useSectionClock(refreshAtMs: number | null, onBoundary: () => void): number {
+  const [now, setNow] = useState(() => Date.now());
+  const callback = useRef(onBoundary);
+  useEffect(() => {
+    callback.current = onBoundary;
+  }, [onBoundary]);
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 60_000);
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') setNow(Date.now());
+    });
+    return () => {
+      clearInterval(tick);
+      sub.remove();
+    };
+  }, []);
+  useEffect(() => {
+    if (refreshAtMs === null) return;
+    const timer = setTimeout(() => {
+      setNow(Date.now());
+      callback.current();
+    }, Math.min(MAX_TIMEOUT, Math.max(0, refreshAtMs - Date.now()) + 250));
+    return () => clearTimeout(timer);
+  }, [refreshAtMs]);
+  return now;
 }
 
 export { useMyCircles };

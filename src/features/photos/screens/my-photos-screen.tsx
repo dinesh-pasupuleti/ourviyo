@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -18,8 +18,9 @@ import { PhotoImage } from '../components/photo-image';
 import { deleteContribution, removeSubmission } from '../api.ts';
 import { dayLabel } from '../destinations.ts';
 import { localDateIn, timeOfDay } from '../eligibility.ts';
-import { useMyContributions, useSignedUrls, useViewerTimeZone } from '../hooks.ts';
+import { useMyContributions, useSectionClock, useSignedUrls, useTodaySections, useViewerTimeZone } from '../hooks.ts';
 import { usePhotos } from '../provider.tsx';
+import { buildDays, DELETE_NOTE, momentActions, momentLabel, nextRefreshAt, type SectionRow } from '../sections.ts';
 import type { Contribution } from '../types.ts';
 
 /** My own photos only: every day, every circle, newest first. Other members' content is never requested or shown. */
@@ -32,8 +33,17 @@ export function MyPhotosScreen() {
   const [notice, setNotice] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const url = useSignedUrls(state.items.map((i) => i.postId), 'thumb');
-  const [openedAt] = useState(() => Date.now()); // advisory, only to label "Today" and "Yesterday"
-  const today = localDateIn(openedAt, tz);
+  const sections = useTodaySections();
+  const rows = sections.resource.status === 'ready' ? sections.resource.data : [];
+  const fetchedAt = sections.resource.status === 'ready' ? sections.resource.at : 0;
+  const { refetch: refetchSections } = sections;
+  const refresh = useCallback(() => {
+    void refetchSections();
+    void reload(); // can_replace and can_remove change when a moment ends
+  }, [refetchSections, reload]);
+  const clockNow = useSectionClock(nextRefreshAt(buildDays(rows, [...new Set(rows.map((r) => r.circleId))], fetchedAt, tz)), refresh);
+  const now = Math.max(clockNow, fetchedAt);
+  const today = localDateIn(now, tz); // advisory, only to label "Today" and "Yesterday"
 
   const groups = useMemo(() => {
     const out: { date: string; items: Contribution[] }[] = [];
@@ -62,7 +72,9 @@ export function MyPhotosScreen() {
   if (open) {
     return (
       <Viewer
-        item={open}
+        item={state.items.find((i) => i.postId === open.postId) ?? open}
+        rows={rows}
+        now={now}
         tz={tz}
         busy={busy}
         notice={notice}
@@ -78,13 +90,13 @@ export function MyPhotosScreen() {
         }
         onRemove={() =>
           confirmAction(
-            { title: 'Take this photo back?', message: `It is removed from ${open.circleName} and your spot is freed, so you can add another. This only works until the deadline. Your other circles are not affected.`, confirmLabel: 'Remove photo', destructive: true },
+            { title: 'Take this photo back?', message: open.section === null ? `It is removed from ${open.circleName} and your spot is freed, so you can add another. This only works until the deadline. Your other circles are not affected.` : `It is removed from ${open.circleName}. While this moment is still open you can add another one; once it ends it stays empty. Your other circles are not affected.`, confirmLabel: 'Remove photo', destructive: true },
             () => void act(() => removeSubmission(open.postId), `Removed from ${open.circleName}.`),
           )
         }
         onDelete={() =>
           confirmAction(
-            { title: 'Delete this photo permanently?', message: `It is deleted from ${open.circleName} for good. Your other circles are not affected. This can't be undone.`, confirmLabel: 'Delete permanently', destructive: true },
+            { title: 'Delete this photo permanently?', message: `It is deleted from ${open.circleName} for good. Your other circles are not affected. This can't be undone.${open.section === null ? '' : ` ${DELETE_NOTE}`}`, confirmLabel: 'Delete permanently', destructive: true },
             () => void act(() => deleteContribution(open.postId), `Deleted from ${open.circleName}.`),
           )
         }
@@ -105,7 +117,7 @@ export function MyPhotosScreen() {
         <View key={g.date} style={styles.group}>
           <ThemedText type="heading">{dayLabel(g.date, today)}</ThemedText>
           {g.items.map((it) => (
-            <ItemRow key={it.postId} item={it} uri={url(it.postId)} tz={tz} onPress={() => { setNotice(null); setOpen(it); }} />
+            <ItemRow key={it.postId} item={it} moment={momentLabel(it, rows, tz)} uri={url(it.postId)} tz={tz} onPress={() => { setNotice(null); setOpen(it); }} />
           ))}
         </View>
       ))}
@@ -115,18 +127,19 @@ export function MyPhotosScreen() {
   );
 }
 
-function ItemRow({ item, uri, tz, onPress }: { item: Contribution; uri: string | null; tz: string; onPress: () => void }) {
+function ItemRow({ item, moment, uri, tz, onPress }: { item: Contribution; moment: string | null; uri: string | null; tz: string; onPress: () => void }) {
   const theme = useTheme();
   const time = timeOfDay(item.committedAtMs, tz);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Photo in ${item.circleName}${time ? `, added at ${time}` : ''}${item.caption ? `, caption: ${item.caption}` : ''}`}
+      accessibilityLabel={`Photo in ${item.circleName}${moment ? `, ${moment}` : ''}${time ? `, added at ${time}` : ''}${item.caption ? `, caption: ${item.caption}` : ''}`}
       onPress={onPress}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement, borderColor: theme.border }]}>
       <PhotoImage uri={uri} label="Photo thumbnail" style={styles.thumb} />
       <View style={styles.rowText}>
         <ThemedText type="bodyStrong">{item.circleName}</ThemedText>
+        {moment ? <ThemedText type="caption" themeColor="textSecondary">{moment}</ThemedText> : null}
         {time ? <ThemedText type="caption" themeColor="textSecondary">{`Added at ${time}`}</ThemedText> : null}
         {item.caption ? <ThemedText type="caption" numberOfLines={2}>{item.caption}</ThemedText> : null}
       </View>
@@ -136,6 +149,8 @@ function ItemRow({ item, uri, tz, onPress }: { item: Contribution; uri: string |
 
 function Viewer(props: {
   item: Contribution;
+  rows: readonly SectionRow[];
+  now: number;
   tz: string;
   busy: boolean;
   notice: { kind: 'error' | 'success'; text: string } | null;
@@ -147,6 +162,8 @@ function Viewer(props: {
   const { item } = props;
   const url = useSignedUrls([item.postId], 'display');
   const time = timeOfDay(item.committedAtMs, props.tz);
+  const moment = momentLabel(item, props.rows, props.tz);
+  const actions = momentActions(item, props.rows, props.now);
   return (
     <Screen>
       <BackButton onPress={props.onClose} label="Back to my photos" disabled={props.busy} />
@@ -154,11 +171,13 @@ function Viewer(props: {
       {props.notice ? <Banner kind={props.notice.kind} message={props.notice.text} /> : null}
       <PhotoImage uri={url(item.postId)} label={`Your photo in ${item.circleName}`} fit="contain" style={{ width: '100%', aspectRatio: item.width > 0 && item.height > 0 ? item.width / item.height : 3 / 4 }} />
       {time ? <ThemedText type="caption" themeColor="textSecondary">{`${dayLabel(item.localDate, null)}, added at ${time}`}</ThemedText> : null}
+      {moment ? <ThemedText type="caption" themeColor="textSecondary">{moment}</ThemedText> : null}
       {item.caption ? <ThemedText selectable>{item.caption}</ThemedText> : null}
       <Card>
         <ThemedText type="caption" themeColor="textSecondary">Changes apply to this circle only.</ThemedText>
-        {item.canReplace ? <Button label="Replace with another photo" variant="secondary" disabled={props.busy} onPress={props.onReplace} /> : null}
-        {item.canRemove ? <Button label="Take back (remove)" variant="dangerQuiet" loading={props.busy} onPress={props.onRemove} /> : null}
+        {actions.explanation ? <ThemedText type="caption">{actions.explanation}</ThemedText> : null}
+        {actions.canReplace ? <Button label="Replace with another photo" variant="secondary" disabled={props.busy} onPress={props.onReplace} /> : null}
+        {actions.canRemove ? <Button label="Take back (remove)" variant="dangerQuiet" loading={props.busy} onPress={props.onRemove} /> : null}
         <Button label="Delete permanently" variant="danger" loading={props.busy} onPress={props.onDelete} />
       </Card>
     </Screen>

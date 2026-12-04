@@ -165,3 +165,20 @@ test('capture parameters reach begin (camera sends no capture time)', async () =
   await settle();
   assert.deepEqual(seen, [{ source: 'camera' }]);
 });
+
+test('a restarted request never moves into a later section; the original request id may still be repeated', async () => {
+  const { photo } = photoWithFiles();
+  const begins: string[] = [];
+  let now = 100;
+  const f = fakeApi({
+    begin: async (a) => (begins.push(a.requestId), { ok: true, post: { postId: 'p', status: 'pending', displayPath: 'd', thumbPath: 't', expiresAtMs: null } }),
+    commit: async () => ((now = 2000), { ok: false, kind: 'ambiguous' }),
+    getState: async () => ({ ok: true, row: null }),
+  });
+  let n = 0;
+  const runner = createRunner(photo, { source: 'camera' }, [dest('a', { sectionEndsAtMs: 1000 })], null, { api: f.api, newId: () => `fresh-${++n}`, now: () => now, onChange: () => undefined });
+  runner.start();
+  await settle();
+  assert.deepEqual(begins, ['r-a']); // the fresh request never reached the server
+  assert.equal(runner.state().circles.a.failure?.code, 'section_closed');
+});

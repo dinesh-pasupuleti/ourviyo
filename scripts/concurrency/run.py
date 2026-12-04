@@ -449,12 +449,15 @@ def s_delete_vs_begin():
 
 
 def s_begin_vs_circle_deletion():
-    """A begin races the deletion of its circle: no deadlock or lock timeout; the circle ends soft-deleted."""
+    """A begin races the deletion of its circle: no deadlock or lock timeout; the circle ends deleted. The live cron tick may already have
+    removed the soft-deleted row (the deletion job runs within a minute), so "deleted" means: soft-deleted OR already gone."""
     setup_users(2)
     circle = new_circle(1)
     res = race([(1, begin_expr(circle, uuidlib.uuid4())), (1, f"select public.delete_circle('{circle}'::uuid, 'Conc')::text")])
-    d = must(f"select deleted_at is not null as gone from public.circles where id = '{circle}'", readonly=True)[0]["gone"]
-    return not bad_results(res) and d is True, f"begin={res[0][:40]} delete={res[1][:40]} deleted={d}"
+    r = must(f"select count(*) as n, count(*) filter (where deleted_at is not null) as soft from public.circles where id = '{circle}'", readonly=True)[0]
+    d = r["n"] == 0 or r["soft"] == 1
+    posts = must(f"select count(*) as n from public.daily_posts where circle_id = '{circle}' and status in ('ready')", readonly=True)[0]["n"]
+    return not bad_results(res) and d and posts == 0, f"begin={res[0][:40]} delete={res[1][:40]} circle_rows={r['n']} soft_deleted={r['soft']} ready_posts={posts}"
 
 
 def _candidate_setup():
@@ -462,21 +465,34 @@ def _candidate_setup():
     circle = new_circle(1)
     must(f"insert into public.push_tokens (token, user_id, platform) values ('zz-conc-token-' || '{uid(1)}', '{uid(1)}', 'ios');")
     end = section1_end(circle)
+    # new_circle moved the window AFTER the freeze, so the reminders still follow the original window: rebuild them from the moved one
+    must(f"delete from public.capture_reminders r using public.daily_stories s where s.id = r.story_id and s.circle_id = '{circle}';")
+    must(f"select private.insert_section_reminders(s.id, null, now() - interval '1 day') from public.daily_stories s where s.circle_id = '{circle}';")
     due = f"'{end}'::timestamptz - interval '20 minutes'"      # send_at = end - 30 minutes has passed, the section is still open
     return circle, end, due
 
 
 def s_candidates_vs_commit_remove_sweeper():
-    """The reminder candidate query races a commit, a removal and the expiry sweeper: no deadlock, every call completes."""
+    """The reminder candidate query races a commit, a removal (abandoning) and the expiry sweeper on ONE pending post of the member whose
+    reminder is due: no deadlock, every call completes. The section is open, so the removal succeeds in either order (abandoning a pending
+    post, or removing the just-committed one) and the post ends deleted with no contribution left; the commit is 'ready' if it ran first
+    (committed_at set) and not_pending if the removal ran first (never committed). The post is not expired, so the sweeper is a no-op."""
     circle, end, due = _candidate_setup()
-    target = ready_post(1, circle)
-    pend = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', {due}, '{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")
-    fake = pend[0]["id"] if pend else None
-    exprs = [f"select count(*)::text from private.capture_reminder_candidates({due})",
-             f"select private.delete_post_core('{uid(1)}', {due}, '{target}'::uuid, true)::text",
-             f"select private.sweep_expired_pending({due})::text"]
-    res = race_raw(exprs)
-    return not bad_results(res), f"as_of end-20min of {end}: results={[x[:30] for x in res]} pending={fake}"
+    # not readonly=True: the function is definer-only (the read-only role has no EXECUTE) and it also marks rows of ended sections skipped
+    before = must(f"select count(*) as n from private.capture_reminder_candidates({due})")[0]["n"]
+    post = must(f"select post_id::text as id from private.begin_submission_core('{uid(1)}', {due}, '{circle}'::uuid, '{uuidlib.uuid4()}'::uuid, null)")[0]["id"]
+    fake_objects(post)
+    res = race_raw([f"select count(*)::text from private.capture_reminder_candidates({due})",
+                    f"select private.commit_submission_core('{uid(1)}', {due}, '{post}'::uuid, 1080, 1440, null)",
+                    f"select private.delete_post_core('{uid(1)}', {due}, '{post}'::uuid, true)::text",
+                    f"select private.sweep_expired_pending({due})::text"])
+    r = must(f"select d.status, d.committed_at is not null as committed, (select count(*) from public.daily_contributions c where c.circle_id = d.circle_id "
+             f"and c.user_id = d.user_id and c.local_date = d.local_date) as contrib from public.daily_posts d where d.id = '{post}'", readonly=True)[0]
+    committed_first = res[1] == "ready"
+    ok = (not bad_results(res) and before == 1 and res[0] in ("0", "1") and (committed_first or res[1] == "ERR P0001 not_pending")
+          and not res[2].startswith("ERR") and res[3] == "0" and r["status"] == "deleted" and r["committed"] == committed_first and r["contrib"] == 0)
+    return ok, (f"as_of end-20min of {end}: candidates={res[0]} (before the post: {before}) commit={res[1][:30]} remove={res[2][:30] or 'ok'} "
+                f"sweeper={res[3]} final={r['status']} committed_at_set={r['committed']} contributions={r['contrib']}")
 
 
 def s_two_candidate_calls():

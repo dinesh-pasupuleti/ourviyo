@@ -21,6 +21,7 @@ export type FailureKind =
   | 'upload_rejected'
   | 'unknown_outcome'
   | 'abandoned'
+  | 'section'
   | 'start_over'
   | 'removed';
 
@@ -51,6 +52,13 @@ export const SERVER_ERROR_TABLE = {
   capture_outside_window: { kind: 'capture_time', message: `This photo wasn't taken within today's window for this circle. Only photos taken today can be added from your library. ${CAMERA}`, retryable: false, offerCamera: true },
   capture_in_future: { kind: 'capture_time', message: "This photo's time is in the future. Check your phone's date and time, or take a new photo with the camera.", retryable: false, offerCamera: true },
   invalid_capture_source: { kind: 'invalid', message: 'Something went wrong with this photo. Please start again.', retryable: false },
+  // strict time sections
+  no_open_section: { kind: 'section', message: "There isn't an open moment in this circle right now. Try again when the next one opens.", retryable: false },
+  section_closed: { kind: 'section', message: 'This moment has ended, so the photo could not be added. The next one opens later.', retryable: false },
+  section_already_used: { kind: 'capacity', message: "You've already shared your photo for this moment in this circle.", retryable: false },
+  section_in_progress: { kind: 'conflict', message: 'A photo for this moment is already being sent. Wait a moment, then tap retry; we will check first so nothing is sent twice.', retryable: true, resume: 'reconcile' },
+  section_attempts_exhausted: { kind: 'section', message: "You've tried too many times in this moment. Please wait for the next one.", retryable: false },
+  capture_outside_section: { kind: 'capture_time', message: `This photo wasn't taken during the current moment. ${CAMERA}`, retryable: false, offerCamera: true },
   // windows and deadlines
   no_open_window: { kind: 'deadline', message: "Photos can't be added to this circle right now.", retryable: false },
   window_closed: { kind: 'deadline', message: 'The deadline for this circle has passed, so this photo could not be added.', retryable: false },
@@ -75,6 +83,7 @@ export const SERVER_ERROR_TABLE = {
   invalid_caption: { kind: 'invalid', message: "This caption can't be used. Please shorten or change it.", retryable: false },
   // limits and server trouble
   rate_limited: { kind: 'rate_limited', message: 'Too many attempts in a short time. Please wait a minute and try again.', retryable: true },
+  freeze_inputs_missing: { kind: 'server', message: 'Ourviyo is having trouble right now. Please try again in a moment.', retryable: true },
   config_missing: { kind: 'server', message: 'Ourviyo is having trouble right now. Please try again in a moment.', retryable: true },
 } as const satisfies Record<string, CodeInfo>;
 

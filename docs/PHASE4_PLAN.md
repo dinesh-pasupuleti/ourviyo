@@ -238,3 +238,9 @@ Pure, unit-tested engine in `src/features/photos/`: `processing.ts`, `temp-files
 - **Deep links (L5):** Add photo ignores URL parameters; a replacement target is a one-time in-memory intent set by My photos.
 - **Removed or deleted posts (L6):** final; reconciliation or `not_pending` never restarts under a new request id.
 - **Known edge (L7):** if a send is abandoned or the app is killed after `begin_submission` but before commit, the pending row still holds a daily slot until it expires (about 30 minutes); the user may see "all photos used" until then. There is no client-side cure; the server expiry frees it.
+
+### 0.9 Section-aware mobile (client, 2026-12-03; Node-verified only)
+- `getTodaySections()` plus the new `get_submission_options` columns feed a pure view model (`src/features/photos/sections.ts`) used by the Today section timeline, the destination picker and My photos. Legacy whole-day windows keep their previous summary and picker rules.
+- The server is authoritative. Countdowns and the Active/Missed display use the **device clock** against server-provided boundaries, so a skewed clock can show a moment as open or ended early or late; begin and commit decide. If the server still reports a section the device thinks has ended, the app asks again every 30 s. The screens also re-ask at each boundary and on foreground.
+- A destination choice is cleared when its moment ends. A restarted or replacement request (new id) is not started by the client after the chosen section's end, so a send never moves silently into a later moment; a pending post is always resumed so the server is the one to say `section_closed`.
+- My photos shows the section window only for today's sections; older photos show "Moment k" (the list RPC returns no section bounds).

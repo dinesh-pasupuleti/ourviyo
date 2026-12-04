@@ -17,12 +17,13 @@ import { PhotoImage } from '../components/photo-image';
 import { chooseFromLibrary, recoverPendingPhoto, takePhoto, trackPickedPhoto, type CaptureOutcome, type PickedPhoto } from '../capture.ts';
 import { expoPickerPort } from '../capture-expo.ts';
 import { confirmAction } from '../../circles/confirmations.ts';
-import { buildDestinationRows, needsReplaceConfirmation, replaceConfirmation, type DestinationRow } from '../destinations.ts';
-import { useMyCircles, useMyContributions, useSubmissionOptions, useViewerTimeZone } from '../hooks.ts';
+import { buildDestinationRows, needsReplaceConfirmation, nextOptionBoundary, replaceConfirmation, selectionKey, staleSelections, type DestinationRow } from '../destinations.ts';
+import { useMyCircles, useMyContributions, useSectionClock, useSubmissionOptions, useTodaySections, useViewerTimeZone } from '../hooks.ts';
 import { CAPTION_MAX_CHARS, captionError, captionLength, normalizeCaption } from '../lean-profile.ts';
 import type { ProcessedPhoto } from '../processing.ts';
 import { processPickedPhoto } from '../processing-expo.ts';
 import { usePhotos } from '../provider.tsx';
+import { buildDays, sectionClosedText } from '../sections.ts';
 import { circleStatusText, isInFlight, isSettled, summarize, type CircleSubmission } from '../submission-machine.ts';
 import { newTempGroup, type TempGroup } from '../temp-files.ts';
 
@@ -51,6 +52,7 @@ export function AddPhotoScreen() {
   const [caption, setCaption] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sentEnds, setSentEnds] = useState<ReadonlyMap<string, number>>(new Map());
   const pickedGroup = useRef<TempGroup | null>(null);
   const processed = useRef<ProcessedPhoto | null>(null);
   const token = useRef(0);
@@ -152,14 +154,17 @@ export function AddPhotoScreen() {
     setStep('choose');
   };
 
-  const startSend = (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>) => {
+  const startSend = (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>, ends: ReadonlyMap<string, number>) => {
     const confirmation = needsReplaceConfirmation(rows) ? replaceConfirmation(rows) : null;
-    if (confirmation) confirmAction(confirmation, () => doSend(rows, canReplaceIn)); // nothing is sent until the user agrees
-    else doSend(rows, canReplaceIn);
+    if (confirmation) confirmAction(confirmation, () => doSend(rows, canReplaceIn, ends)); // nothing is sent until the user agrees
+    else doSend(rows, canReplaceIn, ends);
   };
-  const doSend = (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>) => {
+  const doSend = (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>, ends: ReadonlyMap<string, number>) => {
     const photo = processed.current;
     if (!photo || !picked) return;
+    // The confirmation dialog may have been open across a boundary: never send into a moment that has ended.
+    if (rows.some((r) => (ends.get(r.circleId) ?? Infinity) <= Date.now())) return setNotice({ kind: 'info', text: 'A moment ended while you were choosing. Check the circles and choose again.', settings: false });
+    setSentEnds(ends);
     processed.current = null; // the runner owns the processed photo from here
     const c = picked.capture;
     send.start(
@@ -167,7 +172,7 @@ export function AddPhotoScreen() {
       picked.source === 'camera'
         ? { source: 'camera' }
         : { source: 'library', ...(c.kind === 'instant' || c.kind === 'local' ? { local: c.local } : {}), ...(c.kind === 'instant' ? { offsetMinutes: c.offsetMinutes } : {}) },
-      rows.map((r) => ({ circleId: r.circleId, circleName: r.name, replacePostId: r.replacePostId, canReplace: canReplaceIn.has(r.circleId) })),
+      rows.map((r) => ({ circleId: r.circleId, circleName: r.name, replacePostId: r.replacePostId, canReplace: canReplaceIn.has(r.circleId), sectionEndsAtMs: ends.get(r.circleId) ?? null })),
       normalizeCaption(caption),
     );
     pickedGroup.current?.dispose(); // the picker's camera copy is no longer needed
@@ -196,7 +201,7 @@ export function AddPhotoScreen() {
 
       {step === 'destinations' && picked ? <DestinationsStep picked={picked} lock={lock} processingReady={processing.status === 'ready'} onSend={startSend} onCamera={() => { setStep('choose'); void pick('camera'); }} /> : null}
 
-      {step === 'progress' ? <ProgressStep onDone={() => router.back()} onStartOver={startOver} /> : null}
+      {step === 'progress' ? <ProgressStep sentEnds={sentEnds} onDone={() => router.back()} onStartOver={startOver} /> : null}
     </Screen>
   );
 }
@@ -231,40 +236,74 @@ function DestinationsStep(props: {
   picked: PickedPhoto;
   lock: { circleId: string; replacePostId: string } | null;
   processingReady: boolean;
-  onSend: (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>) => void;
+  onSend: (rows: DestinationRow[], canReplaceIn: ReadonlySet<string>, ends: ReadonlyMap<string, number>) => void;
   onCamera: () => void;
 }) {
   const tz = useViewerTimeZone();
   const circles = useMyCircles();
   const options = useSubmissionOptions();
   const mine = useMyContributions();
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const sections = useTodaySections();
+  const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map()); // circle -> the moment it was chosen for
+  const opts = options.resource.status === 'ready' ? options.resource.data : [];
+  const fetchedAt = options.resource.status === 'ready' ? options.resource.at : 0;
+  const { refetch: refetchOptions } = options;
+  const { refetch: refetchSections } = sections;
+  const { reload } = mine;
+  const refresh = useCallback(() => {
+    void refetchOptions();
+    void refetchSections();
+    void reload();
+  }, [refetchOptions, refetchSections, reload]);
+  const clockNow = useSectionClock(nextOptionBoundary(opts, fetchedAt), refresh);
 
-  if (circles.resource.status === 'loading' || options.resource.status === 'loading') return <Loading label="Checking your circles" />;
+  if (circles.resource.status === 'loading' || options.resource.status === 'loading' || sections.resource.status === 'loading') return <Loading label="Checking your circles" />;
   if (circles.resource.status === 'error') return <ErrorRetry message={circles.resource.failure.message} onRetry={() => void circles.refetch()} />;
-  if (options.resource.status === 'error') return <ErrorRetry message={options.resource.failure.message} onRetry={() => void options.refetch()} />;
+  if (options.resource.status === 'error') return <ErrorRetry message={options.resource.failure.message} onRetry={refresh} />;
+  if (sections.resource.status === 'error') return <ErrorRetry message={sections.resource.failure.message} onRetry={refresh} />;
 
-  const now = options.resource.at;
+  const now = Math.max(clockNow, fetchedAt);
   const circleRefs = circles.resource.data.filter((c) => !props.lock || c.id === props.lock.circleId).map((c) => ({ id: c.id, name: c.name }));
-  const built = buildDestinationRows(circleRefs, options.resource.data, mine.state.items, { source: props.picked.source, capture: props.picked.capture }, now, tz);
-  const rows = built.map((r) => (props.lock && r.circleId === props.lock.circleId && r.disabledReason === null ? { ...r, replacePostId: props.lock.replacePostId, note: 'Sending replaces the photo you chose.' } : r));
+  const sectionRows = sections.resource.data;
+  const quietCircles = new Set(buildDays(sectionRows, circleRefs.map((c) => c.id), now, tz).filter((d) => d.quiet !== null).map((d) => d.circleId));
+  const built = buildDestinationRows(circleRefs, opts, mine.state.items, { source: props.picked.source, capture: props.picked.capture }, now, tz, { sections: sectionRows, quietCircles });
+  const lockItem = props.lock ? mine.state.items.find((m) => m.postId === props.lock?.replacePostId) : undefined;
+  const rows = built.map((r) => {
+    if (!props.lock || r.circleId !== props.lock.circleId) return r;
+    // Replacing a chosen photo: only while the server still says it can be replaced.
+    if (lockItem && !lockItem.canReplace) return { ...r, disabledReason: 'This moment has ended, so that photo can no longer be replaced.' };
+    const sameMoment = !lockItem || lockItem.section === null || lockItem.section === opts.find((o) => o.circleId === r.circleId)?.currentSection;
+    if (!sameMoment) return { ...r, disabledReason: 'This moment has ended, so that photo can no longer be replaced.' };
+    // A used moment is expected when replacing; eligibility reasons (closed, capture time) still apply.
+    return r.disabledReason === null ? { ...r, replacePostId: props.lock.replacePostId, note: 'Sending replaces the photo you chose.' } : r;
+  });
   const canReplaceIn = new Set(mine.state.items.filter((m) => m.canReplace).map((m) => m.circleId));
-  const chosen = rows.filter((r) => selected.has(r.circleId) && r.disabledReason === null);
-  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const stale = new Set(staleSelections(selected, opts, now));
+  const isChosen = (id: string) => selected.has(id) && !stale.has(id);
+  const chosen = rows.filter((r) => isChosen(r.circleId) && r.disabledReason === null);
+  const ends = new Map(opts.filter((o) => o.sectionCount !== null && o.sectionEndsAtMs !== null).map((o) => [o.circleId, o.sectionEndsAtMs ?? 0]));
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const n = new Map(s);
+      if (isChosen(id)) n.delete(id);
+      else n.set(id, selectionKey(opts.find((o) => o.circleId === id)));
+      return n;
+    });
 
   return (
     <View style={styles.stack}>
       <ThemedText type="heading">Send to</ThemedText>
       <ThemedText themeColor="textSecondary">Choose the circles that should get this photo. Nothing is chosen for you.</ThemedText>
+      {stale.size > 0 ? <Banner kind="info" message="A moment ended while you were choosing, so that choice was cleared. Check the circles and choose again." /> : null}
       {rows.map((r) => (
-        <DestinationItem key={r.circleId} row={r} selected={selected.has(r.circleId)} onToggle={() => toggle(r.circleId)} />
+        <DestinationItem key={r.circleId} row={r} selected={isChosen(r.circleId) && r.disabledReason === null} onToggle={() => toggle(r.circleId)} />
       ))}
-      {rows.some((r) => r.offerCamera) ? <Button label="Take a new photo with the camera" variant="secondary" onPress={props.onCamera} /> : null}
+      {props.picked.source === 'library' || rows.some((r) => r.offerCamera) ? <Button label="Take a new photo with the camera" variant="secondary" onPress={props.onCamera} /> : null}
       <Button
         label={chosen.length === 0 ? 'Choose at least one circle' : `Send to ${chosen.length} ${chosen.length === 1 ? 'circle' : 'circles'}`}
         size="lg"
         disabled={chosen.length === 0 || !props.processingReady}
-        onPress={() => props.onSend(chosen, canReplaceIn)}
+        onPress={() => props.onSend(chosen, canReplaceIn, ends)}
       />
     </View>
   );
@@ -293,7 +332,15 @@ function DestinationItem({ row, selected, onToggle }: { row: DestinationRow; sel
   );
 }
 
-function ProgressStep({ onDone, onStartOver }: { onDone: () => void; onStartOver: () => void }) {
+function ProgressStep({ sentEnds, onDone, onStartOver }: { sentEnds: ReadonlyMap<string, number>; onDone: () => void; onStartOver: () => void }) {
+  const tz = useViewerTimeZone();
+  const options = useSubmissionOptions();
+  const { refetch } = options;
+  const upcomingEnds = [...sentEnds.values()];
+  const [openedAt] = useState(() => Date.now());
+  const nextEnd = upcomingEnds.filter((t) => t > openedAt);
+  const refresh = useCallback(() => void refetch(), [refetch]);
+  const now = useSectionClock(nextEnd.length ? Math.min(...nextEnd) : null, refresh);
   const { send } = usePhotos();
   const mine = useMyContributions();
   const state = send.state;
@@ -301,7 +348,7 @@ function ProgressStep({ onDone, onStartOver }: { onDone: () => void; onStartOver
   const settled = isSettled(state);
   const summary = summarize(state);
   const replaceTarget = (c: CircleSubmission): string | null =>
-    mine.state.items.filter((m) => m.circleId === c.circleId && m.canReplace).sort((a, b) => b.committedAtMs - a.committedAtMs)[0]?.postId ?? null;
+    mine.state.items.filter((m) => m.circleId === c.circleId && m.canReplace && (m.section === null || m.section === (options.resource.status === 'ready' ? options.resource.data.find((o) => o.circleId === c.circleId)?.currentSection : undefined))).sort((a, b) => b.committedAtMs - a.committedAtMs)[0]?.postId ?? null;
   const camera = state.order.some((id) => state.circles[id].failure?.offerCamera);
   return (
     <View style={styles.stack}>
@@ -309,10 +356,17 @@ function ProgressStep({ onDone, onStartOver }: { onDone: () => void; onStartOver
         const c = state.circles[id];
         const f = c.failure;
         const target = f?.offerReplace ? replaceTarget(c) : null;
+        const end = sentEnds.get(id) ?? null;
+        const nextStart = options.resource.status === 'ready' ? (options.resource.data.find((o) => o.circleId === id)?.nextSectionStartsAtMs ?? null) : null;
+        const closed = f?.code === 'section_closed' || f?.code === 'no_open_section';
+        // While still sending past the boundary nothing is decided here: only the server's answer says sent or not.
+        const crossed = end !== null && now >= end && c.phase !== 'done' && c.phase !== 'failed';
         return (
           <Card key={id} accessibilityLabel={`${c.circleName}: ${circleStatusText(c)}`}>
             <ThemedText type="bodyStrong">{c.circleName}</ThemedText>
             <ThemedText themeColor={c.phase === 'failed' ? 'danger' : c.phase === 'done' ? 'success' : 'textSecondary'}>{c.phase === 'done' ? '✓ Sent' : c.phase === 'failed' ? `Couldn't send: ${circleStatusText(c)}` : circleStatusText(c)}</ThemedText>
+            {closed ? <ThemedText type="caption">{sectionClosedText(end, nextStart, now, tz)}</ThemedText> : null}
+            {crossed ? <ThemedText type="caption">{`${sectionClosedText(end, nextStart, now, tz)} We are checking with Ourviyo whether this photo arrived in time.`}</ThemedText> : null}
             {f?.retryable ? <Button label="Retry" size="sm" variant="secondary" onPress={() => send.retry(id)} /> : null}
             {target ? <Button label="Replace my latest photo here" size="sm" variant="secondary" onPress={() => { const c2 = replaceConfirmation([{ name: c.circleName, replacePostId: target }]); if (c2) confirmAction(c2, () => send.chooseReplace(id, target)); }} /> : null}
           </Card>

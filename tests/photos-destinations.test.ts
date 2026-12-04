@@ -8,10 +8,10 @@ import type { Contribution, SubmissionOption } from '../src/features/photos/type
 
 const now = Date.parse('2026-12-01T15:00:00Z');
 const opt = (id: string, extra: Partial<SubmissionOption> = {}): SubmissionOption => ({
-  circleId: id, localDate: '2026-12-01', hasWindow: true, opensAtMs: Date.parse('2026-12-01T13:00:00Z'), closesAtMs: Date.parse('2026-12-02T13:00:00Z'), photoLimit: 4, used: 1, remaining: 3, ...extra,
+  circleId: id, localDate: '2026-12-01', hasWindow: true, opensAtMs: Date.parse('2026-12-01T13:00:00Z'), closesAtMs: Date.parse('2026-12-02T13:00:00Z'), photoLimit: 4, used: 1, remaining: 3, sectionCount: null, currentSection: null, sectionStartsAtMs: null, sectionEndsAtMs: null, sectionAvailable: true, nextSectionStartsAtMs: null, ...extra,
 });
 const mine = (id: string, circle: string, committed: number, extra: Partial<Contribution> = {}): Contribution => ({
-  postId: id, circleId: circle, circleName: circle, localDate: '2026-12-01', slot: 1, caption: null, capturedAtMs: null, committedAtMs: committed, width: 1, height: 1, canRemove: true, canReplace: true, ...extra,
+  postId: id, circleId: circle, circleName: circle, localDate: '2026-12-01', slot: 1, section: null, caption: null, capturedAtMs: null, committedAtMs: committed, width: 1, height: 1, canRemove: true, canReplace: true, ...extra,
 });
 const circles = [{ id: 'a', name: 'Family' }, { id: 'b', name: 'Friends' }, { id: 'c', name: 'Work' }, { id: 'd', name: 'Gone' }];
 const TZ = 'America/New_York';

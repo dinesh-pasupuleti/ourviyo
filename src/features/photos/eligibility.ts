@@ -30,6 +30,22 @@ export function explainLibraryPhoto(capture: CaptureTime, window: Window | null,
   }
 }
 
+/**
+ * Gallery photo against ONE circle's ACTIVE section (strict sections). Exact instants are checked here for explanation only;
+ * a local time without an offset is left to the server; the camera is always offered as the alternative when blocked.
+ */
+export function explainForSection(capture: CaptureTime, section: Window, nowMs: number, tz: string): Advice {
+  if (capture.kind === 'instant') {
+    const r = instantInWindow(capture.iso, section.opensAtMs, section.closesAtMs, nowMs);
+    if (r === 'ok') return { level: 'ok', text: 'This photo was taken during the current moment.', offerCamera: false };
+    if (r === 'future') return { level: 'blocked', text: "This photo's time is in the future. Check your phone's date and time, or take a new photo with the camera.", offerCamera: true };
+    const start = timeOfDay(section.opensAtMs, tz);
+    if (r === 'too_old') return { level: 'blocked', text: `This photo was taken before the current moment began${start ? ` (${start})` : ''}. ${CAMERA_HINT}`, offerCamera: true };
+    return { level: 'blocked', text: `This photo was taken after the current moment ended. ${CAMERA_HINT}`, offerCamera: true };
+  }
+  return explainLibraryPhoto(capture, section, nowMs);
+}
+
 /** "3 of 4 left", "Last one left", "No photos left today". `used` counts the photos already sent in that circle today. */
 export function quotaText(limit: number, used: number): string {
   const left = Math.max(0, limit - used);

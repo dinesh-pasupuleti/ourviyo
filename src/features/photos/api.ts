@@ -8,6 +8,7 @@ import { httpsHostOf, parseSigned, type SignedBatch, type Variant } from './sign
 import { infoForCode } from './submission-errors.ts';
 import type { ApiFailure, BeginResult, CommitResult, StateResult, UploadResult } from './submission-machine.ts';
 import type { CaptureParams } from './submission-runner.ts';
+import { parseSectionRows, type SectionRow } from './sections.ts';
 import type { Contribution, ContributionCursor, ContributionPage, SubmissionOption } from './types.ts';
 
 /** Only this file talks to Supabase for photos. Nothing here logs; no path, URL, caption or id leaves the device except to the backend. */
@@ -34,13 +35,30 @@ export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>
     for (const r of data ?? []) {
       const opens = ms(r.opens_at);
       const closes = ms(r.closes_at);
-      if (!r.has_window) {
-        out.push({ circleId: r.circle_id, localDate: r.local_date, hasWindow: false, opensAtMs: 0, closesAtMs: 0, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining });
-      } else if (opens !== null && closes !== null) {
-        out.push({ circleId: r.circle_id, localDate: r.local_date, hasWindow: true, opensAtMs: opens, closesAtMs: closes, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining });
-      }
+      const strictCount = typeof r.section_count === 'number' && r.section_count > 0 ? r.section_count : null;
+      const section = {
+        sectionCount: strictCount,
+        currentSection: strictCount !== null && typeof r.current_section === 'number' ? r.current_section : null,
+        sectionStartsAtMs: ms(r.section_starts_at),
+        sectionEndsAtMs: ms(r.section_ends_at),
+        sectionAvailable: r.section_available === true,
+        nextSectionStartsAtMs: ms(r.next_section_starts_at),
+      };
+      const base = { circleId: r.circle_id, localDate: r.local_date, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining, ...section };
+      if (!r.has_window) out.push({ ...base, hasWindow: false, opensAtMs: 0, closesAtMs: 0 });
+      else if (opens !== null && closes !== null) out.push({ ...base, hasWindow: true, opensAtMs: opens, closesAtMs: closes });
     }
     return { ok: true, value: out };
+  } catch (e) {
+    return bad(e);
+  }
+}
+
+/** One row per section of today for each of the caller's circles on strict windows (own rows only). Rows that fail validation are dropped. */
+export async function getTodaySections(): Promise<Result<SectionRow[]>> {
+  try {
+    const { data, error, status } = await getSupabase().rpc('get_today_sections');
+    return error ? bad(error, status) : { ok: true, value: parseSectionRows(data ?? []) };
   } catch (e) {
     return bad(e);
   }
@@ -90,7 +108,7 @@ export async function getSubmissionState(requestId: string): Promise<StateResult
     const { data, error, status } = await getSupabase().rpc('get_submission_state', { p_request: requestId });
     if (error) return classifyRpcError(error, status);
     const row = data?.[0];
-    return { ok: true, row: row ? { postId: row.post_id, status: row.status, expiresAtMs: ms(row.expires_at) } : null };
+    return { ok: true, row: row ? { postId: row.post_id, status: row.status, expiresAtMs: ms(row.expires_at), sectionEndsAtMs: ms(row.section_ends_at) } : null };
   } catch (e) {
     return classifyRpcError(e);
   }
@@ -122,7 +140,7 @@ export async function listMyContributions(cursor: ContributionCursor | null): Pr
       const committed = ms(r.committed_at);
       if (committed === null) continue;
       items.push({
-        postId: r.post_id, circleId: r.circle_id, circleName: r.circle_name, localDate: r.local_date, slot: r.slot, caption: r.caption || null,
+        postId: r.post_id, circleId: r.circle_id, circleName: r.circle_name, localDate: r.local_date, slot: r.slot ?? null, section: typeof r.section === 'number' ? r.section : null, caption: r.caption || null,
         capturedAtMs: ms(r.captured_at), committedAtMs: committed, width: r.width, height: r.height, canRemove: r.can_remove, canReplace: r.can_replace,
       });
     }

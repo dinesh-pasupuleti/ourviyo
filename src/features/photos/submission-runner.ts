@@ -156,8 +156,15 @@ export function createRunner(photo: ProcessedPhoto, capture: CaptureParams, dest
 
   async function execute(e: Effect): Promise<Event> {
     switch (e.type) {
-      case 'begin':
+      case 'begin': {
+        // A NEW request (restart or replacement) after the chosen section ended would silently move the photo into a later
+        // moment, so it is refused here. Repeating the ORIGINAL request is always allowed (the server answers idempotently).
+        const chosen = destinations.find((d) => d.circleId === e.circleId);
+        if (chosen?.sectionEndsAtMs != null && e.requestId !== chosen.requestId && deps.now() >= chosen.sectionEndsAtMs) {
+          return { type: 'begin_result', circleId: e.circleId, requestId: e.requestId, result: { ok: false, kind: 'server', code: 'section_closed' } };
+        }
         return { type: 'begin_result', circleId: e.circleId, requestId: e.requestId, result: await deps.api.begin({ circleId: e.circleId, requestId: e.requestId, replacePostId: e.replacePostId, capture }) };
+      }
       case 'upload': {
         const bytes = held ? variantBytes(held, e.variant) : null;
         if (!bytes) return { type: 'files_released', circleId: e.circleId }; // released: final 'start over', never a retryable network error

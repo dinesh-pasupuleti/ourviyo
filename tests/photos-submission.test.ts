@@ -316,11 +316,16 @@ test('every server error code has a message, a kind, and a defined retry rule', 
   assert.ok(infoForCode('totally_new_code').message.length > 10);
 });
 
-test('every code raised by the capture-eligibility migration is in the table', () => {
-  const sql = readFileSync(new URL('../supabase/migrations/20261203120000_capture_eligibility.sql', import.meta.url), 'utf8');
-  const raised = new Set([...sql.matchAll(/raise exception '([a-z_]+)'/g)].map((m) => m[1]));
-  assert.ok(raised.size > 10);
-  for (const code of raised) assert.ok((SERVER_ERROR_CODES as string[]).includes(code), `missing ${code}`);
+test('every code raised by the capture-eligibility and strict-sections migrations is in the table', () => {
+  for (const file of ['20261203120000_capture_eligibility.sql', '20261204090000_strict_sections.sql']) {
+    const sql = readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), 'utf8');
+    const raised = new Set([...sql.matchAll(/raise exception '([a-z_]+)'/g)].map((m) => m[1]));
+    assert.ok(raised.size > 10, file);
+    for (const code of raised) assert.ok((SERVER_ERROR_CODES as string[]).includes(code), `missing ${code} (${file})`);
+  }
+  for (const code of ['no_open_section', 'section_already_used', 'section_in_progress', 'capture_outside_section', 'section_closed', 'section_attempts_exhausted']) {
+    assert.ok((SERVER_ERROR_CODES as string[]).includes(code), code);
+  }
 });
 
 test('L6: a removed or deleted post is final and is never restarted under a new request id', () => {
@@ -361,4 +366,44 @@ test('give_up records an unconfirmed outcome and the summary never says nothing 
   assert.deepEqual(sum.unconfirmed, ['Friends']);
   assert.match(sum.text, /may still have been sent, check My photos/);
   assert.ok(!/Nothing was shared/.test(sum.text));
+});
+
+test('strict sections: final codes are not retryable; section_in_progress reconciles first', () => {
+  for (const code of ['no_open_section', 'section_closed', 'section_attempts_exhausted', 'capture_outside_section', 'section_already_used']) {
+    const { state } = run(createSubmission([dest('a')], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code }) });
+    assert.equal(state.circles.a.failure?.retryable, false, code);
+    assert.equal(reduce(state, { type: 'retry', circleId: 'a', freshRequestId: 'x' }).state, state);
+  }
+  const { state } = run(createSubmission([dest('a')], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'section_in_progress' }) });
+  assert.equal(state.circles.a.failure?.retryable, true);
+  const r = reduce(state, { type: 'retry', circleId: 'a', freshRequestId: 'x' });
+  assert.deepEqual(r.effects, [{ type: 'reconcile', circleId: 'a', requestId: 'req-a' }]); // asks the server before anything else
+});
+
+test('strict sections: replace is offered for section_already_used only when the server allows it; not for other codes', () => {
+  const used = (canReplace: boolean) => run(createSubmission([dest('a', 'A', { canReplace })], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'section_already_used' }) }).state;
+  assert.equal(used(true).circles.a.failure?.offerReplace, true);
+  assert.equal(used(false).circles.a.failure?.offerReplace, false);
+  const closed = run(createSubmission([dest('a', 'A', { canReplace: true })], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'section_closed' }) }).state;
+  assert.equal(closed.circles.a.failure?.offerReplace, false);
+});
+
+test('a pending post that outlived its section: the server is asked, then it decides at commit (never a client verdict, never success)', () => {
+  let n = 0;
+  const r = run(createSubmission([dest('a')], null), send('a'), {
+    commit: () => (n++ === 0 ? { ok: false, kind: 'ambiguous' } : { ok: false, kind: 'server', code: 'section_closed' }),
+    reconcile: () => ({ ok: true, row: { postId: 'p', status: 'pending', expiresAtMs: 900, sectionEndsAtMs: 900 } }),
+  });
+  assert.deepEqual(types(r.log).slice(-3), ['commit', 'reconcile', 'commit']);
+  assert.equal(r.state.circles.a.failure?.code, 'section_closed');
+  assert.equal(r.state.circles.a.failure?.retryable, false);
+});
+
+test('an expired post in an ended section is closed, with no restart under a new id', () => {
+  const r = run(createSubmission([dest('a')], null), send('a'), {
+    commit: () => ({ ok: false, kind: 'ambiguous' }),
+    reconcile: () => ({ ok: true, row: { postId: 'p', status: 'expired', expiresAtMs: 900, sectionEndsAtMs: 900 } }),
+  });
+  assert.equal(r.log.filter((e) => e.type === 'begin').length, 1);
+  assert.equal(r.state.circles.a.failure?.code, 'section_closed');
 });

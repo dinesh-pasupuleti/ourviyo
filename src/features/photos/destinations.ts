@@ -1,4 +1,5 @@
-import { deadlineText, explainLibraryPhoto, quotaText, type Advice } from './eligibility.ts';
+import { deadlineText, explainForSection, explainLibraryPhoto, quotaText, timeOfDay, type Advice } from './eligibility.ts';
+import { remainingText, type SectionRow } from './sections.ts';
 import type { CaptureTime } from './capture-time.ts';
 import type { Contribution, SubmissionOption } from './types.ts';
 
@@ -23,11 +24,26 @@ export type DestinationRow = {
 
 export type PhotoInfo = { source: 'camera' | 'library'; capture: CaptureTime };
 
-export function buildDestinationRows(circles: readonly CircleRef[], options: readonly SubmissionOption[], mine: readonly Contribution[], photo: PhotoInfo, nowMs: number, tz: string): DestinationRow[] {
+/** Extra context for strict sections: today's section rows and the circles still in the quiet period before the first moment. */
+export type SectionContext = { sections: readonly SectionRow[]; quietCircles: ReadonlySet<string> };
+const NO_SECTIONS: SectionContext = { sections: [], quietCircles: new Set() };
+
+const clock = (ms: number, tz: string): string => timeOfDay(ms, tz) ?? '';
+
+export function buildDestinationRows(
+  circles: readonly CircleRef[],
+  options: readonly SubmissionOption[],
+  mine: readonly Contribution[],
+  photo: PhotoInfo,
+  nowMs: number,
+  tz: string,
+  ctx: SectionContext = NO_SECTIONS,
+): DestinationRow[] {
   return circles.map((c): DestinationRow => {
     const o = options.find((x) => x.circleId === c.id);
     const base = { circleId: c.id, name: c.name, advice: null, offerCamera: false, replacePostId: null, note: null };
     if (!o) return { ...base, quota: '', deadline: '', disabledReason: 'Not available right now. Try again in a moment.' };
+    if (o.sectionCount !== null) return strictRow(c, o, mine, photo, nowMs, tz, ctx);
     const quota = quotaText(o.photoLimit, o.used);
     if (!o.hasWindow) return { ...base, quota, deadline: '', disabledReason: "Photos can't be added to this circle right now." };
     const deadline = deadlineText(o.closesAtMs, nowMs, tz);
@@ -45,9 +61,38 @@ export function buildDestinationRows(circles: readonly CircleRef[], options: rea
   });
 }
 
-/** Today's own photos in one circle, oldest first (slot order). */
+/** Strict sections: judged against this circle's ACTIVE section only, independently of every other circle. */
+function strictRow(c: CircleRef, o: SubmissionOption, mine: readonly Contribution[], photo: PhotoInfo, nowMs: number, tz: string, ctx: SectionContext): DestinationRow {
+  const base = { circleId: c.id, name: c.name, advice: null, offerCamera: false, replacePostId: null, note: null };
+  const nextText = o.nextSectionStartsAtMs !== null && o.nextSectionStartsAtMs > nowMs ? `The next one opens at ${clock(o.nextSectionStartsAtMs, tz)}.` : 'There are no more moments today.';
+  const ss = o.sectionStartsAtMs;
+  const se = o.sectionEndsAtMs;
+  if (!o.hasWindow) return { ...base, quota: '', deadline: '', disabledReason: "Photos can't be added to this circle right now." };
+  if (o.currentSection === null || ss === null || se === null) {
+    if (ctx.quietCircles.has(c.id) && o.nextSectionStartsAtMs !== null) return { ...base, quota: '', deadline: '', disabledReason: `Moments open at ${clock(o.nextSectionStartsAtMs, tz)}.` };
+    return { ...base, quota: '', deadline: '', disabledReason: o.nextSectionStartsAtMs !== null && o.nextSectionStartsAtMs > nowMs ? `No moment is open right now. Next moment opens at ${clock(o.nextSectionStartsAtMs, tz)}.` : 'No moment is open right now. There are no more moments today.' };
+  }
+  const quota = `Moment ${o.currentSection} of ${o.sectionCount}`;
+  if (nowMs >= se) return { ...base, quota, deadline: '', disabledReason: `This moment closed at ${clock(se, tz)}. ${nextText}` }; // the boundary was crossed while the screen was open
+  const deadline = `${clock(ss, tz)} to ${clock(se, tz)}, ${remainingText(se - nowMs)}`;
+  // eligibility of a gallery photo applies to a replacement too: it must belong to this circle's ACTIVE section
+  const advice = photo.source === 'library' ? explainForSection(photo.capture, { opensAtMs: ss, closesAtMs: se }, nowMs, tz) : null;
+  if (!o.sectionAvailable) {
+    const row = ctx.sections.find((r) => r.circleId === c.id && r.section === o.currentSection);
+    if (row && row.postStatus === 'pending') return { ...base, quota, deadline, disabledReason: 'A photo for this moment is already being sent.' };
+    // Replace only when the server says this photo may still be replaced (its original moment is still open)
+    const target = mine.filter((m) => m.circleId === c.id && m.localDate === o.localDate && m.section === o.currentSection && m.canReplace).sort((a, b) => b.committedAtMs - a.committedAtMs)[0];
+    if (!target) return { ...base, quota, deadline, disabledReason: "You've already shared your photo for this moment in this circle." };
+    if (advice && advice.level === 'blocked') return { ...base, quota, deadline, advice, offerCamera: advice.offerCamera, disabledReason: advice.text };
+    return { ...base, quota, deadline, advice, replacePostId: target.postId, disabledReason: null, note: 'Sending replaces the photo you already shared in this moment.' };
+  }
+  if (advice && advice.level === 'blocked') return { ...base, quota, deadline, advice, offerCamera: advice.offerCamera, disabledReason: advice.text };
+  return { ...base, quota, deadline, advice, disabledReason: null, note: advice && advice.level === 'info' ? advice.text : null };
+}
+
+/** Today's own photos in one circle, oldest first (moment order, then slot). */
 export function todaysPhotos(mine: readonly Contribution[], option: SubmissionOption): Contribution[] {
-  return mine.filter((m) => m.circleId === option.circleId && m.localDate === option.localDate).sort((a, b) => a.slot - b.slot);
+  return mine.filter((m) => m.circleId === option.circleId && m.localDate === option.localDate).sort((a, b) => (a.section ?? a.slot ?? 0) - (b.section ?? b.slot ?? 0));
 }
 
 export type TodaySummary =
@@ -56,8 +101,9 @@ export type TodaySummary =
   | { kind: 'full' }
   | { kind: 'closed' };
 
-/** What the Today card should say, from the server's options only. */
-export function summarizeToday(options: readonly SubmissionOption[], nowMs: number): TodaySummary {
+/** What the Today card says for circles on LEGACY whole-day windows, from the server's options only. */
+export function summarizeToday(allOptions: readonly SubmissionOption[], nowMs: number): TodaySummary {
+  const options = allOptions.filter((o) => o.sectionCount === null); // strict circles are shown by the section timeline
   if (options.length === 0) return { kind: 'none' };
   const live = options.filter((o) => o.hasWindow && o.closesAtMs > nowMs);
   if (live.length === 0) return { kind: 'closed' };
@@ -107,4 +153,33 @@ export function replaceConfirmation(rows: readonly { name: string; replacePostId
     confirmLabel: 'Replace photo',
     destructive: true,
   };
+}
+
+/** Identifies the moment a selection was made for ("legacy" for whole-day windows). */
+export function selectionKey(o: SubmissionOption | undefined): string {
+  if (!o) return 'none';
+  return o.sectionCount === null ? `legacy:${o.localDate}` : `${o.localDate}:${o.currentSection ?? 'closed'}`;
+}
+
+/**
+ * A selection only counts for the moment it was made in: when a boundary is crossed (a new section or day), the choice is
+ * dropped and the user is told, so a photo never moves into a different moment without being chosen again.
+ */
+export function staleSelections(selected: ReadonlyMap<string, string>, options: readonly SubmissionOption[], nowMs: number): string[] {
+  return [...selected.entries()]
+    .filter(([circleId, key]) => {
+      const o = options.find((x) => x.circleId === circleId);
+      return selectionKey(o) !== key || (o?.sectionCount != null && o.sectionEndsAtMs !== null && nowMs >= o.sectionEndsAtMs);
+    })
+    .map(([circleId]) => circleId);
+}
+
+export const SKEW_RECHECK_MS = 30_000;
+
+/** The next instant at which the picker's answers change (a section ends or the next one starts). */
+export function nextOptionBoundary(options: readonly SubmissionOption[], nowMs: number): number | null {
+  // The server still reports a section the device thinks has ended (clock difference): ask again shortly.
+  if (options.some((o) => o.sectionCount !== null && o.currentSection !== null && o.sectionEndsAtMs !== null && o.sectionEndsAtMs <= nowMs)) return nowMs + SKEW_RECHECK_MS;
+  const t = options.flatMap((o) => [o.sectionEndsAtMs, o.nextSectionStartsAtMs, o.hasWindow ? o.closesAtMs : null]).filter((x): x is number => x !== null && x > nowMs);
+  return t.length ? Math.min(...t) : null;
 }
