@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { CAMERA_TOLERANCE_MS, cameraCapture, exifInstants, selectCameraInstant, systemCaptureClock, utcCapture, type CaptureClock, type DeviceOffset } from '../src/features/photos/camera-time.ts';
+import { CAMERA_TOLERANCE_MS, cameraCapture, exifInstants, selectCameraInstant, utcCapture, type CaptureClock, type DeviceOffset } from '../src/features/photos/camera-time.ts';
 import { captureParams, recoverPendingPhoto, takePhoto, type PickedPhoto, type PickerPort, type PortAsset } from '../src/features/photos/capture.ts';
 import { parseExifCaptureTime } from '../src/features/photos/capture-time.ts';
 import { buildDestinationRows, captureSelection, pruneSelection } from '../src/features/photos/destinations.ts';
-import { latestServerOffsetMs, rememberServerClock } from '../src/features/photos/server-clock.ts';
+import { CLOCK_MAX_AGE_MS, forgetServerClock, freshServerOffsetMs, rememberServerClock } from '../src/features/photos/server-clock.ts';
 import { infoForCode, removalMessage, SECTION_ENDED_MESSAGE } from '../src/features/photos/submission-errors.ts';
 import { createRunner, type CaptureParams, type RunnerApi } from '../src/features/photos/submission-runner.ts';
 import type { Destination } from '../src/features/photos/submission-machine.ts';
@@ -24,11 +24,12 @@ const plus = (minutes: number): DeviceOffset => () => minutes;
 const exif = (wall: string, offset?: string) => parseExifCaptureTime({ DateTimeOriginal: wall, ...(offset ? { OffsetTimeOriginal: offset } : {}) });
 const pick = (e: ReturnType<typeof exif>, off: DeviceOffset = utc) => selectCameraInstant(e, session, RETURNED, off);
 
-test('EXIF consistent with the camera session is used, including both tolerance edges', () => {
+test('EXIF consistent with the camera session is used: tolerance before opening only; never after the camera returned', () => {
   assert.equal(pick(exif('2026:12:01 10:31:00', '+00:00')), at('2026-12-01T10:31:00Z'));
   assert.equal(pick(exif('2026:12:01 16:01:00', '+05:30')), at('2026-12-01T10:31:00Z'));
   assert.equal(pick(exif('2026:12:01 10:26:00', '+00:00')), OPENED - CAMERA_TOLERANCE_MS);
-  assert.equal(pick(exif('2026:12:01 10:35:00', '+00:00')), RETURNED + CAMERA_TOLERANCE_MS);
+  assert.equal(pick(exif('2026:12:01 10:33:00', '+00:00')), RETURNED);
+  assert.equal(pick(exif('2026:12:01 10:35:00', '+00:00')), OPENED); // after return: impossible, fall back to the opening time
 });
 
 test('EXIF inconsistent, missing or unreadable falls back to the moment the camera was OPENED, never the return', () => {
@@ -58,7 +59,7 @@ test('DST-like offsets: a fold picks the reading inside the session, a gap has n
   assert.equal(selectCameraInstant(gap, s, s.returnedAtMs, forward), s.openedAtMs);
 });
 
-const clock = (times: number[], serverOffset = 0, off: DeviceOffset = utc): CaptureClock => {
+const clock = (times: number[], serverOffset: number | null = 0, off: DeviceOffset = utc): CaptureClock => {
   const queue = [...times];
   return { now: () => queue.shift() ?? assert.fail('unexpected clock read'), serverOffsetMs: () => serverOffset, deviceOffsetMinutes: off };
 };
@@ -67,8 +68,8 @@ test('a skewed device clock is corrected once; EXIF and session are compared in 
   for (const skew of [20 * MIN, -20 * MIN]) {
     const dev = { openedAtMs: OPENED + skew, returnedAtMs: RETURNED + skew };
     const wall = new Date(at('2026-12-01T10:31:00Z') + skew).toISOString().slice(0, 19).replace(/-/g, ':').replace('T', ' ');
-    assert.deepEqual(cameraCapture(exif(wall, '+00:00'), dev, clock([], -skew)), utcCapture(at('2026-12-01T10:31:00Z')));
-    assert.deepEqual(cameraCapture(parseExifCaptureTime(null), dev, clock([], -skew)), utcCapture(OPENED));
+    assert.deepEqual(cameraCapture(exif(wall, '+00:00'), dev, clock([]), -skew), utcCapture(at('2026-12-01T10:31:00Z')));
+    assert.deepEqual(cameraCapture(parseExifCaptureTime(null), dev, clock([]), -skew), utcCapture(OPENED));
   }
 });
 
@@ -76,16 +77,22 @@ test('the value is a whole-second UTC wall clock, rounded down so it is never la
   assert.deepEqual(utcCapture(at('2026-12-01T10:29:59.999Z')), { kind: 'instant', iso: '2026-12-01T10:29:59.000Z', local: '2026-12-01T10:29:59', offsetMinutes: 0 });
 });
 
-test('the server offset comes from the latest answer that carried server_now; unknown keeps 0', () => {
-  assert.equal(latestServerOffsetMs(), 0);
-  rememberServerClock(undefined);
-  rememberServerClock({ serverNowMs: null, fetchedAtMs: 5 });
-  assert.equal(latestServerOffsetMs(), 0);
-  rememberServerClock({ serverNowMs: 1000, fetchedAtMs: 400 });
-  rememberServerClock({ fetchedAtMs: 9 });
-  assert.equal(latestServerOffsetMs(), 600);
-  assert.equal(systemCaptureClock.serverOffsetMs(), 600);
-  rememberServerClock({ serverNowMs: 0, fetchedAtMs: 0 });
+const ticks = (wall: number, mono: number) => ({ wall: () => wall, mono: () => mono });
+
+test('the server offset is usable only while fresh: learned recently and the device clock unchanged; otherwise unknown, never 0', () => {
+  forgetServerClock();
+  assert.equal(freshServerOffsetMs(ticks(0, 0)), null);
+  rememberServerClock(undefined, ticks(0, 0));
+  rememberServerClock({ serverNowMs: null, fetchedAtMs: 5 }, ticks(0, 0));
+  assert.equal(freshServerOffsetMs(ticks(0, 0)), null);
+  rememberServerClock({ serverNowMs: 1000, fetchedAtMs: 400 }, ticks(1_000_000, 5_000));
+  assert.equal(freshServerOffsetMs(ticks(1_000_000 + 1_000, 5_000 + 1_000)), 600);
+  assert.equal(freshServerOffsetMs(ticks(1_000_000 + CLOCK_MAX_AGE_MS, 5_000 + CLOCK_MAX_AGE_MS)), 600);
+  assert.equal(freshServerOffsetMs(ticks(1_000_000 + CLOCK_MAX_AGE_MS + 1, 5_000 + CLOCK_MAX_AGE_MS + 1)), null); // too old
+  assert.equal(freshServerOffsetMs(ticks(1_000_000 + 91_000, 5_000 + 1_000)), null); // the device clock jumped 90 s
+  assert.equal(freshServerOffsetMs(ticks(1_000_000 - 90_000, 5_000 + 1_000)), null); // jumped backwards
+  assert.equal(freshServerOffsetMs(ticks(1_000_000, 1_000)), null); // monotonic clock restarted
+  forgetServerClock();
 });
 
 const asset = (extra: Partial<PortAsset> = {}): PortAsset => ({ uri: 'file:///cache/ImagePicker/a.jpeg', width: 30, height: 40, type: 'image', ...extra });
@@ -231,4 +238,42 @@ test('library parameters keep their rules', () => {
   assert.deepEqual(captureParams({ source: 'library', capture: exif('2026:12:01 10:00:00', '+05:30') }), { source: 'library', local: '2026-12-01T10:00:00', offsetMinutes: 330 });
   assert.deepEqual(captureParams({ source: 'library', capture: exif('2026:12:01 10:00:00') }), { source: 'library', local: '2026-12-01T10:00:00' });
   assert.deepEqual(captureParams({ source: 'library', capture: { kind: 'missing' } }), { source: 'library' });
+});
+
+test('a stale or unknown server clock is synced before and after the camera, and without it the shot is refused (never guessed)', async () => {
+  // fast device clock, nothing learned yet: the sync before opening provides the offset, so a shot at server 10:29 stays in 10:29
+  let offsetMs: number | null = null;
+  let syncs = 0;
+  const times = [OPENED + 90_000, RETURNED + 90_000];
+  const c: CaptureClock = { now: () => times.shift() ?? assert.fail('unexpected clock read'), serverOffsetMs: () => offsetMs, deviceOffsetMinutes: utc };
+  const ok = await takePhoto(port(asset()), c, async () => { syncs++; offsetMs = -90_000; });
+  assert.ok(ok.kind === 'photo' && syncs === 1);
+  assert.deepEqual(ok.photo.capture, utcCapture(OPENED));
+  // the sync keeps failing: fail closed with a clear message, no photo
+  const r = await takePhoto(port(asset()), clock([OPENED, RETURNED], null), async () => { throw new Error('offline'); });
+  assert.ok(r.kind === 'error' && /couldn't check the time/i.test(r.message));
+  // stale only after a long camera session: the second sync supplies it
+  let n = 0;
+  let late: number | null = 0;
+  const t2 = [OPENED, RETURNED];
+  const c2: CaptureClock = { now: () => { const v = t2.shift() ?? 0; if (t2.length === 0) late = null; return v; }, serverOffsetMs: () => late, deviceOffsetMinutes: utc };
+  const r2 = await takePhoto(port(asset()), c2, async () => { n++; late = 0; });
+  assert.ok(r2.kind === 'photo' && n === 1);
+});
+
+test('an EXIF time after the camera returned is never used (it could move the shot into the next section)', () => {
+  const session = { openedAtMs: OPENED, returnedAtMs: RETURNED };
+  const after = new Date(RETURNED + 60_000).toISOString().slice(0, 19).replace(/-/g, ':').replace('T', ' ');
+  assert.equal(selectCameraInstant(exif(after, '+00:00'), session, RETURNED, utc), OPENED);
+});
+
+test('a device clock change while the camera is open is refused (the opening time and offset would mix two clocks)', async () => {
+  let wall = OPENED;
+  let mono = 1_000;
+  const c: CaptureClock = { now: () => wall, mono: () => mono, serverOffsetMs: () => 0, deviceOffsetMinutes: utc };
+  const jump: PickerPort = { ...port(asset()), launchCamera: async () => { wall += 120_000 - 90_000; mono += 120_000; return { canceled: false, assets: [asset()] }; } };
+  const r = await takePhoto(jump, c);
+  assert.ok(r.kind === 'error' && /couldn't check the time/i.test(r.message));
+  const steady: PickerPort = { ...port(asset()), launchCamera: async () => { wall += 120_000; mono += 120_000; return { canceled: false, assets: [asset()] }; } };
+  assert.equal((await takePhoto(steady, c)).kind, 'photo');
 });

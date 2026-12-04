@@ -26,6 +26,11 @@ function anchorClock<T extends ClockAnchor>(res: Result<T[]>): Result<T[]> {
   return res;
 }
 
+/** Fetches the options once so the server clock is known (used around the camera). */
+export async function syncServerClock(): Promise<void> {
+  await anchorClock(await getSubmissionOptions());
+}
+
 export function useSubmissionOptions() {
   const { changeToken } = usePhotos();
   const load = useCallback(async () => anchorClock(await getSubmissionOptions()), []);

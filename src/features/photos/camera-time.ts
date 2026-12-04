@@ -1,5 +1,5 @@
 import type { CaptureTime } from './capture-time.ts';
-import { latestServerOffsetMs } from './server-clock.ts';
+import { freshServerOffsetMs } from './server-clock.ts';
 
 /**
  * Capture-event time of a SYSTEM CAMERA shot (docs/PHASE4_PLAN.md 0.11). A shot belongs to the section it was taken in, so
@@ -24,14 +24,20 @@ export type DeviceOffset = (atMs: number) => number;
 export type CaptureClock = {
   /** Device time. */
   now(): number;
-  /** server time minus device time; 0 when unknown. */
-  serverOffsetMs(): number;
+  /** A monotonic reading, used to notice the device clock changing while the camera is open. */
+  mono?(): number;
+  /** server time minus device time; null when it is unknown or stale (a shot is then not stamped from a guess). */
+  serverOffsetMs(): number | null;
   deviceOffsetMinutes: DeviceOffset;
 };
 
+/** The device clock may disagree with the monotonic clock by at most this during one camera session (smaller jumps cannot move a shot by more than that). */
+export const SESSION_MAX_DRIFT_MS = 5_000;
+
 export const systemCaptureClock: CaptureClock = {
   now: () => Date.now(),
-  serverOffsetMs: latestServerOffsetMs,
+  mono: () => performance.now(),
+  serverOffsetMs: freshServerOffsetMs,
   deviceOffsetMinutes: (atMs) => -new Date(atMs).getTimezoneOffset(),
 };
 
@@ -58,7 +64,7 @@ export function exifInstants(exif: CaptureTime, deviceOffset: DeviceOffset): num
  */
 export function selectCameraInstant(exif: CaptureTime, session: CameraSession | null, deviceNowMs: number, deviceOffset: DeviceOffset): number | null {
   const from = session ? session.openedAtMs - CAMERA_TOLERANCE_MS : Number.NEGATIVE_INFINITY;
-  const to = (session ? session.returnedAtMs : deviceNowMs) + CAMERA_TOLERANCE_MS;
+  const to = session ? session.returnedAtMs : deviceNowMs; // a shot cannot be taken after the camera returned
   const consistent = exifInstants(exif, deviceOffset).find((t) => t >= from && t <= to);
   return consistent ?? session?.openedAtMs ?? null;
 }
@@ -70,7 +76,7 @@ export function utcCapture(atMs: number): CaptureTime {
 }
 
 /** The capture value stored on a camera photo: selected in device time, then moved onto the server clock, once. */
-export function cameraCapture(exif: CaptureTime, session: CameraSession, clock: CaptureClock): CaptureTime {
+export function cameraCapture(exif: CaptureTime, session: CameraSession, clock: CaptureClock, serverOffsetMs: number): CaptureTime {
   const at = selectCameraInstant(exif, session, session.returnedAtMs, clock.deviceOffsetMinutes) ?? session.openedAtMs;
-  return utcCapture(at + clock.serverOffsetMs());
+  return utcCapture(at + serverOffsetMs);
 }

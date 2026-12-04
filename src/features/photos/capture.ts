@@ -1,4 +1,4 @@
-import { cameraCapture, selectCameraInstant, systemCaptureClock, type CaptureClock } from './camera-time.ts';
+import { SESSION_MAX_DRIFT_MS, cameraCapture, selectCameraInstant, systemCaptureClock, type CaptureClock } from './camera-time.ts';
 import { parseExifCaptureTime, type CaptureTime } from './capture-time.ts';
 import type { CaptureParams } from './submission-runner.ts';
 import type { TempGroup } from './temp-files.ts';
@@ -47,6 +47,7 @@ export type PickerPort = {
 };
 
 export const CAPTURE_MESSAGES = {
+  clockUnknown: "We couldn't check the time with Ourviyo. Check your connection (and that a circle day is open for you), then take the photo again.",
   denied: 'Camera access is off. You can choose a photo from your library instead.',
   deniedSettings: 'Camera access is off for Ourviyo. You can turn it on in Settings, or choose a photo from your library.',
   restricted: 'The camera is restricted on this phone, so Ourviyo cannot use it. You can choose a photo from your library instead.',
@@ -67,17 +68,33 @@ function fromResult(result: PortResult, source: 'camera' | 'library', recovered:
   return { kind: 'photo', photo: { source, uri: asset.uri, width: asset.width, height: asset.height, capture, recovered } };
 }
 
-export async function takePhoto(port: PickerPort, clock: CaptureClock = systemCaptureClock): Promise<CaptureOutcome> {
+/** Asks the server for its clock (any answer carrying server_now); failures are tolerated here and judged afterwards. */
+export type ClockSync = () => Promise<void>;
+
+export async function takePhoto(port: PickerPort, clock: CaptureClock = systemCaptureClock, sync: ClockSync = async () => {}): Promise<CaptureOutcome> {
   try {
     const perm = await port.requestCameraPermission();
     if (!perm.granted) {
       if (perm.status === 'restricted') return { kind: 'permission_restricted', message: CAPTURE_MESSAGES.restricted };
       return { kind: 'permission_denied', canAskAgain: perm.canAskAgain, message: perm.canAskAgain ? CAPTURE_MESSAGES.denied : CAPTURE_MESSAGES.deniedSettings };
     }
+    // learn the server clock BEFORE the camera opens when we do not have a fresh one
+    if (clock.serverOffsetMs() === null) await sync().catch(() => {});
     const openedAtMs = clock.now(); // immediately around the camera: a permission dialog is not part of the session
+    const openedMono = clock.mono?.();
     const result = await port.launchCamera();
     const returnedAtMs = clock.now();
-    return fromResult(result, 'camera', false, (exif) => cameraCapture(exif, { openedAtMs, returnedAtMs }, clock));
+    const returnedMono = clock.mono?.();
+    if (result.canceled) return { kind: 'cancelled' };
+    // the device clock changed while the camera was open: the opening time and any offset no longer describe the same clock
+    if (openedMono !== undefined && returnedMono !== undefined && Math.abs(returnedAtMs - openedAtMs - (returnedMono - openedMono)) > SESSION_MAX_DRIFT_MS) {
+      return err(CAPTURE_MESSAGES.clockUnknown);
+    }
+    // a long camera session, or a device clock changed meanwhile, makes the offset stale: ask again, and never guess
+    if (clock.serverOffsetMs() === null) await sync().catch(() => {});
+    const offsetMs = clock.serverOffsetMs();
+    if (offsetMs === null) return err(CAPTURE_MESSAGES.clockUnknown);
+    return fromResult(result, 'camera', false, (exif) => cameraCapture(exif, { openedAtMs, returnedAtMs }, clock, offsetMs));
   } catch {
     return err(CAPTURE_MESSAGES.failed);
   }

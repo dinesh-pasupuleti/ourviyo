@@ -1,6 +1,6 @@
 import { usePreventRemove, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { BackButton } from '@/components/ui/back-button';
@@ -18,7 +18,7 @@ import { captureParams, chooseFromLibrary, recoverPendingPhoto, takePhoto, track
 import { expoPickerPort } from '../capture-expo.ts';
 import { confirmAction } from '../../circles/confirmations.ts';
 import { buildDestinationRows, captureSelection, needsReplaceConfirmation, nextOptionBoundary, overdueBoundary, pruneSelection, replaceConfirmation, type DestinationRow, type Selection } from '../destinations.ts';
-import { useMyCircles, useMyContributions, useSectionClock, useSubmissionOptions, useTodaySections, useViewerTimeZone } from '../hooks.ts';
+import { syncServerClock, useMyCircles, useMyContributions, useSectionClock, useSubmissionOptions, useTodaySections, useViewerTimeZone } from '../hooks.ts';
 import { CAPTION_MAX_CHARS, captionError, captionLength, normalizeCaption } from '../lean-profile.ts';
 import type { ProcessedPhoto } from '../processing.ts';
 import { processPickedPhoto } from '../processing-expo.ts';
@@ -113,7 +113,7 @@ export function AddPhotoScreen() {
       if (busy) return;
       setBusy(true);
       try {
-        handlePick(source === 'camera' ? await takePhoto(expoPickerPort) : await chooseFromLibrary(expoPickerPort));
+        handlePick(source === 'camera' ? await takePhoto(expoPickerPort, undefined, syncServerClock) : await chooseFromLibrary(expoPickerPort));
       } finally {
         setBusy(false);
       }
@@ -353,6 +353,11 @@ function ProgressStep({ sent, onDone, onStartOver, onCamera }: { sent: ReadonlyM
   const { send } = usePhotos();
   const mine = useMyContributions();
   const state = send.state;
+  // VoiceOver ignores live regions: say the final outcome once when the send settles
+  const announcement = state && isSettled(state) ? summarize(state).text : null;
+  useEffect(() => {
+    if (announcement && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(announcement);
+  }, [announcement]);
   if (!state) return <Loading label="Preparing" />;
   const settled = isSettled(state);
   const summary = summarize(state);

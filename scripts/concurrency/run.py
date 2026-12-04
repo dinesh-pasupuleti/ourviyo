@@ -556,6 +556,23 @@ def s_two_candidate_calls():
     return not bad_results(res) and all(x.isdigit() for x in res), f"as_of end-20min of {end}: counts={res}"
 
 
+def s_claim_race():
+    """Two sessions claim section reminders at once: exactly one of them gets the due reminder (never a duplicate); a later claim, and a
+    claim after removing a contribution, never returns it again. Guard: refuses to run if any NON-synthetic reminder would be claimable
+    (claiming marks rows; the owner's rows must never be touched)."""
+    circle, end, due = _candidate_setup()
+    synthetic = f"'{uid(1)}'::uuid"
+    foreign = must(f"select count(*) as n from private.capture_reminder_candidates({due}) c where c.user_id <> {synthetic}")[0]["n"]
+    if foreign != 0:
+        return False, f"guard: {foreign} non-synthetic reminders are claimable at the as-of instant; not claiming anything"
+    expr = f"select count(*)::text from private.claim_section_reminders({due}, 100) c where c.user_id = {synthetic}"
+    res = race_raw([expr, expr])
+    again = must(f"select count(*) as n from private.claim_section_reminders({due}, 100) c where c.user_id = {synthetic}")[0]["n"]
+    rows = must(f"select count(*) as n from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = '{circle}' and r.status = 'claimed'", readonly=True)[0]["n"]
+    ok = not bad_results(res) and sorted(res) == ["0", "1"] and again == 0 and rows == 1
+    return ok, f"as_of end-20min of {end}: claims={res} later_claim={again} claimed_rows={rows}"
+
+
 def s_limit_vs_freeze():
     """A limit change races a request-time freeze: the change must never touch a started (frozen) date. The circle is
     made two dates behind; whichever racer wins, the new limit takes effect on the next UNFROZEN date and every frozen
@@ -817,7 +834,7 @@ SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double
                                          s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
                                          s_replace_vs_remove, s_commit_vs_boundary, s_sweeper_vs_commit, s_cross_circle_begins, s_setlimit_vs_begin,
                                          s_same_request_race, s_camera_previous_section_race, s_commit_vs_remove_member, s_commit_vs_leave, s_boundary_adjacent_begins, s_two_members_same_section,
-                                         s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls,
+                                         s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls, s_claim_race,
                                          s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue)}
 
 
