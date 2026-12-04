@@ -1,12 +1,37 @@
-# Phase 4 iPhone verification checklist (owner-run; NOT RUN yet)
+# Phase 4 iPhone verification checklist (owner-run; updated for STRICT TIME SECTIONS; NOT RUN yet under the new policy)
+
+**Your earlier iPhone pass was under the old flexible policy and does not verify sections.** Do section S below first, then the rest. Times below assume the default 4-photo limit: sections 06:00-10:30, 10:30-15:00, 15:00-19:30, 19:30-midnight in your own time zone. Between midnight and 06:00 nothing can be submitted. Tip: to test 1 and 6, set a circle's daily photo limit to 1 or 6; it applies from the next circle day.
 
 Use `npx expo start` and Expo Go on the physical iPhone with **two accounts** where noted (a second phone, or sign out and in). Use only photos you are happy to share inside test circles. Record Pass/Fail and a short note per row; screenshots for failures. **Android is not covered here (deferred pre-beta gate).** Run the two owner scripts first (section 0), because the app depends on them being green.
 
 ## 0. Before you start (owner-run scripts, computer)
-0. **Diagnostic first (no key, creates nothing):** `node scripts/integration/db-preflight.mjs` must end with `RESULT: PASS`.
+0. **Diagnostic first (no key, creates nothing); the scripts were rewritten for sections and pick time zones at run time, so run them whenever the printed margin allows:** `node scripts/integration/db-preflight.mjs` must end with `RESULT: PASS`.
 1. `node --env-file=.env.local scripts/integration/storage-probe.mjs` (expect `UPLOAD-UNDER-INSERT-ONLY: WORKS`, 0 failed; the preflight must print "database verification query works").
 2. `node --env-file=.env.local scripts/integration/photos-e2e.mjs` (about 12 to 20 minutes; expect `PHOTOS-E2E: n passed, 0 failed`; SKIP lines are explained, not failures). It must include the account-deletion physical-removal checks.
 3. `node scripts/ops/usage-report.mjs` (no key; baseline for storage numbers).
+
+## S. Strict time sections (new)
+| # | Case | Expected |
+|---|---|---|
+| S.1 | Open the app during a section | Today shows every section with its window; the current one says **Add moment** with time remaining; earlier unsent ones say **Missed**, later ones **Upcoming**; progress such as "0 of 4 moments shared"; each state has an icon and words |
+| S.2 | Dark mode and Large Text; VoiceOver | All states readable and spoken; nothing clipped |
+| S.3 | Type a caption in **dark mode** | Typed text, placeholder, cursor and selection are clearly visible; switch the system appearance while the screen is open |
+| S.4 | Share a photo in the active section | Row shows **Uploading**, then **Shared** only after confirmation; progress becomes 1 of 4; the section offers no second Add moment |
+| S.5 | Try to send a second photo in the same section | Refused with a plain explanation; Replace offered only where allowed, with a confirmation naming the circle |
+| S.6 | Library photo taken in the current section | Accepted |
+| S.7 | Library photo taken **earlier today in a previous section**, and one from yesterday | Rejected with an explanation that it was taken before the current moment began, and the camera offered; nothing sent |
+| S.8 | Screenshot / no capture time | Rejected (capture time missing), camera offered |
+| S.9 | Remove your photo while its section is open, then add another | Removal works; a new photo can be added in the same section |
+| S.10 | Replace a photo in the open section | Old photo stays until the new one is confirmed |
+| S.11 | **Wait for the section to end** with the app open (or just before a boundary) | The screen updates by itself at the boundary (no restart): old section becomes Missed or Shared, the next becomes Active |
+| S.12 | Be mid-way through preview or destinations when the section ends | You are told that moment closed and when the next opens; your choice is cleared; **no success is shown** |
+| S.13 | Send just before a boundary with airplane mode, then restore after it | Failed with the "moment closed" explanation; nothing shared; never a false success |
+| S.14 | Background the app across a boundary and return | The state is correct on return |
+| S.15 | After a section ended, open My photos | No Replace or Remove for it ("This moment has ended; you can still delete it permanently"); permanent delete works, with the warning that it does not reopen the moment; Today still shows it as not reusable |
+| S.16 | Two circles with different time zones or limits | Each circle shows its own sections; one photo may be eligible for one and not the other, with the reason |
+| S.17 | Between midnight and 06:00 (if you can) | "Moments open at 6:00 AM"; nothing can be sent |
+| S.18 | Take a camera photo just before a boundary and send just after | The app asks you to choose again; sending counts for the NEW section (the server times it). **Tell me if you want this blocked instead** |
+| S.19 | Change the phone's clock by hand a few minutes ahead | Countdown may be off, but the server still decides; no success appears for a closed section (report what you see) |
 
 ## 1. Home, entry and states
 | # | Case | Expected |
@@ -22,8 +47,8 @@ Use `npx expo start` and Expo Go on the physical iPhone with **two accounts** wh
 | 2.2 | Deny camera, then try again | Calm explanation and an **Open Settings** button; turning camera on in Settings then works |
 | 2.3 | Choose from library (no permission prompt appears) | System picker, one photo only, no multi-select |
 | 2.4 | Cancel from the camera and from the picker | Returns cleanly, nothing sent |
-| 2.5 | Library photo taken **today** | Accepted at the destination step (exact capture time available) |
-| 2.6 | Library photo taken **yesterday or earlier** | Rejected with an explanation and an offer to use the camera; no photo is sent anywhere |
+| 2.5 | Library photo taken **in the current section** | Accepted at the destination step (exact capture time available) |
+| 2.6 | Library photo taken in an **earlier section or on an earlier day** | Rejected with an explanation and an offer to use the camera; no photo is sent anywhere |
 | 2.7 | A screenshot or edited photo with no capture time | Rejected as having no usable capture time; camera offered |
 | 2.8 | Photo taken a few minutes before midnight | Behaves per the circle's day window (record what you see) |
 

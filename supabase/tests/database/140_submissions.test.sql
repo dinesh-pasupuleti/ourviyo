@@ -190,7 +190,7 @@ update public.member_day_windows set active_opens_at = null where story_id in (s
 select matches(pg_temp.zp_as(4, format($$select (select post_id || '|' || status from public.begin_submission(%L::uuid, %L::uuid))$$, (select v from zp_ids where k = 'real'), pg_temp.zp_req(900))),
                '^[0-9a-f-]{36}\|pending$', '49 the public RPC begins a submission for the creator''s open window with the real clock');
 select is(pg_temp.zp_as(4, $$select (select count(*) from public.get_submission_options() where used = 1 and remaining = 3 and has_window and photo_limit = 4)::text$$), '1', '50 get_submission_options reports the deadline window, used 1 and remaining 3');
-select is(has_function_privilege('anon', 'public.begin_submission(uuid,uuid,uuid,text,text,integer)', 'execute')::text || ':'
+select is(has_function_privilege('anon', 'public.begin_submission(uuid,uuid,uuid,text,text,integer,smallint,date)', 'execute')::text || ':'
           || (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
                where n.nspname = 'public' and c.relname in ('daily_posts', 'daily_contributions')
                  and (not c.relrowsecurity or has_table_privilege('anon', c.oid, 'select, insert, update, delete')

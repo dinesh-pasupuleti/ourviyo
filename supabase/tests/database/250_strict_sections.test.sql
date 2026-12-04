@@ -666,7 +666,7 @@ select is((select string_agg(r || ':' || (select count(*) from unnest(array[
               'private.section_bounds(timestamptz,timestamptz,integer)', 'private.section_effective(timestamptz,timestamptz,timestamptz,integer)', 'private.in_quiet_hours(time,time,text,timestamptz)',
               'private.insert_section_reminders(uuid,uuid,timestamptz)', 'private.get_today_sections_core(uuid,timestamptz)', 'private.get_submission_options_core(uuid,timestamptz)',
               'private.list_my_contributions_core(uuid,timestamptz,date,integer,timestamptz,uuid)', 'private.capture_reminder_candidates(timestamptz)', 'private.backfill_strict_windows(timestamptz)',
-              'private.freeze_date(uuid,date,timestamptz)', 'private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid,text,text,integer)', 'private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,text)',
+              'private.freeze_date(uuid,date,timestamptz)', 'private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid,text,text,integer,smallint,date)', 'private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,text)',
               'private.delete_post_core(uuid,timestamptz,uuid,boolean)']) f where has_function_privilege(r, f::regprocedure, 'execute'))::text, ',' order by r)
              from unnest(array['anon', 'authenticated', 'service_role']) r),
           'anon:0,authenticated:8,service_role:0', '110 authenticated executes the eight client-facing functions; anon and service_role none; nobody can execute the cores, the arithmetic helpers, the backfill or the reminder candidates');

@@ -37,12 +37,12 @@ insert into zz_allowed_execute values ('private.api_set_photo_limit(uuid,smallin
 insert into zz_allowed_execute values ('private.api_cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
 
 -- Migration 5 (submissions)
-insert into zz_allowed_execute values ('public.begin_submission(uuid,uuid,uuid,text,text,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.begin_submission(uuid,uuid,uuid,text,text,integer,smallint,date)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.commit_submission(uuid,integer,integer,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.remove_submission(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.delete_contribution(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_submission_options()'::regprocedure, 'authenticated');
-insert into zz_allowed_execute values ('private.api_begin_submission(uuid,uuid,uuid,text,text,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_begin_submission(uuid,uuid,uuid,text,text,integer,smallint,date)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_commit_submission(uuid,integer,integer,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_remove_submission(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_delete_contribution(uuid)'::regprocedure, 'authenticated');
@@ -83,6 +83,8 @@ insert into zz_allowed_execute values ('private.api_list_my_contributions(date,i
 -- Migration 19 (strict sections): get_today_sections; the options, state and list RPCs keep their signatures
 insert into zz_allowed_execute values ('public.get_today_sections()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_today_sections()'::regprocedure, 'authenticated');
+
+-- Migration 20 (section expectation): begin signatures replaced above (two optional parameters); the read RPCs keep their names and arguments
 
 -- Migration 7 (deletion_and_jobs)
 insert into zz_allowed_execute values ('public.delete_circle(uuid,text)'::regprocedure, 'authenticated');

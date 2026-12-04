@@ -238,13 +238,13 @@ select is((select count(*) from pg_proc p where p.pronamespace in ('public'::reg
 select is(to_regprocedure('public.begin_submission(uuid,uuid,uuid)')::text || to_regprocedure('public.commit_submission(uuid,integer,integer,timestamptz,text)')::text
           || to_regprocedure('private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid)')::text || to_regprocedure('private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,timestamptz,text)')::text, null, '51 the old signatures no longer exist');
 select is((select string_agg(r || ':' || (select count(*) from unnest(array[
-              'public.begin_submission(uuid,uuid,uuid,text,text,integer)', 'public.commit_submission(uuid,integer,integer,text)', 'public.get_submission_state(uuid)', 'public.list_my_contributions(date,integer,timestamptz,uuid)',
-              'private.api_begin_submission(uuid,uuid,uuid,text,text,integer)', 'private.api_commit_submission(uuid,integer,integer,text)', 'private.api_get_submission_state(uuid)', 'private.api_list_my_contributions(date,integer,timestamptz,uuid)',
-              'private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid,text,text,integer)', 'private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,text)', 'private.list_my_contributions_core(uuid,timestamptz,date,integer,timestamptz,uuid)'
+              'public.begin_submission(uuid,uuid,uuid,text,text,integer,smallint,date)', 'public.commit_submission(uuid,integer,integer,text)', 'public.get_submission_state(uuid)', 'public.list_my_contributions(date,integer,timestamptz,uuid)',
+              'private.api_begin_submission(uuid,uuid,uuid,text,text,integer,smallint,date)', 'private.api_commit_submission(uuid,integer,integer,text)', 'private.api_get_submission_state(uuid)', 'private.api_list_my_contributions(date,integer,timestamptz,uuid)',
+              'private.begin_submission_core(uuid,timestamptz,uuid,uuid,uuid,text,text,integer,smallint,date)', 'private.commit_submission_core(uuid,timestamptz,uuid,integer,integer,text)', 'private.list_my_contributions_core(uuid,timestamptz,date,integer,timestamptz,uuid)'
             ]) f where has_function_privilege(r, f::regprocedure, 'execute'))::text, ',' order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
           'anon:0,authenticated:8,service_role:0', '52 authenticated executes the eight public and api functions; anon, service_role and everyone for the cores: none');
 select is((select string_agg(p.proname || ':' || p.prosecdef::text, ',' order by p.proname) from pg_proc p where p.oid in (
-            'public.begin_submission(uuid,uuid,uuid,text,text,integer)'::regprocedure, 'public.commit_submission(uuid,integer,integer,text)'::regprocedure,
+            'public.begin_submission(uuid,uuid,uuid,text,text,integer,smallint,date)'::regprocedure, 'public.commit_submission(uuid,integer,integer,text)'::regprocedure,
             'public.get_submission_state(uuid)'::regprocedure, 'public.list_my_contributions(date,integer,timestamptz,uuid)'::regprocedure)),
           'begin_submission:false,commit_submission:false,get_submission_state:false,list_my_contributions:false', '53 the public functions are security invoker');
 
