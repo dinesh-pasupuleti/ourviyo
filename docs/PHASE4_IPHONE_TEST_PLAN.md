@@ -1,4 +1,6 @@
-# Phase 4 iPhone verification checklist (owner-run; updated for STRICT TIME SECTIONS; NOT RUN yet under the new policy)
+# Phase 4 iPhone verification checklist (owner-run; updated for STRICT TIME SECTIONS and camera capture rules; NOT RUN yet under the new policy)
+
+**First run `git pull`** (the current backend requires the app build that sends camera capture times).
 
 **Your earlier iPhone pass was under the old flexible policy and does not verify sections.** Do section S below first, then the rest. Times below assume the default 4-photo limit: sections 06:00-10:30, 10:30-15:00, 15:00-19:30, 19:30-midnight in your own time zone. Between midnight and 06:00 nothing can be submitted. Tip: to test 1 and 6, set a circle's daily photo limit to 1 or 6; it applies from the next circle day.
 
@@ -30,7 +32,9 @@ Use `npx expo start` and Expo Go on the physical iPhone with **two accounts** wh
 | S.15 | After a section ended, open My photos | No Replace or Remove for it ("This moment has ended; you can still delete it permanently"); permanent delete works, with the warning that it does not reopen the moment; Today still shows it as not reusable |
 | S.16 | Two circles with different time zones or limits | Each circle shows its own sections; one photo may be eligible for one and not the other, with the reason |
 | S.17 | Between midnight and 06:00 (if you can) | "Moments open at 6:00 AM"; nothing can be sent |
-| S.18 | Take a camera photo just before a boundary, choose circles and send just after | If you chose the circle before the boundary and send after it: refused as "that moment has ended" with "Add a new photo". If you choose again after the boundary, it counts for the NEW section (the server times camera photos at send). **Tell me if you want camera photos taken in an earlier moment refused outright** |
+| S.18 | Take a camera photo just before a boundary, then choose circles or send after it | **Refused**: "This moment belongs to a section that has ended. Take a new photo to share in your current section." It never counts for the new section. Taking a new photo works |
+| S.18b | Open the camera just before a boundary and press the shutter just after it | If the photo carries its own capture time it counts for the new section; if not, it is refused (the camera-open time is used) and you can retake |
+| S.18c | Airplane mode, then Take a photo (or change the phone clock while the camera is open) | "We couldn't check the time with Ourviyo..." and no photo is accepted; retaking online works |
 | S.19 | Change the phone's clock by hand 20 minutes ahead or behind, then reopen the screen | Moment states, countdown and Add moment still follow the server's time; no success appears for a closed section |
 | S.20 | Leave the Today screen open for a long time, or open another screen on top | The state updates at boundaries; no constant reloading or battery drain |
 

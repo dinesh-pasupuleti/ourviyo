@@ -167,3 +167,6 @@ It reads only `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` fro
 **Commands (after the migration is deployed):** `node --env-file=.env.local scripts/integration/storage-probe.mjs`, `node --env-file=.env.local scripts/integration/photos-e2e.mjs`, `python3 -I scripts/concurrency/run.py`.
 
 **Not covered by these runs:** legacy windows, zone-less camera times (accepted by the migration's shared parser; the app sends offset 0), the exact +2 minute edge, and how a device obtains the capture time (unit tests and the iPhone checklist).
+
+### Camera capture rule: verification status (2026-12-04)
+Migration 21 deployed to `ourviyo-dev`. Live database regression **1182/1182** (1153 combined + 29 standalone); concurrency runner against the final backend **32/32**, including a previous-section camera capture racing a valid one, and two concurrent reminder claims (exactly one claim, never a second). Mobile unit tests **275/275**; typecheck, lint and both bundles pass. Independent follow-up review: no critical or high findings. **NOT run yet: the updated owner-run Storage probe and photos end-to-end suites, and all physical iPhone testing.**
