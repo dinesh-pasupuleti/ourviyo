@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildDestinationRows, nextOptionBoundary, selectionKey, SKEW_RECHECK_MS, staleSelections, summarizeToday } from '../src/features/photos/destinations.ts';
+import { buildDestinationRows, captureSelection, nextOptionBoundary, overdueBoundary, pruneSelection, summarizeToday } from '../src/features/photos/destinations.ts';
 import { explainForSection } from '../src/features/photos/eligibility.ts';
 import { activeSection, buildCircleDay, buildDays, displayState, momentActions, momentLabel, MOMENT_ENDED_TEXT, nextRefreshAt, parseSectionRows, remainingText, sectionClosedText, type SectionRow, type ServerSectionState } from '../src/features/photos/sections.ts';
 import type { Contribution, SubmissionOption } from '../src/features/photos/types.ts';
@@ -86,7 +86,10 @@ test('between sections after a used one: next opening; used/pending/missed state
   const rows = rowsFor(OPEN, CLOSE, 4, { 1: { state: 'used', postId: 'p', postStatus: 'ready' }, 2: { state: 'open', postId: 'q', postStatus: 'pending' } });
   const d = day(rows, at('2026-12-01T11:00:00Z'));
   assert.deepEqual(d.rows.map((r) => r.state), ['shared', 'uploading', 'upcoming', 'upcoming']);
-  assert.equal(d.headline, 'Your photo is being sent');
+  assert.equal(d.headline, 'A photo is waiting to finish');
+  assert.equal(d.rows[1].label, 'Waiting to finish');
+  assert.match(d.rows[1].detail ?? '', /A photo is waiting to finish\. .*expires after about 30 minutes, and by 3:00 PM at the latest/);
+  assert.ok(!/being sent/.test(`${d.headline} ${d.rows[1].label} ${d.rows[1].detail}`));
   assert.equal(d.rows[1].canAdd, false);
   assert.equal(d.progress, '1 of 4 moments shared');
   // a pending post that outlived its section is never shown as shared
@@ -173,7 +176,7 @@ test('picker: used section offers replace only when the server allows it; pendin
     assert.match(r.disabledReason ?? '', /already shared your photo for this moment/);
   }
   const pending = row(used, camera, undefined, [], { sections: [{ circleId: 'a', localDate: '2026-12-01', section: 2, sectionCount: 4, startsAtMs: SS, endsAtMs: SE, state: 'open', postId: 'p', postStatus: 'pending' }], quietCircles: new Set() });
-  assert.match(pending.disabledReason ?? '', /already being sent/);
+  assert.match(pending.disabledReason ?? '', /waiting to finish.*by 3:00 PM at the latest/);
 });
 
 test('picker: no active section, quiet period, last section over, and a boundary crossed while on screen', () => {
@@ -212,18 +215,26 @@ test('a gallery photo must also fit the active section when replacing', () => {
   assert.match(r.disabledReason ?? '', /before the current moment began/);
 });
 
-test('a selection is dropped when its moment changes or ends, and never carries into a new one', () => {
+test('the selection captures section and date, and is pruned when its moment changes or ends', () => {
   const o = opt();
-  const chosen = new Map([['a', selectionKey(o)]]);
-  assert.deepEqual(staleSelections(chosen, [o], SE - 1), []);
-  assert.deepEqual(staleSelections(chosen, [o], SE), ['a']);
-  assert.deepEqual(staleSelections(chosen, [opt({ currentSection: 3, sectionStartsAtMs: SE, sectionEndsAtMs: SE + H })], SE + 1), ['a']);
-  assert.deepEqual(staleSelections(chosen, [], SE - 1), ['a']);
+  const sel = captureSelection(o);
+  assert.deepEqual(sel.expected, { section: 2, date: '2026-12-01' });
+  assert.equal(sel.endsAtMs, SE);
+  assert.equal(captureSelection(opt({ sectionCount: null, currentSection: null })).expected, null); // legacy sends nothing
+  const chosen = new Map([['a', sel]]);
+  assert.equal(pruneSelection(chosen, [o], SE - 1).kept, chosen);
+  assert.deepEqual(pruneSelection(chosen, [o], SE).dropped, ['a']);
+  const moved = pruneSelection(chosen, [opt({ currentSection: 3, sectionStartsAtMs: SE, sectionEndsAtMs: SE + H })], SE + 1);
+  assert.deepEqual(moved.dropped, ['a']);
+  assert.equal(moved.kept.size, 0);
+  assert.equal(pruneSelection(moved.kept, [], SE).dropped.length, 0); // already cleared: nothing lingers
+  assert.deepEqual(pruneSelection(chosen, [], SE - 1).dropped, ['a']);
 });
 
-test('next option boundary, with a short re-check when the server and device clocks disagree', () => {
+test('option boundaries are device instants; an ended section still reported as current is identified', () => {
   assert.equal(nextOptionBoundary([opt()], SE - H), SE);
-  assert.equal(nextOptionBoundary([opt()], SE + 5), SE + 5 + SKEW_RECHECK_MS);
+  assert.equal(overdueBoundary([opt()], SE - 1), null);
+  assert.equal(overdueBoundary([opt()], SE + 5), SE);
   assert.equal(nextOptionBoundary([], 0), null);
   assert.deepEqual(summarizeToday([opt()], 0), { kind: 'none' }); // strict circles are not in the legacy summary
 });
@@ -246,10 +257,17 @@ test('My photos: moment labels and truthful actions', () => {
   assert.match(momentActions(mine({ section: null, canReplace: false, canRemove: false }), [], 0).explanation ?? '', /delete it permanently/);
 });
 
-test('get_today_sections rows are validated at the boundary', () => {
-  const good = { circle_id: 'c', local_date: '2026-12-01', section: 2, section_count: 4, starts_at: '2026-12-01T10:30:00+00:00', ends_at: '2026-12-01T15:00:00+00:00', state: 'open', post_id: null, post_status: null };
-  const [r] = parseSectionRows([good]);
-  assert.deepEqual(r, { circleId: 'c', localDate: '2026-12-01', section: 2, sectionCount: 4, startsAtMs: SS, endsAtMs: SE, state: 'open', postId: null, postStatus: null });
-  const bad = [null, 'x', { ...good, state: 'weird' }, { ...good, ends_at: good.starts_at }, { ...good, starts_at: 'nope' }, { ...good, section: 5 }, { ...good, section: 0 }, { ...good, circle_id: '' }];
-  assert.deepEqual(parseSectionRows(bad), []);
+test('get_today_sections rows are validated at the boundary and carry the server clock anchor', () => {
+  const good = { circle_id: 'c', local_date: '2026-12-01', section: 2, section_count: 4, starts_at: '2026-12-01T10:30:00+00:00', ends_at: '2026-12-01T15:00:00+00:00', state: 'open', post_id: null, post_status: null, server_now: '2026-12-01T11:00:00+00:00' };
+  const [r] = parseSectionRows([good], 123);
+  assert.deepEqual(r, { circleId: 'c', localDate: '2026-12-01', section: 2, sectionCount: 4, startsAtMs: SS, endsAtMs: SE, state: 'open', postId: null, postStatus: null, serverNowMs: at('2026-12-01T11:00:00Z'), fetchedAtMs: 123 });
+  const bad = [null, 'x', { ...good, state: 'weird' }, { ...good, ends_at: good.starts_at }, { ...good, starts_at: 'nope' }, { ...good, section: 5 }, { ...good, section: 0 }, { ...good, section: 1.5 }, { ...good, section_count: 5 }, { ...good, section_count: 2 }, { ...good, circle_id: '' }];
+  assert.deepEqual(parseSectionRows(bad, 0), []);
+});
+
+test('contradictory rows are dropped safely: duplicates, mixed counts, more than one date per circle', () => {
+  const row = (section: number, over: Record<string, unknown> = {}) => ({ circle_id: 'c', local_date: '2026-12-01', section, section_count: 4, starts_at: '2026-12-01T10:30:00Z', ends_at: '2026-12-01T15:00:00Z', state: 'upcoming', ...over });
+  const out = parseSectionRows([row(1), row(1), row(2, { section_count: 6 }), row(3), row(4, { local_date: '2026-11-30' }), row(2, { circle_id: 'd' })], 0);
+  assert.deepEqual(out.map((r) => `${r.circleId}${r.section}`), ['c1', 'c3', 'd2']);
+  assert.deepEqual(parseSectionRows([row(1, { local_date: '2026-11-30' }), row(2)], 0).map((r) => r.localDate), ['2026-12-01']);
 });

@@ -415,6 +415,8 @@ async function begin(u, circle, o = {}) {
   if (o.source !== undefined) args.p_capture_source = o.source;
   if (o.local !== undefined) args.p_captured_local = o.local;
   if (o.offset !== undefined) args.p_captured_offset_minutes = o.offset;
+  if (o.expectSection !== undefined) args.p_expected_section = o.expectSection;
+  if (o.expectDate !== undefined) args.p_expected_date = o.expectDate;
   const r = await u.client.rpc('begin_submission', args);
   const row = r.data?.[0];
   let post = null;
@@ -571,8 +573,23 @@ try {
     const ts0 = await todaySections(A, cA);
     check('get_today_sections: four sections numbered 1-4; earlier ones missed, the current one open, later ones upcoming; the next opening is the end of the current section', ts0.length === N_SECTIONS && ts0.every((r) => r.section_count === N_SECTIONS && r.state === (r.section < k ? 'missed' : r.section === k ? 'open' : 'upcoming')) && (k === N_SECTIONS ? after?.next_section_starts_at === null : Math.abs(Date.parse(after?.next_section_starts_at) - secEnd) <= 2000), ts0.map((r) => `${r.section}:${r.state}`).join(' '));
 
+    // expected section and date (migration 20): reject-only; a mismatch creates nothing, a match behaves normally
+    const today = (await opts(A, cA))?.local_date;
+    const shiftDay = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+    for (const [label, o3, re] of [
+      ['another section than the active one', { expectSection: (k % N_SECTIONS) + 1, expectDate: today }, /section_changed/],
+      ['yesterday as the expected story date', { expectSection: k, expectDate: shiftDay(today, -1) }, /section_changed/],
+      ['an expected section outside 1..6', { expectSection: 7, expectDate: today }, /invalid_request/],
+    ]) {
+      const b = await begin(A, cA, o3);
+      const msg = `${b.r.error?.message ?? ''} ${b.r.error?.details ?? ''}`;
+      check(`rejected expectation: ${label}; nothing created`, !b.post && re.test(msg) && (await stateOf(A, b.request)).length === 0, `post=${!!b.post} err=${clean(err(b.r))}`);
+    }
+    const serverRows = await todaySections(A, cA);
+    check('get_today_sections and get_submission_options report the server clock', serverRows.every((r) => Number.isFinite(Date.parse(r.server_now))) && Number.isFinite(Date.parse((await opts(A, cA))?.server_now)));
+
     // accepted cases: ONE live contribution per section, so each case replaces the previous one (privacy delete frees the open section)
-    const cam = await begin(A, cA);
+    const cam = await begin(A, cA, { expectSection: k, expectDate: today });
     check('camera capture is accepted (server clock) and is pending', !!cam.post && cam.post.status === 'pending', clean(err(cam.r)));
     const stCam = (await stateOf(A, cam.request))[0];
     check('the pending post belongs to the active section and expires no later than the section end', cam.post && stCam?.section === k && Math.abs(Date.parse(stCam.section_ends_at) - secEnd) <= 2000 && cam.post.expires <= secEnd + 1500 && cam.post.expires > Date.now(), `section=${stCam?.section} expires-end=${cam.post ? Math.round((cam.post.expires - secEnd) / 1000) : '?'} s`);

@@ -1,4 +1,5 @@
 import { timeOfDay } from './eligibility.ts';
+import { deviceInstant, serverNow, type ClockAnchor } from './server-clock.ts';
 
 /**
  * View model for strict time sections (docs/PHASE4_PLAN.md 0.8). Pure: server rows (get_today_sections) plus the device
@@ -17,7 +18,7 @@ export type SectionRow = {
   state: ServerSectionState;
   postId: string | null;
   postStatus: string | null;
-};
+} & ClockAnchor;
 
 const SECTION_STATES: readonly string[] = ['upcoming', 'open', 'used', 'missed', 'unavailable'];
 const isSectionState = (v: unknown): v is ServerSectionState => typeof v === 'string' && SECTION_STATES.includes(v);
@@ -27,9 +28,15 @@ const instant = (v: unknown): number | null => {
 };
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
-/** Validates get_today_sections rows at the boundary; anything malformed is dropped rather than guessed. */
-export function parseSectionRows(data: readonly unknown[]): SectionRow[] {
-  const out: SectionRow[] = [];
+const SECTION_COUNTS: readonly number[] = [1, 4, 6];
+
+/**
+ * Validates get_today_sections rows at the boundary; anything malformed or contradictory is dropped rather than guessed:
+ * the count must be 1, 4 or 6 and the section within it, a section appears once per circle and date, and a circle has one
+ * date (the latest wins) with one count. `fetchedAtMs` is the device time the answer arrived (anchors server_now).
+ */
+export function parseSectionRows(data: readonly unknown[], fetchedAtMs: number): SectionRow[] {
+  const rows: SectionRow[] = [];
   for (const r of data) {
     if (typeof r !== 'object' || r === null) continue;
     const field = (k: string): unknown => Reflect.get(r, k);
@@ -40,11 +47,24 @@ export function parseSectionRows(data: readonly unknown[]): SectionRow[] {
     const start = instant(field('starts_at'));
     const end = instant(field('ends_at'));
     const state = field('state');
-    if (!circleId || !localDate || typeof section !== 'number' || typeof count !== 'number' || !(section >= 1) || !(count >= section)) continue;
+    if (!circleId || !localDate || typeof section !== 'number' || typeof count !== 'number') continue;
+    if (!SECTION_COUNTS.includes(count) || !Number.isInteger(section) || section < 1 || section > count) continue;
     if (start === null || end === null || end <= start || !isSectionState(state)) continue;
-    out.push({ circleId, localDate, section, sectionCount: count, startsAtMs: start, endsAtMs: end, state, postId: text(field('post_id')), postStatus: text(field('post_status')) });
+    rows.push({ circleId, localDate, section, sectionCount: count, startsAtMs: start, endsAtMs: end, state, postId: text(field('post_id')), postStatus: text(field('post_status')), serverNowMs: instant(field('server_now')), fetchedAtMs });
   }
-  return out;
+  const dates = new Map<string, string>();
+  for (const r of rows) if (r.localDate > (dates.get(r.circleId) ?? '')) dates.set(r.circleId, r.localDate);
+  const counts = new Map<string, number>();
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    if (r.localDate !== dates.get(r.circleId)) return false;
+    const count = counts.get(r.circleId) ?? r.sectionCount;
+    counts.set(r.circleId, count);
+    const id = `${r.circleId}:${r.section}`;
+    if (r.sectionCount !== count || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 export type DisplayState = 'upcoming' | 'active' | 'uploading' | 'shared' | 'missed' | 'unavailable';
@@ -59,6 +79,8 @@ export type SectionView = {
   state: DisplayState;
   /** Plain-language state, always shown next to the icon (never colour alone). */
   label: string;
+  /** Extra explanation (a photo waiting to finish), or null. */
+  detail: string | null;
   postId: string | null;
   /** True only for the active, unused section. */
   canAdd: boolean;
@@ -82,13 +104,15 @@ export type CircleDay = {
   /** "2 of 4 moments shared". */
   progress: string;
   shared: number;
-  /** One calm line summarising the state. */
+  /** One calm line summarising the state, without any countdown. */
   headline: string;
-  /** Earliest future boundary (a start or an end), so the screen can update itself; null when none is left. */
+  /** DEVICE time of the earliest future boundary (a start or an end), for timers; null when none is left. */
   refreshAtMs: number | null;
 };
 
-export function displayState(row: SectionRow, nowMs: number): DisplayState {
+/** `deviceNowMs` is the device time; each row is judged against the server clock derived from it. */
+export function displayState(row: SectionRow, deviceNowMs: number): DisplayState {
+  const nowMs = serverNow(row, deviceNowMs);
   if (row.postStatus === 'ready' || row.state === 'used') return 'shared';
   if (row.state === 'unavailable') return 'unavailable';
   if (row.state === 'missed' || nowMs >= row.endsAtMs) return 'missed';
@@ -110,13 +134,19 @@ export function remainingText(ms: number): string {
 const LABEL: Record<DisplayState, string> = {
   upcoming: 'Upcoming',
   active: 'Open now',
-  uploading: 'Sending your photo',
+  uploading: 'Waiting to finish',
   shared: 'Shared',
   missed: 'Missed',
   unavailable: 'Not available today',
 };
 
 const clock = (ms: number, tz: string): string => timeOfDay(ms, tz) ?? '';
+
+/** A pending photo: never claims it is being sent (the sender may have left). The server does not report its exact expiry. */
+export function waitingText(sectionEndsAtMs: number, tz: string): string {
+  const end = clock(sectionEndsAtMs, tz);
+  return `A photo is waiting to finish. If it doesn't, it expires after about 30 minutes${end ? `, and by ${end} at the latest` : ''}.`;
+}
 
 function view(row: SectionRow, nowMs: number, tz: string): SectionView {
   const state = displayState(row, nowMs);
@@ -130,16 +160,18 @@ function view(row: SectionRow, nowMs: number, tz: string): SectionView {
     window: a && b ? `${a} to ${b}` : '',
     state,
     label: LABEL[state],
+    detail: state === 'uploading' ? waitingText(row.endsAtMs, tz) : null,
     postId: row.postId,
     canAdd: state === 'active',
   };
 }
 
-export function buildCircleDay(rowsIn: readonly SectionRow[], nowMs: number, tz: string): CircleDay | null {
+export function buildCircleDay(rowsIn: readonly SectionRow[], deviceNowMs: number, tz: string): CircleDay | null {
   const rows = [...rowsIn].sort((x, y) => x.section - y.section);
   const first = rows[0];
   if (!first) return null;
-  const views = rows.map((r) => view(r, nowMs, tz));
+  const nowMs = serverNow(first, deviceNowMs); // this circle's server clock
+  const views = rows.map((r) => view(r, deviceNowMs, tz));
   const real = views.filter((v) => v.state !== 'unavailable');
   const shared = real.filter((v) => v.state === 'shared').length;
   const progress = `${shared} of ${real.length} ${real.length === 1 ? 'moment' : 'moments'} shared`;
@@ -150,7 +182,8 @@ export function buildCircleDay(rowsIn: readonly SectionRow[], nowMs: number, tz:
   const quiet = !started && next ? `Moments open at ${clock(next.startsAtMs, tz)}` : null;
   const nextOpens = next && started ? `Next moment opens at ${clock(next.startsAtMs, tz)}` : null;
   const activeRemaining = active ? remainingText(active.endsAtMs - nowMs) : null;
-  const headline = quiet ?? (active ? (active.state === 'uploading' ? 'Your photo is being sent' : `Moment ${active.section} is open: ${activeRemaining}`) : (nextOpens ?? "Today's moments have ended"));
+  // state only (no countdown): this is the line screen readers are told about when it changes
+  const headline = quiet ?? (active ? (active.state === 'uploading' ? 'A photo is waiting to finish' : `Moment ${active.section} is open`) : (nextOpens ?? "Today's moments have ended"));
   const compact = first.sectionCount >= 6;
   const isPast = (v: SectionView) => compact && v.endsAtMs <= nowMs && v.state !== 'uploading' && v.state !== 'active';
   const boundaries = rows.filter((r) => r.state !== 'unavailable').flatMap((r) => [r.startsAtMs, r.endsAtMs]).filter((t) => t > nowMs);
@@ -167,7 +200,7 @@ export function buildCircleDay(rowsIn: readonly SectionRow[], nowMs: number, tz:
     progress,
     shared,
     headline,
-    refreshAtMs: boundaries.length ? Math.min(...boundaries) : null,
+    refreshAtMs: boundaries.length ? deviceInstant(first, Math.min(...boundaries)) : null,
   };
 }
 
@@ -216,16 +249,46 @@ export function momentLabel(item: MomentItem, rows: readonly SectionRow[], tz: s
 
 export const MOMENT_ENDED_TEXT = 'This moment has ended; you can still delete it permanently.';
 export const DELETE_NOTE = 'Deleting does not reopen a moment that has ended.';
+export const DELETE_FREES_NOTE = 'This moment is still open, so deleting frees it for a new photo.';
+
+const endedNow = (item: MomentItem, rows: readonly SectionRow[], deviceNowMs: number): boolean | null => {
+  const r = item.section === null ? undefined : rowFor(item, rows);
+  return r ? serverNow(r, deviceNowMs) >= r.endsAtMs : null;
+};
 
 /**
- * What can be done with one of my photos. The server's can_replace and can_remove are the authority; the device clock can
- * only take an action AWAY once the photo's own section has ended since the list was loaded.
+ * What can be done with one of my photos. The server's can_replace and can_remove are the authority; time can only take an
+ * action AWAY once the photo's own section has ended since the list was loaded.
  */
-export function momentActions(item: MomentItem, rows: readonly SectionRow[], nowMs: number): { canReplace: boolean; canRemove: boolean; explanation: string | null } {
-  const r = item.section === null ? undefined : rowFor(item, rows);
-  const ended = r !== undefined && nowMs >= r.endsAtMs;
+export function momentActions(item: MomentItem, rows: readonly SectionRow[], deviceNowMs: number): { canReplace: boolean; canRemove: boolean; explanation: string | null } {
+  const ended = endedNow(item, rows, deviceNowMs) === true;
   const canReplace = item.canReplace && !ended;
   const canRemove = item.canRemove && !ended;
   const explanation = !canReplace && !canRemove ? (item.section === null ? 'The time to change this photo has passed; you can still delete it permanently.' : MOMENT_ENDED_TEXT) : null;
   return { canReplace, canRemove, explanation };
+}
+
+/**
+ * The extra sentence of the permanent-delete confirmation, matching the moment's state. "Frees it" follows the assumption
+ * (pending owner confirmation) that a removed or deleted photo may be replaced while its moment is still open. Empty when
+ * neither statement can be made (legacy photos, or a circle the user can no longer post to while the moment runs).
+ */
+export function deleteNote(item: MomentItem, rows: readonly SectionRow[], deviceNowMs: number): string {
+  if (item.section === null) return '';
+  const ended = endedNow(item, rows, deviceNowMs);
+  if (ended === true) return DELETE_NOTE;
+  if (item.canRemove) return DELETE_FREES_NOTE;
+  return ended === null ? DELETE_NOTE : '';
+}
+
+/** What to tell a screen reader when a circle's state line changes (never on the first look, never for countdown ticks). */
+export function boundaryAnnouncement(previous: ReadonlyMap<string, string>, days: readonly CircleDay[], names: ReadonlyMap<string, string>): string | null {
+  const changed = days.filter((d) => previous.has(d.circleId) && previous.get(d.circleId) !== d.headline).map((d) => `${names.get(d.circleId) ?? 'Circle'}: ${d.headline}`);
+  return changed.length ? changed.join('. ') : null;
+}
+
+/** "That moment has ended. The next opens at 3:00 PM." */
+export function momentEndedText(nextStartsAtMs: number | null, serverNowMs: number, tz: string): string {
+  const next = nextStartsAtMs !== null && nextStartsAtMs > serverNowMs ? clock(nextStartsAtMs, tz) : '';
+  return next ? `That moment has ended. The next opens at ${next}.` : 'That moment has ended.';
 }

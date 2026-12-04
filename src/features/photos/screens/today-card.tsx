@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
-import { useCallback } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef } from 'react';
+import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
@@ -10,10 +10,11 @@ import { Spacing } from '@/constants/theme';
 
 import { PhotoImage } from '../components/photo-image';
 import { SectionTimeline } from '../components/section-timeline';
-import { nextOptionBoundary, summarizeToday } from '../destinations.ts';
+import { nextOptionBoundary, overdueBoundary, summarizeToday } from '../destinations.ts';
 import { deadlineText, timeLeftText } from '../eligibility.ts';
 import { useMyCircles, useMyContributions, useSectionClock, useSignedUrls, useSubmissionOptions, useTodaySections, useViewerTimeZone } from '../hooks.ts';
-import { buildDays, nextRefreshAt } from '../sections.ts';
+import { boundaryAnnouncement, buildDays, nextRefreshAt } from '../sections.ts';
+import { serverNow } from '../server-clock.ts';
 
 /**
  * Today on the home screen: one section timeline per circle (strict time sections) and a short summary for any circle still
@@ -42,16 +43,28 @@ export function TodayCard() {
     void refetchOptions();
     void reload();
   }, [refetchSections, refetchOptions, reload]);
-  const clockNow = useSectionClock(boundaries.length ? Math.min(...boundaries) : null, refresh);
+  const clockNow = useSectionClock({ refreshAtMs: boundaries.length ? Math.min(...boundaries) : null, overdueBoundary: overdueBoundary(opts, fetchedAt) }, fetchedAt, refresh);
   const now = Math.max(clockNow, fetchedAt);
   const days = buildDays(rows, order, now, tz);
 
   const legacyIds = new Set(opts.filter((o) => o.sectionCount === null).map((o) => o.circleId));
   const legacy = summarizeToday(opts, now);
+  const legacyNow = serverNow(opts.find((o) => o.sectionCount === null), now);
   const legacyPhotos = mine.state.items.filter((m) => legacyIds.has(m.circleId) && opts.some((o) => o.circleId === m.circleId && o.localDate === m.localDate)).slice(0, 6);
   const shownIds = [...days.flatMap((d) => [...d.rows, ...d.past]).filter((v) => v.state === 'shared' && v.postId).map((v) => v.postId ?? ''), ...legacyPhotos.map((m) => m.postId)];
   const url = useSignedUrls(shownIds, 'thumb');
   const add = () => router.push('/add-photo');
+
+  // iOS has no live regions: say a changed state line out loud (Android uses the live region on that line).
+  const heard = useRef<ReadonlyMap<string, string>>(new Map());
+  const stateKey = days.map((d) => `${d.circleId}:${d.headline}`).join('|');
+  useEffect(() => {
+    const message = boundaryAnnouncement(heard.current, days, new Map(list.map((c) => [c.id, c.name])));
+    heard.current = new Map(days.map((d) => [d.circleId, d.headline]));
+    if (message && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
+    // only a changed state line matters, not the objects rebuilt on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stateKey]);
 
   if (sections.resource.status === 'loading' || options.resource.status === 'loading') return <Loading label="Checking today" />;
   if (sections.resource.status === 'error') return <ErrorRetry message={sections.resource.failure.message} onRetry={refresh} />;
@@ -67,7 +80,7 @@ export function TodayCard() {
         <Card>
           <ThemedText themeColor="textSecondary">
             {legacy.kind === 'open'
-              ? `${legacy.remaining} ${legacy.remaining === 1 ? 'photo' : 'photos'} left across ${legacy.circlesOpen} ${legacy.circlesOpen === 1 ? 'circle' : 'circles'}. ${deadlineText(legacy.closesAtMs, now, tz)}. ${timeLeftText(legacy.closesAtMs, now)}.`
+              ? `${legacy.remaining} ${legacy.remaining === 1 ? 'photo' : 'photos'} left across ${legacy.circlesOpen} ${legacy.circlesOpen === 1 ? 'circle' : 'circles'}. ${deadlineText(legacy.closesAtMs, legacyNow, tz)}. ${timeLeftText(legacy.closesAtMs, legacyNow)}.`
               : legacy.kind === 'full'
                 ? "You've added all your photos for today."
                 : "Photos can't be added right now."}

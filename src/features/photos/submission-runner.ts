@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './processing.ts';
 import {
   canReleaseFiles, createSubmission, reduce,
-  type BeginResult, type CommitResult, type Destination, type Effect, type Event, type StateResult, type SubmissionState, type UploadResult, type VariantName,
+  type BeginResult, type CommitResult, type Destination, type Effect, type Event, type Expectation, type StateResult, type SubmissionState, type UploadResult, type VariantName,
 } from './submission-machine.ts';
 
 /**
@@ -15,7 +15,7 @@ import {
 export type CaptureParams = { source: 'camera' | 'library'; local?: string; offsetMinutes?: number };
 
 export type RunnerApi = {
-  begin(args: { circleId: string; requestId: string; replacePostId: string | null; capture: CaptureParams }): Promise<BeginResult>;
+  begin(args: { circleId: string; requestId: string; replacePostId: string | null; expected: Expectation | null; capture: CaptureParams }): Promise<BeginResult>;
   upload(path: string, bytes: Uint8Array): Promise<UploadResult>;
   commit(args: { postId: string; width: number; height: number; caption: string | null }): Promise<CommitResult>;
   getState(requestId: string): Promise<StateResult>;
@@ -156,15 +156,8 @@ export function createRunner(photo: ProcessedPhoto, capture: CaptureParams, dest
 
   async function execute(e: Effect): Promise<Event> {
     switch (e.type) {
-      case 'begin': {
-        // A NEW request (restart or replacement) after the chosen section ended would silently move the photo into a later
-        // moment, so it is refused here. Repeating the ORIGINAL request is always allowed (the server answers idempotently).
-        const chosen = destinations.find((d) => d.circleId === e.circleId);
-        if (chosen?.sectionEndsAtMs != null && e.requestId !== chosen.requestId && deps.now() >= chosen.sectionEndsAtMs) {
-          return { type: 'begin_result', circleId: e.circleId, requestId: e.requestId, result: { ok: false, kind: 'server', code: 'section_closed' } };
-        }
-        return { type: 'begin_result', circleId: e.circleId, requestId: e.requestId, result: await deps.api.begin({ circleId: e.circleId, requestId: e.requestId, replacePostId: e.replacePostId, capture }) };
-      }
+      case 'begin':
+        return { type: 'begin_result', circleId: e.circleId, requestId: e.requestId, result: await deps.api.begin({ circleId: e.circleId, requestId: e.requestId, replacePostId: e.replacePostId, expected: e.expected, capture }) };
       case 'upload': {
         const bytes = held ? variantBytes(held, e.variant) : null;
         if (!bytes) return { type: 'files_released', circleId: e.circleId }; // released: final 'start over', never a retryable network error

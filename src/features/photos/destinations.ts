@@ -1,5 +1,7 @@
 import { deadlineText, explainForSection, explainLibraryPhoto, quotaText, timeOfDay, type Advice } from './eligibility.ts';
-import { remainingText, type SectionRow } from './sections.ts';
+import { remainingText, waitingText, type SectionRow } from './sections.ts';
+import { deviceInstant, serverNow } from './server-clock.ts';
+import type { Expectation } from './submission-machine.ts';
 import type { CaptureTime } from './capture-time.ts';
 import type { Contribution, SubmissionOption } from './types.ts';
 
@@ -35,12 +37,13 @@ export function buildDestinationRows(
   options: readonly SubmissionOption[],
   mine: readonly Contribution[],
   photo: PhotoInfo,
-  nowMs: number,
+  deviceNowMs: number,
   tz: string,
   ctx: SectionContext = NO_SECTIONS,
 ): DestinationRow[] {
   return circles.map((c): DestinationRow => {
     const o = options.find((x) => x.circleId === c.id);
+    const nowMs = serverNow(o, deviceNowMs); // this circle's server clock
     const base = { circleId: c.id, name: c.name, advice: null, offerCamera: false, replacePostId: null, note: null };
     if (!o) return { ...base, quota: '', deadline: '', disabledReason: 'Not available right now. Try again in a moment.' };
     if (o.sectionCount !== null) return strictRow(c, o, mine, photo, nowMs, tz, ctx);
@@ -79,7 +82,7 @@ function strictRow(c: CircleRef, o: SubmissionOption, mine: readonly Contributio
   const advice = photo.source === 'library' ? explainForSection(photo.capture, { opensAtMs: ss, closesAtMs: se }, nowMs, tz) : null;
   if (!o.sectionAvailable) {
     const row = ctx.sections.find((r) => r.circleId === c.id && r.section === o.currentSection);
-    if (row && row.postStatus === 'pending') return { ...base, quota, deadline, disabledReason: 'A photo for this moment is already being sent.' };
+    if (row && row.postStatus === 'pending') return { ...base, quota, deadline, disabledReason: waitingText(se, tz) };
     // Replace only when the server says this photo may still be replaced (its original moment is still open)
     const target = mine.filter((m) => m.circleId === c.id && m.localDate === o.localDate && m.section === o.currentSection && m.canReplace).sort((a, b) => b.committedAtMs - a.committedAtMs)[0];
     if (!target) return { ...base, quota, deadline, disabledReason: "You've already shared your photo for this moment in this circle." };
@@ -102,10 +105,10 @@ export type TodaySummary =
   | { kind: 'closed' };
 
 /** What the Today card says for circles on LEGACY whole-day windows, from the server's options only. */
-export function summarizeToday(allOptions: readonly SubmissionOption[], nowMs: number): TodaySummary {
+export function summarizeToday(allOptions: readonly SubmissionOption[], deviceNowMs: number): TodaySummary {
   const options = allOptions.filter((o) => o.sectionCount === null); // strict circles are shown by the section timeline
   if (options.length === 0) return { kind: 'none' };
-  const live = options.filter((o) => o.hasWindow && o.closesAtMs > nowMs);
+  const live = options.filter((o) => o.hasWindow && o.closesAtMs > serverNow(o, deviceNowMs));
   if (live.length === 0) return { kind: 'closed' };
   const open = live.filter((o) => o.remaining > 0);
   if (open.length === 0) return { kind: 'full' };
@@ -161,25 +164,39 @@ export function selectionKey(o: SubmissionOption | undefined): string {
   return o.sectionCount === null ? `legacy:${o.localDate}` : `${o.localDate}:${o.currentSection ?? 'closed'}`;
 }
 
-/**
- * A selection only counts for the moment it was made in: when a boundary is crossed (a new section or day), the choice is
- * dropped and the user is told, so a photo never moves into a different moment without being chosen again.
- */
-export function staleSelections(selected: ReadonlyMap<string, string>, options: readonly SubmissionOption[], nowMs: number): string[] {
-  return [...selected.entries()]
-    .filter(([circleId, key]) => {
-      const o = options.find((x) => x.circleId === circleId);
-      return selectionKey(o) !== key || (o?.sectionCount != null && o.sectionEndsAtMs !== null && nowMs >= o.sectionEndsAtMs);
-    })
-    .map(([circleId]) => circleId);
+/** What the user chose, captured at the moment of choosing and never recomputed. */
+export type Selection = { key: string; expected: Expectation | null; endsAtMs: number | null };
+
+export function captureSelection(o: SubmissionOption | undefined): Selection {
+  const strict = o && o.sectionCount !== null && o.currentSection !== null;
+  return { key: selectionKey(o), expected: strict ? { section: o.currentSection ?? 0, date: o.localDate } : null, endsAtMs: strict ? o.sectionEndsAtMs : null };
 }
 
-export const SKEW_RECHECK_MS = 30_000;
+/**
+ * A selection only counts for the moment it was made in: when a boundary is crossed (a new section or day), the choice is
+ * dropped, so a photo never moves into a different moment without being chosen again.
+ */
+export function pruneSelection(selected: ReadonlyMap<string, Selection>, options: readonly SubmissionOption[], deviceNowMs: number): { kept: ReadonlyMap<string, Selection>; dropped: string[] } {
+  const dropped = [...selected.entries()]
+    .filter(([circleId, s]) => {
+      const o = options.find((x) => x.circleId === circleId);
+      return selectionKey(o) !== s.key || (s.endsAtMs !== null && serverNow(o, deviceNowMs) >= s.endsAtMs);
+    })
+    .map(([circleId]) => circleId);
+  if (dropped.length === 0) return { kept: selected, dropped };
+  return { kept: new Map([...selected].filter(([id]) => !dropped.includes(id))), dropped };
+}
 
-/** The next instant at which the picker's answers change (a section ends or the next one starts). */
-export function nextOptionBoundary(options: readonly SubmissionOption[], nowMs: number): number | null {
-  // The server still reports a section the device thinks has ended (clock difference): ask again shortly.
-  if (options.some((o) => o.sectionCount !== null && o.currentSection !== null && o.sectionEndsAtMs !== null && o.sectionEndsAtMs <= nowMs)) return nowMs + SKEW_RECHECK_MS;
-  const t = options.flatMap((o) => [o.sectionEndsAtMs, o.nextSectionStartsAtMs, o.hasWindow ? o.closesAtMs : null]).filter((x): x is number => x !== null && x > nowMs);
+const optionInstants = (o: SubmissionOption): (number | null)[] => [o.sectionEndsAtMs, o.nextSectionStartsAtMs, o.hasWindow ? o.closesAtMs : null];
+
+/** DEVICE time of the next instant at which the picker's answers change (a section ends or the next one starts). */
+export function nextOptionBoundary(options: readonly SubmissionOption[], deviceNowMs: number): number | null {
+  const t = options.flatMap((o) => optionInstants(o).filter((x): x is number => x !== null && x > serverNow(o, deviceNowMs)).map((x) => deviceInstant(o, x)));
   return t.length ? Math.min(...t) : null;
+}
+
+/** The end of a section the server's last answer still shows as current although it is over (identifies the re-check). */
+export function overdueBoundary(options: readonly SubmissionOption[], deviceNowMs: number): number | null {
+  const t = options.filter((o) => o.sectionCount !== null && o.currentSection !== null && o.sectionEndsAtMs !== null && o.sectionEndsAtMs <= serverNow(o, deviceNowMs)).map((o) => o.sectionEndsAtMs ?? 0);
+  return t.length ? Math.max(...t) : null;
 }

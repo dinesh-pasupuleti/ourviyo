@@ -26,9 +26,14 @@ export type Destination = {
   requestId: string;
   replacePostId: string | null;
   canReplace: boolean;
-  /** Strict sections: when the section this send was chosen for ends. A restarted request never moves to a later section. */
-  sectionEndsAtMs?: number | null;
+  /**
+   * Strict sections: the section and story date the user chose, captured at selection time and sent unchanged on EVERY begin
+   * (original, retry, restart, replacement). The server rejects (section_changed) if they no longer match, so a send can
+   * never move into another moment without a new choice. Null for legacy whole-day circles.
+   */
+  expected?: Expectation | null;
 };
+export type Expectation = { section: number; date: string };
 export type PostRef = { postId: string; status: string; displayPath: string; thumbPath: string; expiresAtMs: number | null };
 
 export type Failure = {
@@ -49,6 +54,7 @@ export type CircleSubmission = {
   circleName: string;
   canReplace: boolean;
   replacePostId: string | null;
+  expected: Expectation | null;
   phase: Phase;
   requestId: string;
   post: PostRef | null;
@@ -86,7 +92,7 @@ export type Event =
   | { type: 'files_released'; circleId: string };
 
 export type Effect =
-  | { type: 'begin'; circleId: string; requestId: string; replacePostId: string | null }
+  | { type: 'begin'; circleId: string; requestId: string; replacePostId: string | null; expected: Expectation | null }
   | { type: 'upload'; circleId: string; requestId: string; variant: VariantName; path: string }
   | { type: 'commit'; circleId: string; requestId: string; postId: string; caption: string | null }
   | { type: 'reconcile'; circleId: string; requestId: string };
@@ -107,6 +113,7 @@ export function createSubmission(destinations: readonly Destination[], caption: 
       circleName: d.circleName,
       canReplace: d.canReplace,
       replacePostId: d.replacePostId,
+      expected: d.expected ?? null,
       phase: 'idle',
       requestId: d.requestId,
       post: null,
@@ -154,7 +161,7 @@ function withCircle(s: SubmissionState, c: CircleSubmission, effects: Effect[]):
 }
 const unchanged = (s: SubmissionState): Step => ({ state: s, effects: [] });
 
-const beginEffect = (c: CircleSubmission): Effect => ({ type: 'begin', circleId: c.circleId, requestId: c.requestId, replacePostId: c.replacePostId });
+const beginEffect = (c: CircleSubmission): Effect => ({ type: 'begin', circleId: c.circleId, requestId: c.requestId, replacePostId: c.replacePostId, expected: c.expected });
 
 /** The next thing to do for a circle whose post is known and pending: upload the first missing variant, else commit. */
 function proceed(s: SubmissionState, c: CircleSubmission): Step {
@@ -254,10 +261,9 @@ export function reduce(s: SubmissionState, e: Event): Step {
       }
       const row = r.row;
       if (row && row.status === 'ready') return done(s, c); // the commit (or begin) did succeed: no duplicate
-      // A pending post in a strict section is always resumed: only the server may say that its section has closed.
+      // A pending post in a strict section is always resumed: only the server may say that its section has closed. A fresh
+      // attempt below carries the same expected section, so the server refuses it if the moment has changed.
       const strictPending = row !== null && row.status === 'pending' && row.sectionEndsAtMs != null;
-      // An expired post whose section is over can never be committed or restarted: say so, now that the server was asked.
-      if (row && row.status === 'expired' && row.sectionEndsAtMs != null && row.sectionEndsAtMs <= e.nowMs) return failed(s, c, makeFailure('section_closed', 'reconcile', c));
       const live = strictPending || (row !== null && row.status === 'pending' && (row.expiresAtMs === null || row.expiresAtMs > e.nowMs));
       if (live) {
         // Resume the same request. After an ambiguous begin the paths are unknown, so begin again (idempotent).

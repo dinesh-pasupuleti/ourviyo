@@ -22,6 +22,7 @@ export function SectionTimeline({ circleName, day, urlFor, onAdd }: { circleName
       <ThemedText type="caption" themeColor="textSecondary">
         {day.progress}
       </ThemedText>
+      {/* only the state line is a live region: the countdown below must not be announced every minute */}
       <ThemedText type="bodyStrong" accessibilityLiveRegion="polite">
         {day.headline}
       </ThemedText>
@@ -40,7 +41,7 @@ export function SectionTimeline({ circleName, day, urlFor, onAdd }: { circleName
         const current = v.state === 'active' || v.state === 'uploading';
         return (
           <View key={v.section} style={[styles.row, { borderColor: current ? theme.primary : theme.border, backgroundColor: current ? theme.backgroundSelected : 'transparent' }]}>
-            <View accessible accessibilityLabel={current && day.activeRemaining ? `${spoken(v)}, ${day.activeRemaining}` : spoken(v)} style={styles.head}>
+            <View accessible accessibilityLabel={[spoken(v), current ? day.activeRemaining : null, v.detail].filter(Boolean).join(', ')} style={styles.head}>
               <View style={styles.text}>
                 <ThemedText type={current ? 'bodyStrong' : 'caption'} themeColor={v.state === 'shared' ? 'success' : current ? 'text' : 'textSecondary'}>
                   {`${GLYPH[v.state]} ${v.window}`}
@@ -48,6 +49,11 @@ export function SectionTimeline({ circleName, day, urlFor, onAdd }: { circleName
                 <ThemedText type="caption" themeColor="textSecondary">
                   {current && day.activeRemaining ? `${v.label}, ${day.activeRemaining}` : v.label}
                 </ThemedText>
+                {v.detail ? (
+                  <ThemedText type="caption" themeColor="textSecondary">
+                    {v.detail}
+                  </ThemedText>
+                ) : null}
               </View>
               {v.state === 'shared' && v.postId ? <PhotoImage uri={urlFor(v.postId)} label={`Your photo for moment ${v.section}`} style={styles.thumb} /> : null}
             </View>

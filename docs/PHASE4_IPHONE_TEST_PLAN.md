@@ -24,14 +24,15 @@ Use `npx expo start` and Expo Go on the physical iPhone with **two accounts** wh
 | S.9 | Remove your photo while its section is open, then add another | Removal works; a new photo can be added in the same section |
 | S.10 | Replace a photo in the open section | Old photo stays until the new one is confirmed |
 | S.11 | **Wait for the section to end** with the app open (or just before a boundary) | The screen updates by itself at the boundary (no restart): old section becomes Missed or Shared, the next becomes Active |
-| S.12 | Be mid-way through preview or destinations when the section ends | You are told that moment closed and when the next opens; your choice is cleared; **no success is shown** |
+| S.12 | Be mid-way through preview or destinations when the section ends | You are told that moment closed and when the next opens; stale choices clear by themselves; **no success is shown**. If you already tapped Send as it ended, it must end as "That moment has ended, so this photo was not shared", never in the next moment |
 | S.13 | Send just before a boundary with airplane mode, then restore after it | Failed with the "moment closed" explanation; nothing shared; never a false success |
 | S.14 | Background the app across a boundary and return | The state is correct on return |
 | S.15 | After a section ended, open My photos | No Replace or Remove for it ("This moment has ended; you can still delete it permanently"); permanent delete works, with the warning that it does not reopen the moment; Today still shows it as not reusable |
 | S.16 | Two circles with different time zones or limits | Each circle shows its own sections; one photo may be eligible for one and not the other, with the reason |
 | S.17 | Between midnight and 06:00 (if you can) | "Moments open at 6:00 AM"; nothing can be sent |
-| S.18 | Take a camera photo just before a boundary and send just after | The app asks you to choose again; sending counts for the NEW section (the server times it). **Tell me if you want this blocked instead** |
-| S.19 | Change the phone's clock by hand a few minutes ahead | Countdown may be off, but the server still decides; no success appears for a closed section (report what you see) |
+| S.18 | Take a camera photo just before a boundary, choose circles and send just after | If you chose the circle before the boundary and send after it: refused as "that moment has ended" with "Add a new photo". If you choose again after the boundary, it counts for the NEW section (the server times camera photos at send). **Tell me if you want camera photos taken in an earlier moment refused outright** |
+| S.19 | Change the phone's clock by hand 20 minutes ahead or behind, then reopen the screen | Moment states, countdown and Add moment still follow the server's time; no success appears for a closed section |
+| S.20 | Leave the Today screen open for a long time, or open another screen on top | The state updates at boundaries; no constant reloading or battery drain |
 
 ## 1. Home, entry and states
 | # | Case | Expected |

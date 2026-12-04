@@ -166,19 +166,22 @@ test('capture parameters reach begin (camera sends no capture time)', async () =
   assert.deepEqual(seen, [{ source: 'camera' }]);
 });
 
-test('a restarted request never moves into a later section; the original request id may still be repeated', async () => {
+test('every begin (original and restart) carries the expectation captured at selection; the server refusal ends it', async () => {
   const { photo } = photoWithFiles();
-  const begins: string[] = [];
-  let now = 100;
+  const begins: [string, unknown][] = [];
+  const expected = { section: 2, date: '2026-12-01' };
   const f = fakeApi({
-    begin: async (a) => (begins.push(a.requestId), { ok: true, post: { postId: 'p', status: 'pending', displayPath: 'd', thumbPath: 't', expiresAtMs: null } }),
-    commit: async () => ((now = 2000), { ok: false, kind: 'ambiguous' }),
+    begin: async (a) => {
+      begins.push([a.requestId, a.expected]);
+      return begins.length === 1 ? { ok: false, kind: 'ambiguous' } : { ok: false, kind: 'server', code: 'section_changed' };
+    },
     getState: async () => ({ ok: true, row: null }),
   });
   let n = 0;
-  const runner = createRunner(photo, { source: 'camera' }, [dest('a', { sectionEndsAtMs: 1000 })], null, { api: f.api, newId: () => `fresh-${++n}`, now: () => now, onChange: () => undefined });
+  const runner = createRunner(photo, { source: 'camera' }, [dest('a', { expected })], null, { api: f.api, newId: () => `fresh-${++n}`, now: () => 0, onChange: () => undefined });
   runner.start();
   await settle();
-  assert.deepEqual(begins, ['r-a']); // the fresh request never reached the server
-  assert.equal(runner.state().circles.a.failure?.code, 'section_closed');
+  assert.deepEqual(begins, [['r-a', expected], ['fresh-1', expected]]);
+  assert.equal(runner.state().circles.a.phase, 'failed');
+  assert.equal(runner.state().circles.a.failure?.code, 'section_changed');
 });

@@ -84,7 +84,7 @@ test('three circles, one fails: independent outcomes, partial summary, replace o
   // the user chooses to replace: new request id, replacement target carried
   const r = reduce(state, { type: 'choose_replace', circleId: 'b', replacePostId: 'old-1', freshRequestId: 'fresh-r' });
   assert.equal(r.state.circles.b.requestId, 'fresh-r');
-  assert.deepEqual(r.effects, [{ type: 'begin', circleId: 'b', requestId: 'fresh-r', replacePostId: 'old-1' }]);
+  assert.deepEqual(r.effects, [{ type: 'begin', circleId: 'b', requestId: 'fresh-r', replacePostId: 'old-1', expected: null }]);
   // other circles untouched
   assert.equal(r.state.circles.a, state.circles.a);
   // replace is refused when the server did not allow it
@@ -232,7 +232,7 @@ test('deadline reached during upload: storage denies, retry re-asks the server w
   const first = run(createSubmission([dest('a')], null), send('a'), { upload: (e) => (e.variant === 'thumb' ? { kind: 'denied' } : { kind: 'uploaded' }) });
   assert.equal(first.state.circles.a.failure?.kind, 'upload_denied');
   const r = reduce(first.state, { type: 'retry', circleId: 'a', freshRequestId: 'x' });
-  assert.deepEqual(r.effects, [{ type: 'begin', circleId: 'a', requestId: 'req-a', replacePostId: null }]);
+  assert.deepEqual(r.effects, [{ type: 'begin', circleId: 'a', requestId: 'req-a', replacePostId: null, expected: null }]);
   const end = reduce(r.state, { type: 'begin_result', circleId: 'a', requestId: 'req-a', result: { ok: false, kind: 'server', code: 'no_open_window' } }).state;
   assert.equal(end.circles.a.failure?.kind, 'deadline');
   assert.equal(end.circles.a.failure?.retryable, false);
@@ -283,7 +283,7 @@ test('objects_missing re-uploads both variants; rate limits are retryable with t
   assert.equal(r.effects[0].type === 'upload' && r.effects[0].variant, 'display');
   const rl = run(createSubmission([dest('a')], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'rate_limited' }) });
   const rr = reduce(rl.state, { type: 'retry', circleId: 'a', freshRequestId: 'x' });
-  assert.deepEqual(rr.effects, [{ type: 'begin', circleId: 'a', requestId: 'req-a', replacePostId: null }]);
+  assert.deepEqual(rr.effects, [{ type: 'begin', circleId: 'a', requestId: 'req-a', replacePostId: null, expected: null }]);
 });
 
 test('abandon is final, ignores later responses, and does not touch other circles', () => {
@@ -399,11 +399,50 @@ test('a pending post that outlived its section: the server is asked, then it dec
   assert.equal(r.state.circles.a.failure?.retryable, false);
 });
 
-test('an expired post in an ended section is closed, with no restart under a new id', () => {
-  const r = run(createSubmission([dest('a')], null), send('a'), {
-    commit: () => ({ ok: false, kind: 'ambiguous' }),
-    reconcile: () => ({ ok: true, row: { postId: 'p', status: 'expired', expiresAtMs: 900, sectionEndsAtMs: 900 } }),
+test('section_changed is final for the attempt: never success, no restart into another section', () => {
+  const { state, log } = run(createSubmission([dest('a', 'A', { expected: { section: 2, date: '2026-12-01' } })], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'section_changed' }) });
+  assert.equal(state.circles.a.phase, 'failed');
+  assert.equal(state.circles.a.failure?.retryable, false);
+  assert.equal(state.circles.a.failure?.offerReplace, false);
+  assert.match(state.circles.a.failure?.message ?? '', /That moment has ended.*not shared/);
+  assert.equal(log.length, 1);
+  assert.equal(reduce(state, { type: 'retry', circleId: 'a', freshRequestId: 'x' }).state, state);
+  assert.equal(summarize(state).outcome, 'none');
+  for (const code of ['no_open_section', 'no_open_window', 'section_closed', 'section_changed']) assert.match(infoForCode(code).message, /not (shared|be added)/, code);
+});
+
+test('original request retried after the boundary with no server row: section_changed, failed, not sent', () => {
+  const expected = { section: 2, date: '2026-12-01' };
+  let n = 0;
+  const { state, log } = run(createSubmission([dest('a', 'A', { expected })], null), send('a'), {
+    begin: () => (n++ === 0 ? { ok: false, kind: 'ambiguous' } : { ok: false, kind: 'server', code: 'section_changed' }),
+    reconcile: () => ({ ok: true, row: null }), // the first attempt never landed
   });
-  assert.equal(r.log.filter((e) => e.type === 'begin').length, 1);
-  assert.equal(r.state.circles.a.failure?.code, 'section_closed');
+  const begins = log.filter((e) => e.type === 'begin');
+  assert.equal(begins.length, 2);
+  for (const b of begins) assert.deepEqual(b.type === 'begin' && b.expected, expected); // never recomputed
+  assert.equal(state.circles.a.failure?.code, 'section_changed');
+  assert.equal(summarize(state).sent.length, 0);
+});
+
+test('a slow first attempt that arrives after the boundary fails; a retry of the same id resends the same expectation', () => {
+  const expected = { section: 4, date: '2026-12-01' };
+  const late = run(createSubmission([dest('a', 'A', { expected })], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'section_changed' }) });
+  assert.equal(late.state.circles.a.phase, 'failed');
+  const rl = run(createSubmission([dest('a', 'A', { expected })], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'rate_limited' }) });
+  const r = reduce(rl.state, { type: 'retry', circleId: 'a', freshRequestId: 'unused' });
+  assert.deepEqual(r.effects, [{ type: 'begin', circleId: 'a', requestId: 'req-a', replacePostId: null, expected }]);
+});
+
+test('restarts and replacements keep the original expectation, so the server refuses another moment', () => {
+  const expected = { section: 2, date: '2026-12-01' };
+  const exp = run(createSubmission([dest('a', 'A', { expected })], null), send('a'), { commit: () => ({ ok: false, kind: 'server', code: 'pending_expired' }) });
+  const again = reduce(exp.state, { type: 'retry', circleId: 'a', freshRequestId: 'NEW' });
+  assert.deepEqual(again.effects, [{ type: 'begin', circleId: 'a', requestId: 'NEW', replacePostId: null, expected }]);
+  const used = run(createSubmission([dest('a', 'A', { expected, canReplace: true })], null), send('a'), { begin: () => ({ ok: false, kind: 'server', code: 'section_already_used' }) });
+  const rep = reduce(used.state, { type: 'choose_replace', circleId: 'a', replacePostId: 'p', freshRequestId: 'R' });
+  assert.deepEqual(rep.effects, [{ type: 'begin', circleId: 'a', requestId: 'R', replacePostId: 'p', expected }]);
+  // legacy circles send nothing
+  const legacy = reduce(createSubmission([dest('a')], null), { type: 'send', circleId: 'a' });
+  assert.equal(legacy.effects[0].type === 'begin' && legacy.effects[0].expected, null);
 });

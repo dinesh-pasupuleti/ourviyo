@@ -20,7 +20,8 @@ import { dayLabel } from '../destinations.ts';
 import { localDateIn, timeOfDay } from '../eligibility.ts';
 import { useMyContributions, useSectionClock, useSignedUrls, useTodaySections, useViewerTimeZone } from '../hooks.ts';
 import { usePhotos } from '../provider.tsx';
-import { buildDays, DELETE_NOTE, momentActions, momentLabel, nextRefreshAt, type SectionRow } from '../sections.ts';
+import { serverNow } from '../server-clock.ts';
+import { buildDays, deleteNote, momentActions, momentLabel, nextRefreshAt, type SectionRow } from '../sections.ts';
 import type { Contribution } from '../types.ts';
 
 /** My own photos only: every day, every circle, newest first. Other members' content is never requested or shown. */
@@ -41,9 +42,9 @@ export function MyPhotosScreen() {
     void refetchSections();
     void reload(); // can_replace and can_remove change when a moment ends
   }, [refetchSections, reload]);
-  const clockNow = useSectionClock(nextRefreshAt(buildDays(rows, [...new Set(rows.map((r) => r.circleId))], fetchedAt, tz)), refresh);
+  const clockNow = useSectionClock({ refreshAtMs: nextRefreshAt(buildDays(rows, [...new Set(rows.map((r) => r.circleId))], fetchedAt, tz)), overdueBoundary: null }, fetchedAt, refresh);
   const now = Math.max(clockNow, fetchedAt);
-  const today = localDateIn(now, tz); // advisory, only to label "Today" and "Yesterday"
+  const today = localDateIn(serverNow(rows[0], now), tz); // advisory, only to label "Today" and "Yesterday"
 
   const groups = useMemo(() => {
     const out: { date: string; items: Contribution[] }[] = [];
@@ -96,7 +97,7 @@ export function MyPhotosScreen() {
         }
         onDelete={() =>
           confirmAction(
-            { title: 'Delete this photo permanently?', message: `It is deleted from ${open.circleName} for good. Your other circles are not affected. This can't be undone.${open.section === null ? '' : ` ${DELETE_NOTE}`}`, confirmLabel: 'Delete permanently', destructive: true },
+            { title: 'Delete this photo permanently?', message: [`It is deleted from ${open.circleName} for good. Your other circles are not affected. This can't be undone.`, deleteNote(state.items.find((i) => i.postId === open.postId) ?? open, rows, Date.now())].filter(Boolean).join(' '), confirmLabel: 'Delete permanently', destructive: true },
             () => void act(() => deleteContribution(open.postId), `Deleted from ${open.circleName}.`),
           )
         }

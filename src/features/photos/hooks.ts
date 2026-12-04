@@ -6,6 +6,7 @@ import { useAuth } from '../auth/provider';
 import type { AuthFailure } from '../auth/errors.ts';
 import { useMyCircles } from '../circles/hooks.ts';
 import { useResource } from '../circles/use-resource.ts';
+import { createRecheckBudget, startBoundaryTimers, type BoundaryPlan, type Timers } from './boundary-refresh.ts';
 import { getSubmissionOptions, getTodaySections, listMyContributions } from './api.ts';
 import { usePhotos } from './provider.tsx';
 import type { Variant } from './signed-url-cache.ts';
@@ -39,37 +40,48 @@ export function useTodaySections() {
   return r;
 }
 
-const MAX_TIMEOUT = 2_147_000_000;
+const deviceTimers: Timers = {
+  now: () => Date.now(),
+  setTimeout(fn, ms) {
+    const t = setTimeout(fn, ms);
+    return () => clearTimeout(t);
+  },
+  setInterval(fn, ms) {
+    const t = setInterval(fn, ms);
+    return () => clearInterval(t);
+  },
+};
 
 /**
- * The device time used to word countdowns: advances every minute, at the next section boundary and when the app returns to
- * the foreground. At a boundary `onBoundary` is called so the server is asked again. Timers are cleared on unmount; nothing
- * relies on them while backgrounded (the foreground event recomputes).
+ * Device time for the section screens (rows turn it into server time): advances every minute, at the next boundary and on
+ * return to the foreground. Timers exist ONLY while the screen is focused, so a covered screen never polls. At a boundary
+ * `onBoundary` asks the server again, with a bounded re-check (see boundary-refresh.ts). `answer` changes with each reply.
  */
-export function useSectionClock(refreshAtMs: number | null, onBoundary: () => void): number {
+export function useSectionClock(plan: BoundaryPlan, answer: number, onBoundary: () => void): number {
   const [now, setNow] = useState(() => Date.now());
+  const [budget] = useState(createRecheckBudget);
   const callback = useRef(onBoundary);
   useEffect(() => {
     callback.current = onBoundary;
   }, [onBoundary]);
-  useEffect(() => {
-    const tick = setInterval(() => setNow(Date.now()), 60_000);
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') setNow(Date.now());
-    });
-    return () => {
-      clearInterval(tick);
-      sub.remove();
-    };
-  }, []);
-  useEffect(() => {
-    if (refreshAtMs === null) return;
-    const timer = setTimeout(() => {
-      setNow(Date.now());
-      callback.current();
-    }, Math.min(MAX_TIMEOUT, Math.max(0, refreshAtMs - Date.now()) + 250));
-    return () => clearTimeout(timer);
-  }, [refreshAtMs]);
+  const { refreshAtMs, overdueBoundary } = plan;
+  useFocusEffect(
+    useCallback(() => {
+      const tick = () => setNow(Date.now());
+      const stop = startBoundaryTimers({ refreshAtMs, overdueBoundary }, budget, deviceTimers, tick, () => callback.current());
+      const sub = AppState.addEventListener('change', (s) => {
+        if (s !== 'active') return;
+        budget.reset();
+        tick();
+      });
+      return () => {
+        stop();
+        sub.remove();
+      };
+      // `answer` restarts the timers after every server reply, so an unchanged overdue boundary is re-checked (within its budget)
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [refreshAtMs, overdueBoundary, answer, budget]),
+  );
   return now;
 }
 
@@ -131,22 +143,26 @@ export function useSignedUrls(postIds: readonly string[], variant: Variant): (po
   const { urls } = usePhotos();
   const key = postIds.join(',');
   const version = useSyncExternalStore(urls.subscribe, () => urls.version(), () => 0);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let alive = true;
-    const run = () => {
-      void urls.ensure(postIds, variant).then(() => {
-        if (!alive) return;
-        const at = urls.nextRefreshAt(postIds, variant);
-        if (at !== null) timer = setTimeout(run, Math.max(1000, at - Date.now()));
-      });
-    };
-    if (postIds.length > 0) run();
-    return () => {
-      alive = false;
-      if (timer) clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urls, key, variant]);
+  // Focus-aware: a covered screen keeps no refresh timer (it asks again when it is shown).
+  useFocusEffect(
+    useCallback(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let alive = true;
+      const run = () => {
+        void urls.ensure(postIds, variant).then(() => {
+          if (!alive) return;
+          const at = urls.nextRefreshAt(postIds, variant);
+          if (at !== null) timer = setTimeout(run, Math.max(1000, at - Date.now()));
+        });
+      };
+      if (postIds.length > 0) run();
+      return () => {
+        alive = false;
+        if (timer) clearTimeout(timer);
+      };
+      // `key` stands for the list of ids (a new array on every render)
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [urls, key, variant]),
+  );
   return useCallback((id: string) => urls.get(id, variant), [urls, variant, version]); // eslint-disable-line react-hooks/exhaustive-deps
 }

@@ -6,7 +6,7 @@ import { mapAuthError, type AuthFailure } from '../auth/errors.ts';
 import { classifyRpcError, classifyUploadError } from './rpc-errors.ts';
 import { httpsHostOf, parseSigned, type SignedBatch, type Variant } from './signed-url-cache.ts';
 import { infoForCode } from './submission-errors.ts';
-import type { ApiFailure, BeginResult, CommitResult, StateResult, UploadResult } from './submission-machine.ts';
+import type { ApiFailure, BeginResult, CommitResult, Expectation, StateResult, UploadResult } from './submission-machine.ts';
 import type { CaptureParams } from './submission-runner.ts';
 import { parseSectionRows, type SectionRow } from './sections.ts';
 import type { Contribution, ContributionCursor, ContributionPage, SubmissionOption } from './types.ts';
@@ -31,6 +31,7 @@ export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>
   try {
     const { data, error, status } = await getSupabase().rpc('get_submission_options');
     if (error) return bad(error, status);
+    const fetchedAtMs = Date.now();
     const out: SubmissionOption[] = [];
     for (const r of data ?? []) {
       const opens = ms(r.opens_at);
@@ -44,7 +45,7 @@ export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>
         sectionAvailable: r.section_available === true,
         nextSectionStartsAtMs: ms(r.next_section_starts_at),
       };
-      const base = { circleId: r.circle_id, localDate: r.local_date, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining, ...section };
+      const base = { serverNowMs: ms(r.server_now), fetchedAtMs, circleId: r.circle_id, localDate: r.local_date, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining, ...section };
       if (!r.has_window) out.push({ ...base, hasWindow: false, opensAtMs: 0, closesAtMs: 0 });
       else if (opens !== null && closes !== null) out.push({ ...base, hasWindow: true, opensAtMs: opens, closesAtMs: closes });
     }
@@ -58,19 +59,21 @@ export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>
 export async function getTodaySections(): Promise<Result<SectionRow[]>> {
   try {
     const { data, error, status } = await getSupabase().rpc('get_today_sections');
-    return error ? bad(error, status) : { ok: true, value: parseSectionRows(data ?? []) };
+    return error ? bad(error, status) : { ok: true, value: parseSectionRows(data ?? [], Date.now()) };
   } catch (e) {
     return bad(e);
   }
 }
 
-export async function beginSubmission(a: { circleId: string; requestId: string; replacePostId: string | null; capture: CaptureParams }): Promise<BeginResult> {
+export async function beginSubmission(a: { circleId: string; requestId: string; replacePostId: string | null; expected: Expectation | null; capture: CaptureParams }): Promise<BeginResult> {
   try {
     const { data, error, status } = await getSupabase().rpc('begin_submission', {
       p_circle: a.circleId,
       p_request: a.requestId,
       ...(a.replacePostId ? { p_replaces: a.replacePostId } : {}),
       p_capture_source: a.capture.source,
+      // reject-only: the server refuses (section_changed) when its own section or date differs from what the user chose
+      ...(a.expected ? { p_expected_section: a.expected.section, p_expected_date: a.expected.date } : {}),
       ...(a.capture.source === 'library' && a.capture.local ? { p_captured_local: a.capture.local } : {}),
       ...(a.capture.source === 'library' && a.capture.offsetMinutes !== undefined ? { p_captured_offset_minutes: a.capture.offsetMinutes } : {}),
     });

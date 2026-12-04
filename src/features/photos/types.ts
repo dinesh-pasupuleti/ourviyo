@@ -1,5 +1,7 @@
 /** Shapes the photo screens use (parsed from server rows at the boundary in api.ts). */
-export type SubmissionOption = {
+import type { ClockAnchor } from './server-clock.ts';
+
+export type SubmissionOption = ClockAnchor & {
   circleId: string;
   localDate: string;
   hasWindow: boolean;
