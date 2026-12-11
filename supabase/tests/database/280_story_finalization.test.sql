@@ -7,9 +7,10 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(72);
+select plan(78);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
+select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick'));   -- the live tick must not race this file's tick call (it skips harmlessly)
 
 create function pg_temp.zf_u(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000280' || lpad(to_hex(n), 4, '0'))::uuid $$;
 create function pg_temp.zf_k(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000281' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -291,8 +292,8 @@ select pg_temp.zf_try(format('select private.delete_post_core(%L, %L, %L, false)
             (select id from public.daily_posts where user_id = pg_temp.zf_u(3) and story_id = pg_temp.zf_story(1))));
 select is((select r ->> 'regenerated' || '/' || (r ->> 'failed') from (select private.regenerate_stale_stories(timestamptz '2026-06-16 09:10:00+00', 100) r) z), '1/1',
           '60 one failing story never blocks another');
-select ok((select manifest_stale_at is not null and attempts = 1 and locked_until > timestamptz '2026-06-16 09:10:00+00' from public.daily_stories where id = pg_temp.zf_story(7)),
-          '61 the failed story stays stale (no manifest served), counts an attempt and backs off');
+select ok((select manifest_stale_at is not null and attempts = 1 and locked_until > timestamptz '2026-06-16 09:10:00+00' and last_error = '22023' from public.daily_stories where id = pg_temp.zf_story(7)),
+          '61 the failed story stays stale (no manifest served), counts an attempt, records only the error class and backs off');
 select is((select current_revision || '/' || (manifest_stale_at is null) from public.daily_stories where id = pg_temp.zf_story(1)), '2/true', '62 the other story regenerated');
 
 -- regeneration to empty: no playable story remains
@@ -309,8 +310,8 @@ select ok(pg_get_functiondef('private.delete_post_core(uuid, timestamptz, uuid, 
           '66 delete_post_core locks the story row FOR NO KEY UPDATE (no share-then-update deadlock)');
 select ok(pg_get_functiondef('private.lock_story_barrier(uuid)'::regprocedure) ~* 'for share nowait'
           and pg_get_functiondef('private.lock_story_barrier(uuid)'::regprocedure) ~* 'for update nowait.*for update nowait', '67 the barrier never waits (NOWAIT at every level)');
-select ok((select r ? 'skipped' or (r ? 'finalize' and r ? 'regenerate') from (select private.scheduler_tick(timestamptz '2026-06-16 10:05:00+00') r) z),
-          '68 the tick reports finalization and regeneration (or skips when the live tick holds its lock)');
+select ok((select r ? 'finalize' and r ? 'regenerate' and not (r ? 'skipped') from (select private.scheduler_tick(timestamptz '2026-06-16 10:05:00+00') r) z),
+          '68 the tick runs finalization and regeneration (this file holds the tick lock, so the live tick cannot interfere)');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'private' and p.proname in ('story_target_ms', 'story_group_size', 'story_chapter', 'story_chapter_key', 'story_items_v1', 'build_manifest_v1',
                                                            'build_manifest', 'manifest_document', 'lock_story_barrier', 'finalize_story_core', 'finalize_due_stories',
@@ -325,6 +326,33 @@ select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.prona
 select is((select count(*) from public.story_manifests m join public.daily_stories s on s.id = m.story_id where s.current_revision <> m.revision), 0::bigint,
           '71 no superseded revision exists anywhere');
 select is((select count(*) from public.daily_stories where status = 'finalizing'), 0::bigint, '72 the transient finalizing state is never left behind');
+
+-- ===== review fixes =====================================================================================================================
+-- an author whose account deletion was requested is excluded from generation at once (review M2)
+select pg_temp.zf_fill(6, 'spread');
+update public.profiles set deletion_requested_at = timestamptz '2026-06-16 11:00:00+00' where id = pg_temp.zf_u(11);
+select is((private.build_manifest_v1(pg_temp.zf_story(3)) ->> 'photo_count')::int, 5, '73 a photo whose author requested account deletion is not generated into a manifest');
+update public.profiles set deletion_requested_at = null where id = pg_temp.zf_u(11);
+-- a missing current manifest row fails closed instead of silently using generator v1 (review Low 1)
+select pg_temp.zf_post(4, 7, timestamptz '2026-06-15 09:00:00+00', 2);
+select private.finalize_story_core(pg_temp.zf_story(4), timestamptz '2026-06-16 00:00:00+00');
+delete from public.story_manifests where story_id = pg_temp.zf_story(4);
+update public.daily_stories set manifest_stale_at = timestamptz '2026-06-16 12:00:00+00' where id = pg_temp.zf_story(4);
+select is(pg_temp.zf_try(format('select private.regenerate_story_core(%L, %L)', pg_temp.zf_story(4), timestamptz '2026-06-16 12:01:00+00')),
+          'ERR 22023 unknown_generator', '74 regeneration without the original revision refuses (never guesses the generator)');
+-- the barrier also covers the story's ready posts (review M1)
+select ok(pg_get_functiondef('private.lock_story_barrier(uuid)'::regprocedure) ~* 'daily_posts.*for share nowait', '75 the barrier share-locks the ready posts, NOWAIT');
+select ok(pg_get_functiondef('private.finalize_due_stories(timestamptz,integer)'::regprocedure) ~ 'interval ''10 seconds'''
+          and pg_get_functiondef('private.regenerate_stale_stories(timestamptz,integer)'::regprocedure) ~ 'interval ''10 seconds''', '76 both batches stop after a 10-second time budget');
+-- a successful regeneration resets the failure counters
+update public.story_manifests set generator_version = '1' where story_id = pg_temp.zf_story(7);
+select private.regenerate_story_core(pg_temp.zf_story(7), timestamptz '2026-06-16 12:10:00+00');
+select is((select attempts || '/' || coalesce(last_error, 'none') from public.daily_stories where id = pg_temp.zf_story(7)), '0/none', '77 success clears attempts and the error class');
+-- a failing story must never break the heartbeat insert (job_runs.note only allows ^[a-z_:]{1,60}$)
+update public.story_manifests set generator_version = '9' where story_id = pg_temp.zf_story(7);
+update public.daily_stories set manifest_stale_at = timestamptz '2026-06-16 12:20:00+00', locked_until = null where id = pg_temp.zf_story(7);
+select is((select (r ->> 'ok') || '/' || coalesce(r ->> 'cleanup', 'null') from (select private.scheduler_tick(timestamptz '2026-06-16 12:30:00+00') r) z) ~ 'story_retry', true,
+          '78 a failed story is reported as the class story_retry and the tick still records its heartbeat');
 
 select * from finish();
 rollback;

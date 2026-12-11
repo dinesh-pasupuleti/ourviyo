@@ -102,6 +102,9 @@ update public.circles set deleted_at = null where id = pg_temp.zq_k();
 update public.profiles set deletion_requested_at = now() where id = pg_temp.zq_u(1);
 select is(pg_temp.zq_as(1, $$select private.is_author_accessible('00000000-0000-4000-8000-0000000fb001')::text$$), 'false', '15 and with a deletion request');
 update public.profiles set deletion_requested_at = null where id = pg_temp.zq_u(1);
+-- since migration 23 the request also marks the author's finalized stories stale (fail closed); a real request is never undone,
+-- so the fixture clears the flag together with the request
+update public.daily_stories set manifest_stale_at = null where id = (select id from zq_s);
 
 -- ===== table policies (real clock: the June story is long revealed) =======================================================
 select is(pg_temp.zq_as(4, $$select count(*)::text from public.daily_posts$$) || ',' || pg_temp.zq_as(4, $$select count(*)::text from public.daily_stories$$), '0,0', '16 a stranger sees no posts and no stories');

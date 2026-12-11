@@ -71,6 +71,7 @@ insert into zz_allowed_execute values ('public.list_memory_months(uuid)'::regpro
 insert into zz_allowed_execute values ('private.api_list_memory_months(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_highlight_status()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_highlight_status()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.is_author_active(uuid)'::regprocedure, 'authenticated');
 
 -- Migration 17 (cleanup consumer): service-role-only RPCs (public invoker wrappers over private definers)
 insert into zz_allowed_execute values ('public.claim_cleanup(text)'::regprocedure, 'service_role');

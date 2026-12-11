@@ -16,6 +16,8 @@
 -- No client grants: every new function is executable by its owner only (the tick runs as postgres from pg_cron).
 set local role postgres;
 
+alter table public.daily_stories add column last_error text;   -- SQLSTATE of the last failed finalization or regeneration (no ids); not granted to clients
+
 -- ===== pacing and chapters (immutable helpers) ==========================================================================
 -- Target total duration in ms for n photos: piecewise linear through the approved bands (docs/PHASE5_PLAN.md 0.1).
 create function private.story_target_ms(p_n integer) returns integer
@@ -68,6 +70,7 @@ as $$
            coalesce(d.section, d.slot, 0) as sec,
            coalesce(d.width > d.height, false) as landscape
       from public.daily_posts d
+      join public.profiles pr on pr.id = d.user_id and pr.deletion_requested_at is null   -- an author being deleted is out at once (review M2)
       left join public.member_day_windows mw on mw.story_id = d.story_id and mw.user_id = d.user_id
      where d.story_id = p_story and d.status = 'ready'),
   ordered as (
@@ -163,7 +166,8 @@ as $$ select p_body || pg_catalog.jsonb_build_object(
           'content_hash', pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_body::text, 'UTF8')), 'hex')) $$;
 
 -- ===== the barrier ===========================================================================================================
--- circle (share) -> story (update) -> every member-day row of the story (update, ascending user id), all NOWAIT: the tick
+-- circle (share) -> story (update) -> every member-day row of the story (update, ascending user id) -> its ready posts (share),
+-- all NOWAIT: the tick
 -- already holds circle locks from freezing, so it must never wait on a user request (no deadlock is possible); a busy story
 -- raises lock_not_available (55P03) and is retried on the next tick. An in-flight commit or deletion therefore always
 -- completes before the barrier is taken. Returns the story row, or null when the story is gone or its circle is deleted.
@@ -178,6 +182,10 @@ begin
   if not found then return null; end if;
   select * into v_story from public.daily_stories s where s.id = p_story for update nowait;                  -- 3. story
   perform 1 from public.member_day_windows w where w.story_id = p_story order by w.user_id for update nowait;   -- 4. member-day rows
+  -- 5. the story's ready posts, share NOWAIT (review M1): a deletion that does not take the story lock (an operator-run worker, a
+  --    direct Auth-user delete cascading to posts) and is still uncommitted makes the barrier fail with 55P03 instead of building a
+  --    manifest that would list the post after it commits. Never waits, so the lock order is unaffected.
+  perform 1 from public.daily_posts d where d.story_id = p_story and d.status = 'ready' order by d.id for share nowait;
   return v_story;
 end $$;
 
@@ -192,26 +200,27 @@ begin
   if v_story.status <> 'open' or v_story.finalize_after > p_as_of then return 'not_due'; end if;
   v_body := private.build_manifest(p_story, '1');
   if v_body is null then
-    update public.daily_stories s set status = 'empty', finalized_at = p_as_of, manifest_stale_at = null, locked_until = null where s.id = p_story;
+    update public.daily_stories s set status = 'empty', finalized_at = p_as_of, manifest_stale_at = null, locked_until = null, attempts = 0, last_error = null where s.id = p_story;
     return 'empty';
   end if;
   delete from public.story_manifests m where m.story_id = p_story;                                    -- none expected; keeps revision 1 unique
   insert into public.story_manifests (story_id, revision, manifest_version, generator_version, manifest)
   values (p_story, 1, 1, '1', private.manifest_document(v_body, 1));
   update public.daily_stories s
-     set status = 'finalized', finalized_at = p_as_of, current_revision = 1, manifest_stale_at = null, locked_until = null
+     set status = 'finalized', finalized_at = p_as_of, current_revision = 1, manifest_stale_at = null, locked_until = null, attempts = 0, last_error = null
    where s.id = p_story;
   return 'finalized';
 end $$;
 
 create function private.finalize_due_stories(p_as_of timestamptz default pg_catalog.clock_timestamp(), p_limit integer default 100) returns jsonb
-language plpgsql security definer set search_path = ''
+language plpgsql security definer set search_path = '' set lock_timeout = '2s'
 as $$
-declare r record; v_res text; v_fin integer := 0; v_empty integer := 0; v_fail integer := 0;
+declare r record; v_res text; v_fin integer := 0; v_empty integer := 0; v_fail integer := 0; v_t0 timestamptz := pg_catalog.clock_timestamp();
 begin
   for r in select s.id, s.attempts from public.daily_stories s
             where s.status = 'open' and s.finalize_after <= p_as_of and (s.locked_until is null or s.locked_until <= p_as_of)
             order by s.finalize_after, s.id limit greatest(1, least(p_limit, 100)) loop
+    exit when pg_catalog.clock_timestamp() - v_t0 > interval '10 seconds';   -- time budget: the tick holds circle locks (review M3)
     begin
       v_res := private.finalize_story_core(r.id, p_as_of);
       if v_res = 'finalized' then v_fin := v_fin + 1; elsif v_res = 'empty' then v_empty := v_empty + 1;
@@ -223,7 +232,7 @@ begin
       when others then
       v_fail := v_fail + 1;
       update public.daily_stories s
-         set attempts = s.attempts + 1,
+         set attempts = s.attempts + 1, last_error = sqlstate,
              locked_until = p_as_of + pg_catalog.make_interval(mins => least(30, (2 ^ least(s.attempts, 5))::integer))
        where s.id = r.id;
     end;
@@ -243,11 +252,11 @@ begin
   v_mark := v_story.manifest_stale_at;                                                                -- read under the story lock
   select m.generator_version into v_gen from public.story_manifests m
    where m.story_id = p_story and m.revision = v_story.current_revision;
-  v_gen := coalesce(v_gen, '1');                                                                      -- original version (requirement 6)
+  if v_gen is null then raise exception 'unknown_generator' using errcode = '22023'; end if;        -- original version only (requirement 6); fail closed
   v_body := private.build_manifest(p_story, v_gen);
   if v_body is null then                                                                               -- nothing left: no playable story
     delete from public.story_manifests m where m.story_id = p_story;
-    update public.daily_stories s set status = 'empty', manifest_stale_at = null, locked_until = null
+    update public.daily_stories s set status = 'empty', manifest_stale_at = null, locked_until = null, attempts = 0, last_error = null
      where s.id = p_story and s.manifest_stale_at = v_mark;
     if not found then raise exception 'stale_changed' using errcode = 'P0001'; end if;
     return 'empty';
@@ -258,20 +267,21 @@ begin
   delete from public.story_manifests m where m.story_id = p_story and m.revision < v_rev;              -- superseded revisions purged
   -- compare-and-clear: a deletion after the read would have changed the mark (it cannot while the story row is locked; the guard
   -- keeps that true if a future path ever updates the flag without the lock). On mismatch everything here rolls back.
-  update public.daily_stories s set current_revision = v_rev, manifest_stale_at = null, locked_until = null
+  update public.daily_stories s set current_revision = v_rev, manifest_stale_at = null, locked_until = null, attempts = 0, last_error = null
    where s.id = p_story and s.manifest_stale_at = v_mark;
   if not found then raise exception 'stale_changed' using errcode = 'P0001'; end if;
   return 'regenerated';
 end $$;
 
 create function private.regenerate_stale_stories(p_as_of timestamptz default pg_catalog.clock_timestamp(), p_limit integer default 100) returns jsonb
-language plpgsql security definer set search_path = ''
+language plpgsql security definer set search_path = '' set lock_timeout = '2s'
 as $$
-declare r record; v_res text; v_regen integer := 0; v_empty integer := 0; v_fail integer := 0;
+declare r record; v_res text; v_regen integer := 0; v_empty integer := 0; v_fail integer := 0; v_t0 timestamptz := pg_catalog.clock_timestamp();
 begin
   for r in select s.id from public.daily_stories s
             where s.status = 'finalized' and s.manifest_stale_at is not null and (s.locked_until is null or s.locked_until <= p_as_of)
             order by s.manifest_stale_at, s.id limit greatest(1, least(p_limit, 100)) loop
+    exit when pg_catalog.clock_timestamp() - v_t0 > interval '10 seconds';   -- time budget (review M3)
     begin
       v_res := private.regenerate_story_core(r.id, p_as_of);
       if v_res = 'regenerated' then v_regen := v_regen + 1; elsif v_res = 'empty' then v_empty := v_empty + 1;
@@ -283,7 +293,7 @@ begin
       when others then
       v_fail := v_fail + 1;
       update public.daily_stories s
-         set attempts = s.attempts + 1,
+         set attempts = s.attempts + 1, last_error = sqlstate,
              locked_until = p_as_of + pg_catalog.make_interval(mins => least(30, (2 ^ least(s.attempts, 5))::integer))
        where s.id = r.id;
     end;
@@ -385,9 +395,11 @@ begin
               where s.status = 'open' and s.finalize_after <= p_as_of - interval '15 minutes') then v_ok := false; end if;   -- finalization overdue
   if exists (select 1 from public.daily_stories s join public.circles c on c.id = s.circle_id and c.deleted_at is null
               where s.status = 'finalized' and s.manifest_stale_at <= p_as_of - interval '15 minutes') then v_ok := false; end if;   -- regeneration overdue
+  if exists (select 1 from public.daily_stories s join public.circles c on c.id = s.circle_id and c.deleted_at is null
+              where s.status in ('open', 'finalized') and s.attempts >= 3) then v_ok := false; end if;   -- repeated failures (the stale mark moves with deletions)
   -- (stories of a deleted circle are never finalized or regenerated: the circle purge cascades them)
   if coalesce((v_fin ->> 'failed')::integer, 0) > 0 or coalesce((v_regen ->> 'failed')::integer, 0) > 0 then
-    v_note := coalesce(v_note || ';', '') || 'story:retry';                                           -- an error class only, never ids
+    v_note := pg_catalog.left(coalesce(v_note || ':', '') || 'story_retry', 60);                      -- an error class only, never ids (job_runs.note allows ^[a-z_:]{1,60}$)
   end if;
   insert into public.job_runs (job, started_at, finished_at, ok, note) values ('tick', v_started, pg_catalog.clock_timestamp(), v_ok, v_note);
   return pg_catalog.jsonb_build_object('frozen', v_frozen, 'expired', v_expired, 'jobs', v_jobs, 'orphans', v_orphans, 'cleanup', v_note,

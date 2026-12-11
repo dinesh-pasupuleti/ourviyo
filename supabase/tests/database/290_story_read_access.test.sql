@@ -6,7 +6,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(64);
+select plan(71);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -191,6 +191,23 @@ update public.profiles set deletion_requested_at = timestamptz '2026-06-16 09:20
 select ok((select position((select p6::text from zr_p) in (j -> 'posts')::text) = 0 from (select private.get_story_core(pg_temp.zr_u(2), timestamptz '2026-06-16 09:21:00+00', pg_temp.zr_story(1)) as j) z),
           '52 a photo whose author requested account deletion is no longer listed');
 select is(pg_temp.zr_auth(2, timestamptz '2026-06-16 09:21:00+00', array[(select p6 from zr_p)]), 'none', '53 nor signed');
+select ok((select manifest_stale_at is not null from public.daily_stories where id = pg_temp.zr_story(1)), '53a the request marks the author''s finalized stories stale at once (review M1)');
+select is(pg_temp.zr_as(2, format('select count(*)::text from public.daily_posts where id = %L', (select p6 from zr_p))), '0', '53b RLS no longer shows the post (caption, capture time) to other members');
+select is(pg_temp.zr_as(2, format('select count(*)::text from public.get_contributor_profiles() where id = %L', pg_temp.zr_u(6))), '0', '53c nor the author''s profile');
+select private.regenerate_story_core(pg_temp.zr_story(1), timestamptz '2026-06-16 09:22:00+00');
+select is((select j -> 'manifest' ->> 'photo_count' from (select private.get_story_core(pg_temp.zr_u(2), timestamptz '2026-06-16 09:23:00+00', pg_temp.zr_story(1)) as j) z), '1',
+          '53d the regenerated manifest no longer lists the author');
+-- a manifest that disagrees with the visible photos is withheld (review L1)
+update public.story_manifests set manifest = jsonb_set(manifest, '{collage,order}', '[]'::jsonb) where story_id = pg_temp.zr_story(1);
+select is((select (j ->> 'updating') || '/' || coalesce(j -> 'manifest' ->> 'photo_count', 'none') from (select private.get_story_core(pg_temp.zr_u(2), timestamptz '2026-06-16 09:24:00+00', pg_temp.zr_story(1)) as j) z),
+          'true/none', '53e a manifest that does not match the visible photos is withheld (collage only)');
+-- a story with no visible photo is not available (review L1)
+update public.profiles set deletion_requested_at = timestamptz '2026-06-16 09:25:00+00' where id = pg_temp.zr_u(2);
+select is(pg_temp.zr_get(10, timestamptz '2026-06-16 09:26:00+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '53f fixture viewer 10 is no member: not available');
+update public.circle_memberships set left_at = null, left_reason = null where circle_id = pg_temp.zr_k(1) and user_id = pg_temp.zr_u(7);
+select is(pg_temp.zr_get(7, timestamptz '2026-06-16 09:26:00+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '53g every visible author is being deleted: not available (no empty story)');
+update public.profiles set deletion_requested_at = null where id = pg_temp.zr_u(2);
+update public.circle_memberships set left_at = timestamptz '2026-06-16 08:30:00+00', left_reason = 'left' where circle_id = pg_temp.zr_k(1) and user_id = pg_temp.zr_u(7);
 -- the viewer's own account deletion request ends everything
 update public.profiles set deletion_requested_at = timestamptz '2026-06-16 09:30:00+00' where id = pg_temp.zr_u(3);
 select is(pg_temp.zr_get(3, timestamptz '2026-06-16 09:31:00+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '54 a viewer being deleted sees nothing');

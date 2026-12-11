@@ -47,6 +47,12 @@ begin
            'chapter', case p.chapter when 1 then 'morning' when 2 then 'afternoon' when 3 then 'evening' else 'night' end,
            'order', p.ord) order by p.ord), '[]'::jsonb)
     into v_posts from private.story_visible_posts(p_story) p;
+  if v_posts = '[]'::jsonb then raise exception 'not_available' using errcode = 'P0002'; end if;   -- nothing visible: same as no story (review L1)
+  -- a manifest must list exactly the visible photos; otherwise it is withheld and the collage is used (review L1)
+  if v_manifest is not null and (select pg_catalog.array_agg(x order by x) from pg_catalog.jsonb_array_elements_text(v_manifest -> 'collage' -> 'order') x)
+                             is distinct from (select pg_catalog.array_agg(e ->> 'id' order by e ->> 'id') from pg_catalog.jsonb_array_elements(v_posts) e) then
+    v_manifest := null;
+  end if;
   select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('user_id', pr.id, 'display_name', pr.display_name) order by pr.id), '[]'::jsonb)
     into v_people
     from public.profiles pr
@@ -75,22 +81,24 @@ begin
     raise exception 'invalid_request' using errcode = '22023';
   end if;
   return query
-    select s.id, s.circle_id, c.name, s.local_date,
-           (select pg_catalog.count(*)::integer from private.story_visible_posts(s.id)),
-           (select pg_catalog.count(distinct v.user_id)::integer from private.story_visible_posts(s.id) v),
-           (select v.post_id from private.story_visible_posts(s.id) v order by v.ord limit 1),   -- first available photo (P5-D4)
-           r.reveal_at, r.reveal_at > p_as_of - interval '24 hours', s.manifest_stale_at is not null
-      from public.daily_stories s
-      join public.circles c on c.id = s.circle_id and c.deleted_at is null
-      join public.circle_memberships m on m.circle_id = s.circle_id and m.user_id = p_uid and m.left_at is null
-      join public.story_member_reveals r on r.story_id = s.id and r.user_id = p_uid
-     where s.status = 'finalized' and s.current_revision >= 1 and s.local_date >= m.first_eligible_date and r.reveal_at <= p_as_of
-       and (p_circle is null or s.circle_id = p_circle)
-       and (p_before_date is null or (s.local_date, s.id) < (p_before_date, p_before_story))
-       and private.story_viewable(p_uid, s.id, p_as_of)                                     -- the single predicate, as the final word
-       and exists (select 1 from private.story_visible_posts(s.id))
-     order by s.local_date desc, s.id desc
-     limit p_limit;
+    select z.id, z.circle_id, z.name, z.local_date, agg.n, agg.people, agg.cover, z.reveal_at, z.reveal_at > p_as_of - interval '24 hours', z.stale
+      from (select s.id, s.circle_id, c.name, s.local_date, r.reveal_at, s.manifest_stale_at is not null as stale
+              from public.daily_stories s
+              join public.circles c on c.id = s.circle_id and c.deleted_at is null
+              join public.circle_memberships m on m.circle_id = s.circle_id and m.user_id = p_uid and m.left_at is null
+              join public.story_member_reveals r on r.story_id = s.id and r.user_id = p_uid
+             where s.status = 'finalized' and s.current_revision >= 1 and s.local_date >= m.first_eligible_date and r.reveal_at <= p_as_of
+               and (p_circle is null or s.circle_id = p_circle)
+               and (p_before_date is null or (s.local_date, s.id) < (p_before_date, p_before_story))
+               and exists (select 1 from public.daily_posts d join public.profiles ap on ap.id = d.user_id and ap.deletion_requested_at is null
+                            where d.story_id = s.id and d.status = 'ready')                   -- cheap, indexed (review L4)
+               and private.story_viewable(p_uid, s.id, p_as_of)                             -- the single predicate, as the final word
+             order by s.local_date desc, s.id desc
+             limit p_limit) z
+      cross join lateral (select pg_catalog.count(*)::integer as n, pg_catalog.count(distinct v.user_id)::integer as people,
+                                 (pg_catalog.array_agg(v.post_id order by v.ord))[1] as cover          -- first available photo (P5-D4)
+                            from private.story_visible_posts(z.id) v) agg
+     order by z.local_date desc, z.id desc;
 end $$;
 create function private.api_list_memories(p_circle uuid, p_before_date date, p_before_story uuid, p_limit integer)
 returns table (story_id uuid, circle_id uuid, circle_name text, local_date date, photo_count integer, contributor_count integer,
@@ -118,8 +126,9 @@ begin
       join public.story_member_reveals r on r.story_id = s.id and r.user_id = p_uid
      where s.status = 'finalized' and s.current_revision >= 1 and s.local_date >= m.first_eligible_date and r.reveal_at <= p_as_of
        and (p_circle is null or s.circle_id = p_circle)
+       and exists (select 1 from public.daily_posts d join public.profiles ap on ap.id = d.user_id and ap.deletion_requested_at is null
+                    where d.story_id = s.id and d.status = 'ready')
        and private.story_viewable(p_uid, s.id, p_as_of)
-       and exists (select 1 from private.story_visible_posts(s.id))
      group by 1 order by 1 desc;
 end $$;
 create function private.api_list_memory_months(p_circle uuid) returns table (month date, stories integer)
@@ -151,18 +160,20 @@ begin
       circle_id := r.cid; state := 'ready'; story_id := v.id; local_date := v.local_date; reveal_at := v.reveal_at;
       cover_post_id := (select x.post_id from private.story_visible_posts(v.id) x order by x.ord limit 1);
       contributor_ids := null;
-      return next; continue;
+      return next;                                       -- a circle may show both: yesterday's highlight and today's arriving one (review L6)
     end if;
     -- arriving: collection ended (past F), reveal still ahead for this viewer, at least one contribution (who, not what: D6)
     select s.id, s.local_date, rv.reveal_at into v
       from public.daily_stories s join public.story_member_reveals rv on rv.story_id = s.id and rv.user_id = p_uid
      where s.circle_id = r.cid and s.local_date >= r.fed and s.status in ('open', 'finalized') and s.finalize_after <= p_as_of
        and rv.reveal_at > p_as_of
-       and exists (select 1 from public.daily_contributions dc where dc.circle_id = s.circle_id and dc.local_date = s.local_date)
+       and exists (select 1 from public.daily_contributions dc join public.profiles ap on ap.id = dc.user_id and ap.deletion_requested_at is null
+                    where dc.circle_id = s.circle_id and dc.local_date = s.local_date)
      order by s.local_date desc limit 1;
     if found then
       circle_id := r.cid; state := 'arriving'; story_id := null; local_date := v.local_date; reveal_at := v.reveal_at; cover_post_id := null;
       contributor_ids := (select pg_catalog.array_agg(dc.user_id order by dc.user_id) from public.daily_contributions dc
+                           join public.profiles ap on ap.id = dc.user_id and ap.deletion_requested_at is null       -- review L2
                            where dc.circle_id = r.cid and dc.local_date = v.local_date);
       return next;
     end if;
@@ -216,6 +227,39 @@ begin
      order by d.id;
 end $$;
 
+-- ===== review M1: authors whose account deletion was requested disappear from the older RLS paths too ======================
+-- (Before Phase 5 no story was ever viewable, so these policies were unreachable for other members.)
+-- profiles RLS hides other users' rows from the caller, so the author check needs a definer helper (returns a boolean only)
+create function private.is_author_active(p_user uuid) returns boolean
+language sql stable security definer set search_path = ''
+as $$ select exists (select 1 from public.profiles p where p.id = p_user and p.deletion_requested_at is null) $$;
+drop policy posts_read on public.daily_posts;
+create policy posts_read on public.daily_posts for select to authenticated
+  using ((user_id = (select auth.uid()) and (select private.is_author_accessible(id)))
+         or (status = 'ready' and (select private.is_story_viewable(story_id)) and private.is_author_active(user_id)));
+create or replace function private.can_see_contributor(p_user uuid) returns boolean
+language sql stable security definer set search_path = ''
+as $$ select p_user = (select auth.uid())
+          or exists (select 1 from public.daily_posts d join public.profiles ap on ap.id = d.user_id and ap.deletion_requested_at is null
+                      where d.user_id = p_user and d.status = 'ready' and private.is_story_viewable(d.story_id)) $$;
+-- An account deletion request marks every finalized story with a ready post by that author stale in the same transaction, so
+-- no manifest listing the author is served (RLS and get_story) and the tick rebuilds it without them (generator v1 excludes them).
+-- Lock order: the request holds the user's profile row (level 1) and then updates story rows (level 3); it skips the circle level,
+-- which the approved order allows. Regeneration never waits (NOWAIT).
+create function private.profiles_mark_author_stories_stale() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if new.deletion_requested_at is not null and old.deletion_requested_at is null then
+    update public.daily_stories s set manifest_stale_at = greatest(coalesce(s.manifest_stale_at, '-infinity'::timestamptz), pg_catalog.clock_timestamp())
+     where s.status = 'finalized'
+       and s.id in (select d.story_id from public.daily_posts d where d.user_id = new.id and d.status = 'ready');
+  end if;
+  return new;
+end $$;
+create trigger profiles_mark_author_stories_stale after update of deletion_requested_at on public.profiles
+  for each row execute function private.profiles_mark_author_stories_stale();
+
 -- ===== grants (re-applied after every create: the default-deny event trigger resets them) ==================================
 revoke all on function
   private.story_visible_posts(uuid),
@@ -224,11 +268,14 @@ revoke all on function
   public.list_memories(uuid, date, uuid, integer),
   private.list_memory_months_core(uuid, timestamptz, uuid), private.api_list_memory_months(uuid), public.list_memory_months(uuid),
   private.get_highlight_status_core(uuid, timestamptz), private.api_get_highlight_status(), public.get_highlight_status(),
-  private.authorize_image_access_core(uuid, timestamptz, uuid[], text)
+  private.authorize_image_access_core(uuid, timestamptz, uuid[], text),
+  private.can_see_contributor(uuid), private.profiles_mark_author_stories_stale(), private.is_author_active(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function
   private.api_get_story(uuid), public.get_story(uuid),
   private.api_list_memories(uuid, date, uuid, integer), public.list_memories(uuid, date, uuid, integer),
   private.api_list_memory_months(uuid), public.list_memory_months(uuid),
-  private.api_get_highlight_status(), public.get_highlight_status()
+  private.api_get_highlight_status(), public.get_highlight_status(),
+  private.can_see_contributor(uuid),                                   -- unchanged grant, re-applied after create or replace
+  private.is_author_active(uuid)                                       -- used by the posts_read policy
   to authenticated;

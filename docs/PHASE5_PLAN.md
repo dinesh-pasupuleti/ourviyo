@@ -21,7 +21,7 @@ This section **supersedes** anything below that disagrees (notably the pacing ta
 - **Photos per scene** g: 1 for n of 1-4; 2 for 5-12; 3 for 13-24; 4 for 25-60; 5 for 61-90; 6 for 91-120. Each chapter of m photos becomes ceil(m/g) scenes whose sizes differ by at most one (larger first), so every photo appears exactly once and no tile is ever empty.
 - **Chapter introductions:** an introduction card per non-empty chapter, 1.2 s for 5-12 photos and 1.5 s from 13; stories of 1-4 photos show the chapter name over the first scene (no card), so they are not padded.
 - **Scene time:** the budget T minus the cards is shared by weight (2 + photos in the scene), each scene clamped to 2.8-8.0 s and rounded down to 100 ms (the 2.8 s floor only binds for a single photo inside a 5-12 photo story); a 1-photo story is one 7.0 s scene. Larger compositions stay longer; nothing flashes by. Every size from 1 to 120 is checked against the approved bands by pgTAP 280 in two distributions.
-- **Layout id** `g<k>l<L>`: k photos, L of them landscape (width > height; square counts as portrait), 27 ids in total. Each scene also carries `variant` = (scene ordinal mod 4) so the client can rotate between equivalent editorial templates and avoid repetition. Templates and slot shapes live in the client registry, are frozen once shipped, and place landscapes in landscape slots and portraits in portrait slots in chronological order (limits cropping).
+- **Layout id** `g<k>l<L>`: k photos, L of them landscape (width > height; square counts as portrait), 27 ids in total. Each scene also carries `variant` = (chapter number + scene index within the chapter) mod 4, so a deletion in another chapter never changes it, so the client can rotate between equivalent editorial templates and avoid repetition. Templates and slot shapes live in the client registry, are frozen once shipped, and place landscapes in landscape slots and portraits in portrait slots in chronological order (limits cropping).
 - **Manifest v1** adds `duration_ms` and, per scene, `variant`; `content_hash` covers the body without `revision`, so a regenerated revision with unchanged content keeps its hash.
 
 ### 0.2 Finding while planning migration 22: latent deadlock in deletions of a finalized story
@@ -48,12 +48,12 @@ This section **supersedes** anything below that disagrees (notably the pacing ta
 
 ### 2.2 Manifest v1: deterministic and versioned [Delegated]
 ```
-{ "manifest_version": 1, "generator_version": 1,
+{ "manifest_version": 1, "generator_version": "1",
   "story_id", "circle_id", "local_date", "revision", "photo_count", "cover_post_id",
   "chapters": [ { "key": "morning" | "afternoon" | "evening" | "night", "title_ms",
-                  "scenes": [ { "layout": "g3.lpp", "ms": 3200, "posts": ["<post id>", ...] } ] } ],
-  "collage": { "order": ["<post id>", ...] },
-  "content_hash": "<sha256 of the canonical body>" }
+                  "scenes": [ { "layout": "g3l1", "variant": 2, "ms": 3200, "posts": ["<post id>", ...] } ] } ],
+  "duration_ms", "collage": { "order": ["<post id>", ...] },
+  "revision", "content_hash": "<sha256 of the canonical body without revision and content_hash>" }
 ```
 - **IDs only:** no URLs, paths, names or captions (they are fetched with authorization at read time, so a later deletion or authorization change is honoured).
 - **Determinism:** built in SQL from rows only (no clock, no randomness), ordered by the stable tie-breakers `(chapter, chapter-local time, captured_at, user_id, section, post id)`; local times in the contributor's frozen zone (`member_day_windows.tz`). `content_hash` (SHA-256 of the canonical jsonb text) proves byte-identical output in tests and lets clients detect a changed revision.
@@ -217,3 +217,7 @@ Push notifications and the highlight-ready message (Phase 6); notification deep 
 Informational (Delegated, no answer needed unless you object): regeneration keeps the story's original generator version; no request-time finalization; story routes use the opaque story id (notification deep links follow in Phase 6).
 
 **Nothing in this plan is implemented. On approval, work starts at stage 5.1; every hosted change (migration push) follows the existing reviewed workflow and your approval rules.**
+
+## 13. Implementation record
+### 13.1 Migration 22 review (independent security review, 2026-12-11): no Critical or High
+Fixed before deployment: **M1** the barrier also share-locks the story's ready posts NOWAIT, so a deletion outside the story lock (an operator-run worker, an Auth user deleted directly) can never be published in a manifest; **M2** posts of authors whose account deletion was requested are excluded from generation, `get_story`, memories and signing at once; **M3** both batches stop after a 10-second time budget and wait at most 2 s for a lock (bounded at 100 stories); **Low 1** a missing original revision fails closed (`unknown_generator`) instead of using v1; **Low 2** an alarm on 3 or more consecutive failures (the stale mark moves with every deletion, so age alone could hide a stuck story); **Low 3** `lock_timeout` on the batch workers; **Low 4** `daily_stories.last_error` keeps the SQLSTATE only (no ids; not granted to clients); success resets attempts; **Low 6** this document now matches the implemented manifest shape; **Low 7** the tick test holds the tick lock and asserts the steps. **Accepted and documented:** **Low 5** the private cores accept any as-of instant (owner-only; tests and the concurrency runner rely on it; it can never reveal early because reveal times are frozen); **Low 8** chapter assignment depends on the server's tz database, so a future tzdata change could alter chapters of a later regeneration; the two generator helpers stay SECURITY DEFINER (harmless, owner-only). The function-level `statement_timeout` of the tick does not re-arm the timer of the calling cron statement; the time budget is the real bound.

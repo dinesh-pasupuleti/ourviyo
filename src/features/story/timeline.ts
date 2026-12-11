@@ -1,0 +1,87 @@
+/**
+ * The story timeline: a flat list of steps (chapter introductions and scenes) with start times, built from a validated manifest.
+ * The player keeps ONE elapsed-time clock (a Reanimated shared value) and asks this module which step is current, where to go
+ * on previous / next, and how far each chapter's progress segment is. Pure: unit-tested with node:test.
+ */
+import type { ChapterKey, Manifest, Scene } from './manifest.ts';
+
+export type Step =
+  | { kind: 'title'; chapter: ChapterKey; chapterIndex: number; startMs: number; ms: number }
+  | { kind: 'scene'; chapter: ChapterKey; chapterIndex: number; sceneIndex: number; startMs: number; ms: number; scene: Scene; overlayTitle: boolean };
+
+export type Timeline = { steps: Step[]; totalMs: number; chapters: { key: ChapterKey; startMs: number; endMs: number }[] };
+
+export function buildTimeline(m: Manifest): Timeline {
+  const steps: Step[] = [];
+  const chapters: Timeline['chapters'] = [];
+  let t = 0;
+  m.chapters.forEach((c, ci) => {
+    const start = t;
+    if (c.titleMs > 0) {
+      steps.push({ kind: 'title', chapter: c.key, chapterIndex: ci, startMs: t, ms: c.titleMs });
+      t += c.titleMs;
+    }
+    c.scenes.forEach((scene, si) => {
+      // stories of 1-4 photos have no introduction card: the chapter name rides over the chapter's first scene
+      steps.push({ kind: 'scene', chapter: c.key, chapterIndex: ci, sceneIndex: si, startMs: t, ms: scene.ms, scene, overlayTitle: c.titleMs === 0 && si === 0 });
+      t += scene.ms;
+    });
+    chapters.push({ key: c.key, startMs: start, endMs: t });
+  });
+  return { steps, totalMs: t, chapters };
+}
+
+/** Index of the step playing at elapsed time `ms` (clamped to the story). */
+export function stepIndexAt(tl: Timeline, ms: number): number {
+  if (tl.steps.length === 0) return -1;
+  if (ms <= 0) return 0;
+  if (ms >= tl.totalMs) return tl.steps.length - 1;
+  let lo = 0;
+  let hi = tl.steps.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (tl.steps[mid].startMs <= ms) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Where "next" goes: the start of the following step, or the end of the story (the end card). */
+export function nextStart(tl: Timeline, ms: number): number {
+  const i = stepIndexAt(tl, ms);
+  return i < 0 || i + 1 >= tl.steps.length ? tl.totalMs : tl.steps[i + 1].startMs;
+}
+
+/**
+ * Where "previous" goes: back to the start of the current step when more than a moment has played (like a music player),
+ * otherwise to the start of the previous step. At the end card it returns to the last step.
+ */
+export function previousStart(tl: Timeline, ms: number, graceMs = 800): number {
+  if (tl.steps.length === 0) return 0;
+  if (ms >= tl.totalMs) return tl.steps[tl.steps.length - 1].startMs;
+  const i = stepIndexAt(tl, ms);
+  const cur = tl.steps[i];
+  if (ms - cur.startMs > graceMs || i === 0) return cur.startMs;
+  return tl.steps[i - 1].startMs;
+}
+
+/** Fill (0..1) of each chapter's progress segment at elapsed time `ms`. */
+export function chapterProgress(tl: Timeline, ms: number): number[] {
+  return tl.chapters.map((c) => (ms <= c.startMs ? 0 : ms >= c.endMs ? 1 : (ms - c.startMs) / Math.max(1, c.endMs - c.startMs)));
+}
+
+/** Screen-reader summary of a step ("Morning: photos by Asha and Ben"). */
+export function stepSummary(step: Step, nameOf: (postId: string) => string, chapterLabel: (c: ChapterKey) => string): string {
+  if (step.kind === 'title') return chapterLabel(step.chapter);
+  const names = [...new Set(step.scene.posts.map(nameOf))];
+  const who = names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const noun = step.scene.posts.length === 1 ? 'Photo' : `${step.scene.posts.length} photos`;
+  return `${chapterLabel(step.chapter)}: ${noun} by ${who}`;
+}
+
+/** Same step index after a manifest revision, when possible: the first step containing the photo that was on screen. */
+export function resumeIndex(tl: Timeline, postIdOnScreen: string | null): number {
+  if (!postIdOnScreen) return 0;
+  const i = tl.steps.findIndex((s) => s.kind === 'scene' && s.scene.posts.includes(postIdOnScreen));
+  return i < 0 ? 0 : i;
+}
