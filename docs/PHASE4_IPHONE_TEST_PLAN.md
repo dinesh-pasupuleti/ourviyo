@@ -1,4 +1,6 @@
-# Phase 4 iPhone verification checklist (owner-run; updated for STRICT TIME SECTIONS and camera capture rules; NOT RUN yet under the new policy)
+# Phase 4 iPhone verification checklist (owner-run; updated for STRICT TIME SECTIONS and camera capture rules)
+
+> **Status (2026-12-11): DEFERRED by owner decision** to the consolidated pre-beta device pass (`docs/PRE_BETA_MANUAL_TESTING.md`). Not run under the section policy; nothing here is claimed as passed. Re-read it against the build current at that time.
 
 **First run `git pull`** (the current backend requires the app build that sends camera capture times).
 

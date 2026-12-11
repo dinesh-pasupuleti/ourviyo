@@ -1,4 +1,6 @@
-# Ourviyo: Phase 3 iPhone multi-account test plan (manual; NOT RUN yet)
+# Ourviyo: Phase 3 iPhone multi-account test plan (manual)
+
+> **Status:** owner-reported 2026-12-02: the 10 functional areas work on a physical iPhone (`docs/PHASE2_TESTING.md`). Step 14 (production deep link) and Android remain deferred to the pre-beta pass (`docs/PRE_BETA_MANUAL_TESTING.md`).
 
 Prerequisites: the OTP-only hook verified (`docs/AUTH_PASSWORD_PATH.md`), Expo Go on the iPhone, `.env.local` configured. You need **two accounts**: use your own email as Account A, and a second address you control (an alias or another mailbox) as Account B. Optionally a third (C) as a stranger. Use one phone and sign out and in between accounts (or a second device). Android is deferred (pre-beta gate). Record PASS or FAIL with notes; do not claim a step passed unless you did it.
 
