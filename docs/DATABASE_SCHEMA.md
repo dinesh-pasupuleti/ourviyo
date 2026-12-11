@@ -7,7 +7,7 @@
 ### Configuration and identity
 | Table | Key columns | Notes |
 |---|---|---|
-| `app_config` (single row) | `max_circle_members` (20), `max_circles_per_user` (5), `photo_limit_options` ({1,4,6}), `default_photo_limit` (4), `reveal_local_time` (08:00), reminder window (06:00-24:00) and lead (30 min), `pending_upload_ttl_minutes` (30), plus **Defaults**: `caption_max_chars` (100), `signed_url_ttl_seconds` (300, D14 unresolved), `stale_notification_hours` (12) | Read through a function. `max_story_photos()` is derived: `max_circle_members x max(photo_limit_options)` (120). |
+| `app_config` (single row) | `max_circle_members` (20), `max_circles_per_user` (5), `photo_limit_options` ({1,4,6}), `default_photo_limit` (4), `reveal_local_time` (08:00), reminder window (06:00-24:00) and lead (30 min), `pending_upload_ttl_minutes` (30), plus **Defaults**: `caption_max_chars` (100), `signed_url_ttl_seconds` (300, D14 approved 2026-12-11; the `sign-images` function fixes 300 s), `stale_notification_hours` (12) | Read through a function. `max_story_photos()` is derived: `max_circle_members x max(photo_limit_options)` (120). |
 | `profiles` | `id` (= auth.users.id), `display_name`, `avatar_path`, `timezone` (validated IANA), `timezone_changed_at`, `deletion_requested_at`, `created_at` | Created on sign-up. `deletion_requested_at` ends all author-access exceptions. Reads through the limited contributor view (below). |
 | `timezone_changes` | `user_id`, `old_tz`, `new_tz`, `changed_at` | Audit and cooldown. |
 | `notification_prefs` | `user_id`, `capture_reminders_enabled`, `highlight_ready_enabled`, quiet-hours columns (semantics unresolved, Phase 6) | Owner only. |

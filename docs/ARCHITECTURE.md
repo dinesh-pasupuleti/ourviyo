@@ -164,9 +164,9 @@ Supabase's own objects (`cron`, `net`, `vault`, `auth`, `storage`, `realtime`, `
 - Local times are computed in SQL, not in JavaScript, so runtimes cannot drift. Same input yields a byte-identical manifest.
 
 ### Adaptive layouts [Approved + Delegated]
-- Layouts use only available photos. No blank, black or placeholder tiles. Empty chapters are skipped. Density, sizes, transitions and duration adapt from 1 to 120 photos. Target duration about 60 s **[Default]**, packing more photos per scene (and shortening dwell) as counts grow. Detailed layouts and animation choices are delegated to the UI/UX designer and mobile engineer in Phase 5.
+- Layouts use only available photos. No blank, black or placeholder tiles. Empty chapters are skipped. Density, sizes, transitions and duration adapt from 1 to 120 photos, following the **approved pacing targets** (PRD D7, P5-D1: 1 photo 6-8 s up to 61-120 photos 65-90 s; every photo appears at least once), packing more photos per scene as counts grow rather than shortening dwell below a comfortable minimum. Detailed layouts and animation choices are delegated to the UI/UX designer and mobile engineer in Phase 5.
 - Extensibility: a **layout registry** keyed by `layout_id` plus `generator_version`. Layout IDs are never removed. Old manifests keep rendering by their stored IDs, and an unsupported version or layout falls back to the collage, which needs only the photo list.
-- The generator is a TypeScript pure function in an Edge Function, invoked only when finalization or regeneration is due **[Delegated]**.
+- The generator is a deterministic PL/pgSQL function in the `private` schema, run inside the finalization and regeneration transactions under the finalization barrier (**owner-approved 2026-12-11, P5-D9**; supersedes the earlier Edge Function sketch). No Edge Function, `pg_net` call or service credential is involved. Old generators are never removed; regeneration reuses the story's original `generator_version`. All animation and rendering stay on the device.
 - Capacity: `max_story_photos() = max_circle_members x max(photo_limit options)`, currently 20 x 6 = **120**. If either configuration rises, revalidate the playback budget.
 
 ### Deletion and regeneration [Approved + Delegated]
@@ -176,7 +176,7 @@ Supabase's own objects (`cron`, `net`, `vault`, `auth`, `storage`, `realtime`, `
 ## 8. Playback, performance and accessibility [Delegated]
 - A single shared progress clock (one Reanimated shared value) drives the story; pause freezes it. Animate transform and opacity only.
 - Mount only the current and next scene. Eagerly load thumbs; load `display` for the next one or two scenes only. Cap simultaneously visible images (about 4-6). No blur or glass effects in the story. Test Android `decodeFormat: 'rgb'` as a low-end fallback.
-- `expo-image` (installed) caches to disk and memory. Use a **stable cache key** (`post_id` plus variant), not the signed URL.
+- `expo-image` (installed). **Memory-only caching for private photos (owner-approved P5-D7)**: nothing is written to the disk cache; the memory cache and the signed-URL cache are cleared on sign-out, on access revocation (a denied request) and when a manifest revision removes photos. Use a **stable cache key** (`post_id` plus variant), not the signed URL. Previously downloaded images and issued URLs cannot be erased remotely.
 - Reduced motion: replace pans, zooms and crossfades with cuts or simple fades, and do not autoplay by default (manual stepping). Verify the Reanimated reduced-motion API against SDK 58 docs before implementation.
 - Screen reader: scene summaries ("Morning: photos by A and B"), labelled controls, 44 pt targets, autoplay always pausable.
 - Performance acceptance is tested on a low-end Android device and an older iPhone with the 120-photo case; budgets are set from measurements, not assumed.
@@ -225,8 +225,8 @@ Client RPCs must live in `public` (the only schema the Data API exposes) as thin
 
 ## 12. Privacy limits (documented, not fully preventable)
 - Content already downloaded or screenshotted cannot be recalled.
-- A signed URL issued before access was revoked stays valid until it expires (TTL **[Default]** 300 s).
-- `expo-image` caches photos on disk (Android up to 250 MB per the docs; iOS evicts after a week unread and has no default size cap). The client clears the whole private cache (`Image.clearDiskCache()` and `Image.clearMemoryCache()`) on sign-out and when it detects an access change (a denied request). It cannot clear selectively.
+- A signed URL issued before access was revoked stays valid until it expires (TTL **300 s, approved as D14 on 2026-12-11**).
+- Private photos are cached in memory only (P5-D7), never on disk. The client clears the memory cache (`Image.clearMemoryCache()`, whole cache only; it cannot clear selectively) and its signed-URL cache on sign-out, on a denied request and on a manifest revision that removes photos. What the operating system or a screenshot kept cannot be recalled.
 - Manifests are not persisted on the device.
 - The server stops issuing new URLs and access immediately on leave, removal, circle deletion or deletion of the content.
 

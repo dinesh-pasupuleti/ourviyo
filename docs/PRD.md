@@ -27,14 +27,14 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 | D4 | Photo sources and captions | Approved; caption 100 characters approved; **gallery photos must be captured in the active section (2026-12-02)** |
 | D5 | Retention and deletion | Approved |
 | D6 | Pre-reveal visibility | Approved |
-| D7 | Highlight viewing experience and adaptive collage | Approved (detailed layouts delegated to Phase 5) |
+| D7 | Highlight viewing experience and adaptive collage | Approved; **Phase 5 details approved 2026-12-11 (P5-D1 to P5-D15)** |
 | D8 | Circle rules | Approved |
 | D9 | Invitations | Approved (hardening details are Defaults) |
 | D10 | Authentication | Approved (email OTP, 6 digits, 10-minute expiry; 18+ by self-declaration approved 2026-12-01) |
 | D11 | Dynamic daily reminders | Approved; **per-section reminders, sections now restrict submissions (2026-12-02)** |
 | D12 | Distribution | Approved, subject to distribution requirements and owner approval |
 | D13 | Compliance | **Unresolved** |
-| D14 | Signed-URL TTL | **Unresolved** (300 s is a Default) |
+| D14 | Signed-URL TTL | **Approved 2026-12-11: 300 s, fixed by the server** (P5-D16) |
 | D15 | Former members | Approved |
 | D16 | Brand and visual identity | Approved direction 2026-12-01: **First Light** (warm cream, soft ink, ember; shared personal journal). Exact palette, type and assets are Delegated and live in `docs/DESIGN_SYSTEM.md` |
 | D17 | New-member history access | Approved (Option B) |
@@ -102,6 +102,20 @@ Adaptive collage and partial participation:
 - Detailed visual layouts and animations are delegated to the UI/UX designer and mobile engineer in Phase 5.
 - Backend: one deterministic, versioned manifest per shared story date (photo references, ordering, chapters, layout instructions). Access requires successful finalization, membership eligibility and viewer-specific reveal authorization. No server-side MP4.
 
+**Phase 5 decisions (owner-approved 2026-12-11; `docs/PHASE5_PLAN.md` section 0):**
+- **Pacing (P5-D1):** adaptive duration, flexible design targets, not rigid: 1 photo 6-8 s; 2-4 photos 10-16 s; 5-12 photos 18-30 s; 13-24 photos 30-45 s; 25-60 photos 45-65 s; 61-120 photos 65-90 s. **Every available photo appears at least once.** Comfortable viewing, cinematic pacing, adaptive multi-photo compositions; no overly fast transitions.
+- **Chapters (P5-D2):** morning, afternoon, evening and night by capture time, independent of the submission sections; empty chapters skipped.
+- **Captions (P5-D3):** shown in single-photo scenes; every caption stays reachable in the collage and the fullscreen viewer.
+- **Cover (P5-D4):** the first available photo in story order, recomputed deterministically after a deletion.
+- **Player (P5-D5):** dark background in both system themes. **Reduced motion (P5-D6):** manual navigation, no automatic playback.
+- **Caching (P5-D7):** memory-only image caching for the MVP; app-controlled cached content is cleared on sign-out, on access revocation and on relevant manifest changes. Previously downloaded images and issued signed URLs **cannot** be remotely erased, and no such claim is made.
+- **Keep awake (P5-D8):** `expo-keep-awake`, the only new dependency, active only during foreground playback and released on pause, backgrounding, exit and errors.
+- **Generation (P5-D9):** deterministic manifest generation in PostgreSQL; all animation and rendering stay on the device. **Validation (P5-D10):** hand-written runtime validation (no Zod); malformed or unsupported manifests fail safely.
+- **Empty days (P5-D11):** no playable story; calm empty states, never blank photo placeholders.
+- **Privacy cover (P5-D12):** app-switcher cover on photo screens; device verification deferred. **Pinch zoom (P5-D13):** deferred.
+- **Rate limits (P5-D14):** existing image-access limits retained; a legitimate 120-photo story, collage, preloading and replay must not be throttled (batched, de-duplicated requests).
+- **Device budgets (P5-D15):** physical-device frame-rate, memory and comprehensive manual testing are deferred to the consolidated pre-beta pass; automated performance-related tests and both platform bundle checks remain mandatory; device budgets are not claimed as met.
+
 ### D8 Circle rules [Approved]
 - Maximum **20 members** per circle (including the creator) and **5 circles per user**. Both enforced on the backend, including concurrent operations, and centrally configurable.
 - Creator-only administration for MVP. Ownership transfer is supported. Multiple admins are out of scope.
@@ -167,9 +181,7 @@ Adaptive collage and partial participation:
 | Creator-only invitation creation | |
 | Invitations revocable, expiring and brute-force protected | |
 | Pending photo-limit changes can be cancelled or replaced before taking effect | |
-| Target story duration about 60 seconds, adapting to photo count and device performance | |
 | Suppress highlight-ready notifications more than 12 hours after the reveal time | |
-| Signed-URL TTL of 300 seconds | Final value is D14 |
 | Users can disable capture reminders | D11 requires respecting preferences |
 
 ## 3. Delegated engineering decisions
@@ -179,7 +191,6 @@ Specified in `docs/ARCHITECTURE.md`; summary: request-time freeze enforcement, p
 | Item | Status | Needed by |
 |---|---|---|
 | D13 compliance: privacy policy, terms, report/block, account-deletion UX and legal retention, app-store requirements (verify before submission). The 18+ self-declaration mechanism is approved (D10) but is not legal compliance | Unresolved (partially: age mechanism) | Phase 7 (drafts tracked from Phase 2) |
-| D14 final signed-URL TTL | Unresolved (300 s default) | Phase 4 |
 | D16 brand: direction approved (First Light); final logo, palette values and type are Delegated and reviewed in Phase 2 | Direction approved | Phase 2 |
 | Quiet-hours definition and whether they also apply to highlight-ready notifications | Unresolved | Phase 6 |
 | Cap on daily notification volume | Unresolved | Phase 6 |
