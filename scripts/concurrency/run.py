@@ -829,13 +829,183 @@ def s_dead_letter_requeue():
     return res == "ok", f"in-transaction result={res}; rows left={q_leftovers()}"
 
 
+# ----- Phase 5 scenarios (migration 22: finalization barrier, regeneration, deletion lock fix) ----------------------------------------
+# The synthetic story's finalize_after is moved to 2099 so the LIVE tick never finalizes it; racers call the cores with an as-of in
+# 2099. The barrier is NOWAIT: a finalizer or regenerator that meets a held lock fails with 55P03 (busy, retried on the next tick), so
+# 55P03 is an allowed outcome for THOSE racers only; a deadlock (40P01) or a lock timeout of a user request is always a failure.
+FAR = "'2099-01-01 00:00:00+00'::timestamptz"
+
+
+def story_of(circle):
+    return must(f"select id::text as id from public.daily_stories where circle_id = '{circle}' order by local_date desc limit 1", readonly=True)[0]["id"]
+
+
+def park_story(story):
+    must(f"update public.daily_stories set finalize_after = {FAR} where id = '{story}';")
+
+
+def manifest_vs_ready(story):
+    """(status, stale, manifest post ids, ready post ids) of a story."""
+    r = must(f"""select s.status, s.manifest_stale_at is not null as stale,
+                        (select string_agg(p, ',' order by p) from public.story_manifests m, jsonb_array_elements(m.manifest -> 'chapters') c,
+                                jsonb_array_elements(c -> 'scenes') sc, jsonb_array_elements_text(sc -> 'posts') p
+                          where m.story_id = s.id and m.revision = s.current_revision) as man,
+                        (select string_agg(d.id::text, ',' order by d.id::text) from public.daily_posts d where d.story_id = s.id and d.status = 'ready') as ready,
+                        (select count(*) from public.story_manifests m where m.story_id = s.id) as revs
+                   from public.daily_stories s where s.id = '{story}'""", readonly=True)[0]
+    return r
+
+
+def busy_ok(x):
+    return x.startswith("ERR 55P03") or x.startswith("ERR lock_not_available") or "could not obtain lock" in x
+
+
+def finalized_story_with(posts_by):
+    """A circle whose story is finalized (as of 2099) with one ready post per listed user. Returns (circle, story, {user: post})."""
+    setup_users(max(posts_by) + 1)
+    circle = new_circle(posts_by[0])
+    for n in posts_by[1:]:
+        add_member_today(circle, n)
+    posts = {n: ready_post(n, circle) for n in posts_by}
+    story = story_of(circle)
+    park_story(story)
+    assert must(f"select private.finalize_story_core('{story}'::uuid, {FAR}) as r")[0]["r"] == "finalized"
+    return circle, story, posts
+
+
+def s_commit_vs_finalize():
+    """A commit races finalization of its story: either the photo lands and a later finalization includes it, or finalization wins and
+    the commit is refused; a ready photo is never missing from a finalized manifest, and nothing deadlocks."""
+    setup_users(2)
+    circle = new_circle(1)
+    post = as_user(1, api_begin(circle))[0]["id"]
+    fake_objects(post)
+    story = story_of(circle)
+    park_story(story)
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        f1 = ex.submit(query, racer_sql(start, 1, f"select public.commit_submission('{post}'::uuid, 1080, 1440, null)"))
+        f2 = ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nselect (select private.finalize_story_core('{story}'::uuid, {FAR})) as res, pg_sleep({HOLD});")
+        res = [("ERR " + e) if e else str(r[0]["res"]) for r, e in (f1.result(), f2.result())]
+    commit, fin = res
+    if busy_ok(fin):                                                   # the commit held the story: finalize again now
+        fin2 = must(f"select private.finalize_story_core('{story}'::uuid, {FAR}) as r")[0]["r"]
+    else:
+        fin2 = fin
+    m = manifest_vs_ready(story)
+    deadlock = [x for x in res if "40P01" in x or "57014" in x or "unexpected status" in x]
+    consistent = m["status"] == "finalized" and (m["man"] or "") == (m["ready"] or "") and m["revs"] == 1
+    if commit == "ready":
+        ok = consistent and post in (m["man"] or "")
+    else:
+        ok = consistent and post not in (m["ready"] or "") and fin == "finalized"
+    return ok and not deadlock, f"commit={commit[:40]} finalize={fin[:40]} then={fin2} status={m['status']} manifest==ready={consistent}"
+
+
+def s_commit_vs_circle_deletion():
+    """A commit races the deletion of its circle: no deadlock or lock timeout; the circle ends deleted (or already purged); its story is
+    never finalized (skipped) and nothing of it is ever viewable."""
+    setup_users(2)
+    circle = new_circle(1)
+    post = as_user(1, api_begin(circle))[0]["id"]
+    fake_objects(post)
+    story = story_of(circle)
+    park_story(story)
+    res = race([(1, f"select public.commit_submission('{post}'::uuid, 1080, 1440, null)"),
+                (1, f"select public.delete_circle('{circle}'::uuid, 'Conc')::text")])
+    r = must(f"select count(*) as n, count(*) filter (where deleted_at is not null) as soft from public.circles where id = '{circle}'", readonly=True)[0]
+    fin = must(f"select coalesce((select private.finalize_story_core('{story}'::uuid, {FAR})), 'gone') as r")[0]["r"]
+    gone = r["n"] == 0 or r["soft"] == 1
+    return not bad_results(res) and gone and fin in ("skipped", "gone"), f"commit={res[0][:40]} delete={res[1][:30]} circle_rows={r['n']} soft={r['soft']} finalize={fin}"
+
+
+def s_two_finalizers():
+    """Two finalizers race on one due story: exactly one finalizes, the other is busy (NOWAIT) or finds it no longer due; one revision."""
+    setup_users(2)
+    circle = new_circle(1)
+    ready_post(1, circle)
+    story = story_of(circle)
+    park_story(story)
+    res = race_raw([f"select private.finalize_story_core('{story}'::uuid, {FAR})"] * 2)
+    m = manifest_vs_ready(story)
+    wins = res.count("finalized")
+    others_ok = all(x == "finalized" or x == "not_due" or busy_ok(x) for x in res)
+    return wins == 1 and others_ok and m["revs"] == 1 and m["man"] == m["ready"], f"results={[x[:30] for x in res]} revisions={m['revs']}"
+
+
+def s_two_deletions_finalized_story():
+    """Two members delete their photos of the SAME finalized story at once (the deletion lock fix): both succeed, no deadlock, the
+    story is stale, and a regeneration then serves exactly the remaining photo."""
+    circle, story, posts = finalized_story_with([1, 2, 3])
+    res = race([(1, f"select public.delete_contribution('{posts[1]}'::uuid)::text"),
+                (2, f"select public.delete_contribution('{posts[2]}'::uuid)::text")])
+    m1 = manifest_vs_ready(story)
+    regen = must(f"select private.regenerate_story_core('{story}'::uuid, {FAR}) as r")[0]["r"]
+    m2 = manifest_vs_ready(story)
+    ok = (not bad_results(res) and m1["stale"] and regen == "regenerated" and not m2["stale"] and m2["man"] == m2["ready"] == posts[3] and m2["revs"] == 1)
+    return ok, f"deletes={[x[:20] for x in res]} stale_after={m1['stale']} regen={regen} served={'remaining only' if m2['man'] == posts[3] else m2['man']}"
+
+
+def s_delete_vs_regenerate():
+    """A deletion races the regeneration of its (already stale) story: never a servable manifest that still references a deleted photo;
+    after any follow-up regeneration the manifest equals the remaining photos."""
+    circle, story, posts = finalized_story_with([1, 2, 3])
+    as_user(1, f"select public.delete_contribution('{posts[1]}'::uuid)::text as r")          # stale now
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        f1 = ex.submit(query, racer_sql(start, 2, f"select public.delete_contribution('{posts[2]}'::uuid)::text"))
+        f2 = ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nselect (select private.regenerate_story_core('{story}'::uuid, {FAR})) as res, pg_sleep({HOLD});")
+        res = [("ERR " + e) if e else str(r[0]["res"]) for r, e in (f1.result(), f2.result())]
+    m = manifest_vs_ready(story)
+    servable_with_deleted = (not m["stale"]) and m["man"] != m["ready"]
+    regen2 = must(f"select private.regenerate_story_core('{story}'::uuid, {FAR}) as r")[0]["r"]
+    m2 = manifest_vs_ready(story)
+    user_bad = [x for x in res[:1] if "40P01" in x or "55P03" in x or "57014" in x or "unexpected status" in x]
+    regen_ok = res[1] in ("regenerated", "not_stale") or busy_ok(res[1])
+    ok = not user_bad and regen_ok and not servable_with_deleted and not m2["stale"] and m2["man"] == m2["ready"] == posts[3]
+    return ok, f"delete={res[0][:20]} regenerate={res[1][:30]} servable_stale={servable_with_deleted} then={regen2} final_ok={m2['man'] == posts[3]}"
+
+
+def s_account_deletion_vs_finalize():
+    """A member requests account deletion while the story is finalized: no deadlock; the member's photo is never served after the worker
+    deletes it (stale, then regenerated without it)."""
+    setup_users(3)
+    circle = new_circle(1)
+    add_member_today(circle, 2)
+    ready_post(1, circle)
+    p2 = ready_post(2, circle)
+    story = story_of(circle)
+    park_story(story)
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        # the core with a fresh-session instant (the public RPC needs a real recent sign-in, which a SQL racer cannot have)
+        f1 = ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nselect (select private.request_account_deletion_core('{uid(2)}'::uuid, null, clock_timestamp())::text) as res, pg_sleep({HOLD});")
+        f2 = ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nselect (select private.finalize_story_core('{story}'::uuid, {FAR})) as res, pg_sleep({HOLD});")
+        res = [("ERR " + e) if e else str(r[0]["res"]) for r, e in (f1.result(), f2.result())]
+    if busy_ok(res[1]):
+        must(f"select private.finalize_story_core('{story}'::uuid, {FAR}) as r")
+    # let the worker delete the account's content (as the live tick would), then regenerate
+    must(f"select private.process_deletion_jobs(5, clock_timestamp()) as n")
+    must(f"select private.regenerate_story_core('{story}'::uuid, {FAR}) as r")
+    m = manifest_vs_ready(story)
+    leaked = p2 in (m["man"] or "") and not m["stale"]
+    must(f"delete from public.deletion_jobs where subject_id = '{uid(2)}';")      # synthetic job row (no foreign key, would outlive cleanup)
+    return (not [x for x in res[:1] if "40P01" in x or "57014" in x or "unexpected status" in x] and not leaked
+            and (m["man"] or "") == (m["ready"] or "")), f"request={res[0][:30]} finalize={res[1][:30]} status={m['status']} deleted_photo_served={leaked}"
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
                                          s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
                                          s_replace_vs_remove, s_commit_vs_boundary, s_sweeper_vs_commit, s_cross_circle_begins, s_setlimit_vs_begin,
                                          s_same_request_race, s_camera_previous_section_race, s_commit_vs_remove_member, s_commit_vs_leave, s_boundary_adjacent_begins, s_two_members_same_section,
                                          s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls, s_claim_race,
-                                         s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue)}
+                                         s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue,
+                                         s_commit_vs_finalize, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
+                                         s_delete_vs_regenerate, s_account_deletion_vs_finalize)}
 
 
 def main():

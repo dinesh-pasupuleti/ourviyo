@@ -62,6 +62,16 @@ insert into zz_allowed_execute values ('private.api_contributor_profiles()'::reg
 insert into zz_allowed_execute values ('public.authorize_image_access(uuid[],text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_authorize_image_access(uuid[],text)'::regprocedure, 'authenticated');
 
+-- Migration 23 (story_read_access, Phase 5): read API for highlights and memories
+insert into zz_allowed_execute values ('public.get_story(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_story(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_memory_months(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_memory_months(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_highlight_status()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_highlight_status()'::regprocedure, 'authenticated');
+
 -- Migration 17 (cleanup consumer): service-role-only RPCs (public invoker wrappers over private definers)
 insert into zz_allowed_execute values ('public.claim_cleanup(text)'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('public.complete_cleanup(uuid,bigint[])'::regprocedure, 'service_role');
