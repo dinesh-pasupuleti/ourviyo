@@ -49,3 +49,19 @@ export const Palette = {
 } as const;
 
 export type PaletteKey = keyof typeof Palette.light;
+
+/**
+ * Story canvas (Phase 5, docs/STORY_DESIGN.md section 1): the player is dark in both system themes (owner decision P5-D5).
+ * Theme-independent. `storyTextSecondary` is for the canvas only, never over a photo (it fails on the scrim over white).
+ */
+export const StoryPalette = {
+  storyCanvas: '#120E0C',
+  storyText: '#F4EBE1',
+  storyTextSecondary: '#B9A99A',
+  /** storyCanvas at 72% (flat pill behind names on photos; no gradient, no blur) */
+  storyScrim: 'rgba(18, 14, 12, 0.72)',
+  storyScrimAlpha: 0.72,
+  storyProgressTrack: 'rgba(244, 235, 225, 0.28)',
+  storyProgressTrackAlpha: 0.28,
+  storyProgressFill: '#F4EBE1',
+} as const;

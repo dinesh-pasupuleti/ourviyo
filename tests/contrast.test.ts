@@ -94,3 +94,29 @@ test('TextField merges the caller style after the themed style instead of replac
   assert.match(src, /style,\s*\.\.\.rest/, 'style must be destructured so {...rest} cannot overwrite the themed style');
   assert.match(src, /inputStyle\(theme,/);
 });
+
+// ===== story canvas (docs/STORY_DESIGN.md section 1) =====
+import { StoryPalette } from '../src/constants/palette.ts';
+
+/** Composite of `fg` at `alpha` over the opaque `bg`. */
+function over(fg: string, alpha: number, bg: string): string {
+  const c = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16);
+  return '#' + [1, 3, 5].map((i) => Math.round(c(fg, i) * alpha + c(bg, i) * (1 - alpha)).toString(16).padStart(2, '0')).join('');
+}
+
+test('story canvas: text, secondary text and progress meet contrast', () => {
+  const s = StoryPalette;
+  assert.ok(ratio(s.storyText, s.storyCanvas) >= 4.5);
+  assert.ok(ratio(s.storyTextSecondary, s.storyCanvas) >= 4.5);
+  assert.ok(ratio(s.storyText, Palette.dark.dawnStart) >= 4.5);
+  assert.ok(ratio(s.storyTextSecondary, Palette.dark.dawnStart) >= 4.5);
+  for (const photo of ['#FFFFFF', '#000000', '#808080']) {
+    assert.ok(ratio(s.storyText, over(s.storyCanvas, s.storyScrimAlpha, photo)) >= 4.5, `name on scrim over ${photo}`);
+  }
+  assert.ok(ratio(s.storyProgressFill, over(s.storyText, s.storyProgressTrackAlpha, s.storyCanvas)) >= 3, 'progress fill vs track');
+});
+
+test('story canvas: secondary text is NOT safe on the scrim over a white photo (canvas only)', () => {
+  const s = StoryPalette;
+  assert.ok(ratio(s.storyTextSecondary, over(s.storyCanvas, s.storyScrimAlpha, '#FFFFFF')) < 4.5);
+});

@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 import { Palette } from './palette';
 
 export const Colors = Palette;
+export { StoryPalette } from './palette';
 
 export type ThemeColor = keyof typeof Palette.light & keyof typeof Palette.dark;
 
@@ -72,3 +73,20 @@ export const Elevation = {
 export const Motion = { instant: 90, quick: 180, base: 280, reveal: 700, reducedFade: 120 } as const;
 
 export const Layout = { minTouch: 48, screenPadding: Spacing.four, maxFormWidth: 440 } as const;
+
+/** Story player motion (docs/STORY_DESIGN.md section 1); every value reuses the Motion scale. */
+export const StoryMotion = {
+  dissolve: Motion.reveal,
+  dip: Motion.base,
+  stagger: Motion.quick,
+  staggerDense: Motion.instant,
+  chipFade: Motion.base,
+  pushMax: 0.05,
+  heroPush: 0.03,
+  drift: 0.015,
+  enterOffset: Spacing.three,
+  holdToPause: Motion.base,
+  chromeHideAfter: 3000,
+  loadingLabelAfter: Motion.reveal,
+  stalledAfter: 10000,
+} as const;

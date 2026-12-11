@@ -895,11 +895,12 @@ def s_commit_vs_finalize():
         fin2 = fin
     m = manifest_vs_ready(story)
     deadlock = [x for x in res if "40P01" in x or "57014" in x or "unexpected status" in x]
-    consistent = m["status"] == "finalized" and (m["man"] or "") == (m["ready"] or "") and m["revs"] == 1
-    if commit == "ready":
+    if commit == "ready":                                              # the photo landed first: it must be in revision 1
+        consistent = m["status"] == "finalized" and (m["man"] or "") == (m["ready"] or "") and m["revs"] == 1
         ok = consistent and post in (m["man"] or "")
-    else:
-        ok = consistent and post not in (m["ready"] or "") and fin == "finalized"
+    else:                                                              # finalization won: the late commit is refused; no photo, no story
+        consistent = m["status"] == "empty" and m["revs"] == 0 and not m["ready"]
+        ok = consistent and commit == "ERR P0001 window_closed" and fin == "empty"
     return ok and not deadlock, f"commit={commit[:40]} finalize={fin[:40]} then={fin2} status={m['status']} manifest==ready={consistent}"
 
 
