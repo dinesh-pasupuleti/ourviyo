@@ -998,6 +998,28 @@ def s_account_deletion_vs_finalize():
             and (m["man"] or "") == (m["ready"] or "")), f"request={res[0][:30]} finalize={res[1][:30]} status={m['status']} deleted_photo_served={leaked}"
 
 
+def s_finalize_after_commit_in_flight():
+    """The commit gets there first (the finalizer starts 0.5 s later, while the commit's transaction is still open): the finalizer meets
+    the held story lock, never waits (NOWAIT, 55P03) and a later finalization includes the photo: ready photo present in revision 1."""
+    setup_users(2)
+    circle = new_circle(1)
+    post = as_user(1, api_begin(circle))[0]["id"]
+    fake_objects(post)
+    story = story_of(circle)
+    park_story(story)
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        f1 = ex.submit(query, racer_sql(start, 1, f"select public.commit_submission('{post}'::uuid, 1080, 1440, null)"))
+        f2 = ex.submit(query, f"select pg_sleep_until(to_timestamp({start + 0.5}));\nselect (select private.finalize_story_core('{story}'::uuid, {FAR})) as res, pg_sleep(0.2);")
+        res = [("ERR " + e) if e else str(r[0]["res"]) for r, e in (f1.result(), f2.result())]
+    commit, fin = res
+    then = must(f"select private.finalize_story_core('{story}'::uuid, {FAR}) as r")[0]["r"] if busy_ok(fin) else fin
+    m = manifest_vs_ready(story)
+    ok = commit == "ready" and (busy_ok(fin) or fin == "finalized") and then in ("finalized", "not_due") and m["status"] == "finalized" and post in (m["man"] or "") and m["man"] == m["ready"] and m["revs"] == 1
+    return ok, f"commit={commit} finalize={fin[:34]} then={then} manifest_has_photo={post in (m['man'] or '')}"
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
                                          s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
@@ -1006,7 +1028,7 @@ SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double
                                          s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls, s_claim_race,
                                          s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue,
                                          s_commit_vs_finalize, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
-                                         s_delete_vs_regenerate, s_account_deletion_vs_finalize)}
+                                         s_delete_vs_regenerate, s_account_deletion_vs_finalize, s_finalize_after_commit_in_flight)}
 
 
 def main():
