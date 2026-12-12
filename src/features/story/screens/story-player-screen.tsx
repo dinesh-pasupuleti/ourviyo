@@ -117,13 +117,18 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
     void urls.ensure(preload.sign, 'display');
   }, [urls, preload.sign]);
   // signed URLs live 300 s: refresh what is about to expire (the cache fetches only stale or missing ones), through the server's current authorization
+  const signRef = useRef<string[]>([]);
   useEffect(() => {
+    signRef.current = preload.sign;
+  }, [preload.sign]);
+  useEffect(() => {
+    // depends only on the cache and the photo list, so scene changes (every 1-20 s) never restart the timer (review C2)
     const t = setInterval(() => {
       void urls.ensure(allIds, 'thumb');
-      void urls.ensure(preload.sign, 'display');
+      void urls.ensure(signRef.current, 'display');
     }, 30_000);
     return () => clearInterval(t);
-  }, [urls, allIds, preload.sign]);
+  }, [urls, allIds]);
   useEffect(() => {
     for (const id of preload.load) {
       const u = urls.get(id, 'display');
@@ -154,8 +159,11 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
   const step = tl.steps[index];
   const stepReady = useMemo(() => {
     if (!step || step.kind === 'title') return true;
-    return step.scene.posts.every((id) => failed.has(id) || !posts.has(id) || sourceOf(id).display !== null || sourceOf(id).thumb !== null);
-  }, [step, failed, posts, sourceOf]);
+    // readiness needs a FRESH URL (or an image already decoded): an expired last-known URL keeps a mounted image on screen but is
+    // never a reason to start a scene, which would then fail and be skipped instead of waiting (review C2)
+    return step.scene.posts.every((id) => failed.has(id) || !posts.has(id) || prefetched.has(id) || urls.get(id, 'thumb') !== null || urls.get(id, 'display') !== null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, failed, posts, prefetched, urls, urlVersion]);
   const running = playing && !held && !covered && stepReady && !ended;
 
   const starts = useMemo(() => tl.steps.map((s) => s.startMs), [tl]);
@@ -185,9 +193,12 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
     const start = from ?? elapsed.get();
     elapsed.set(withTiming(total, { duration: Math.max(0, total - start), easing: Easing.linear }));
   }, [elapsed, total]);
+  const pendingFrom = useRef<number | null>(null);   // the seek target, consumed when the clock starts (replay: review C3)
   useEffect(() => {
-    if (running) arm();
-    else cancelAnimation(elapsed);
+    if (running) {
+      arm(pendingFrom.current ?? undefined);
+      pendingFrom.current = null;
+    } else cancelAnimation(elapsed);
   }, [running, arm, elapsed]);
 
   // keep the screen on only while really playing in the foreground (P5-D8)
@@ -219,8 +230,12 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
     const i = starts.findIndex((s, k) => s <= target && (k + 1 >= starts.length || starts[k + 1] > target));
     const at = manual || !playing ? target + Math.min(900, (tl.steps[i]?.ms ?? 1000) - 1) : target;
     elapsed.set(at);
+    pendingFrom.current = at;
     setIndex(Math.max(0, i));
-    if (keepPlaying && running) arm(at);
+    if (keepPlaying && running) {
+      arm(at);
+      pendingFrom.current = null;
+    }
   };
 
   // a scene with no usable photo on this device is skipped (deferred: never a state update inside the effect itself)

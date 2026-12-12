@@ -488,3 +488,14 @@ test('a user retry after a re-begun outcome starts a fresh bounded series (revie
   assert.equal(r.state.circles.a.rebegun, false);
   assert.equal(r.state.circles.a.resumes, 0);
 });
+
+test('after an ambiguous commit a refused status check is never reported as "nothing was shared" (review C5)', () => {
+  const { state } = run(createSubmission([dest('a')], null), send('a'), {
+    commit: () => ({ ok: false, kind: 'ambiguous' }),
+    reconcile: () => ({ ok: false, kind: 'server', code: 'rate_limited' }),
+  });
+  assert.equal(state.circles.a.phase, 'failed');
+  assert.equal(state.circles.a.failure?.kind, 'unknown_outcome');
+  assert.equal(summarize(state).outcome, 'partial');
+  assert.doesNotMatch(summarize(state).text, /Nothing was shared/);
+});

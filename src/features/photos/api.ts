@@ -48,7 +48,7 @@ export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>
         sectionAvailable: r.section_available === true,
         nextSectionStartsAtMs: ms(r.next_section_starts_at),
       };
-      const base = { serverNowMs: anchored ? ms(r.server_now) : null, fetchedAtMs, circleId: r.circle_id, localDate: r.local_date, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining, ...section };
+      const base = { serverNowMs: ms(r.server_now), fetchedAtMs, precise: anchored, circleId: r.circle_id, localDate: r.local_date, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining, ...section };
       if (!r.has_window) out.push({ ...base, hasWindow: false, opensAtMs: 0, closesAtMs: 0 });
       else if (opens !== null && closes !== null) out.push({ ...base, hasWindow: true, opensAtMs: opens, closesAtMs: closes });
     }
@@ -66,7 +66,7 @@ export async function getTodaySections(): Promise<Result<SectionRow[]>> {
     if (error) return bad(error, status);
     const rtt = Date.now() - sentAt;
     const rows = parseSectionRows(data ?? [], sentAt + Math.round(rtt / 2));
-    return { ok: true, value: rtt <= 3000 ? rows : rows.map((r) => ({ ...r, serverNowMs: null })) };
+    return { ok: true, value: rtt <= 3000 ? rows : rows.map((r) => ({ ...r, precise: false })) };
   } catch (e) {
     return bad(e);
   }

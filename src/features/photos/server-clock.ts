@@ -4,7 +4,7 @@
  * the device. Without a server_now (no row) the device clock is the fallback. The server stays authoritative at begin and
  * commit; this only words and times the screen.
  */
-export type ClockAnchor = { serverNowMs?: number | null; fetchedAtMs?: number };
+export type ClockAnchor = { serverNowMs?: number | null; fetchedAtMs?: number; /** false for a slow answer: fine for display, never used to stamp a camera shot */ precise?: boolean };
 
 const offset = (a: ClockAnchor | undefined): number =>
   a && typeof a.serverNowMs === 'number' && typeof a.fetchedAtMs === 'number' ? a.serverNowMs - a.fetchedAtMs : 0;
@@ -34,7 +34,7 @@ const systemTicks: Ticks = { wall: () => Date.now(), mono: () => performance.now
 let anchored: { offsetMs: number; wallMs: number; monoMs: number } | null = null;
 
 export function rememberServerClock(anchor: ClockAnchor | undefined, ticks: Ticks = systemTicks): void {
-  if (anchor && typeof anchor.serverNowMs === 'number' && typeof anchor.fetchedAtMs === 'number') {
+  if (anchor && anchor.precise !== false && typeof anchor.serverNowMs === 'number' && typeof anchor.fetchedAtMs === 'number') {
     anchored = { offsetMs: offset(anchor), wallMs: ticks.wall(), monoMs: ticks.mono() };
   }
 }

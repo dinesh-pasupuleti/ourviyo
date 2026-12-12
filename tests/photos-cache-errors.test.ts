@@ -133,3 +133,15 @@ test('the last known URL survives expiry (an image on screen stays mounted) but 
   cache.clear();
   assert.equal(cache.last('a', 'display'), null, 'sign-out or access change forgets everything');
 });
+
+test('a signing refusal drops the last known URL too (review C4)', async () => {
+  let refuse = false;
+  const { cache, advance } = setup((ids) => (refuse ? { ok: true, value: { urls: {}, ttlMs: 300_000 } } : { ok: true, value: { urls: Object.fromEntries(ids.map((i) => [i, `https://x/${i}`])), ttlMs: 300_000 } }));
+  await cache.ensure(['a'], 'display');
+  assert.equal(cache.last('a', 'display'), 'https://x/a');
+  advance(400_000);
+  refuse = true;
+  await cache.ensure(['a'], 'display');
+  assert.equal(cache.get('a', 'display'), null);
+  assert.equal(cache.last('a', 'display'), null, 'not authorized any more: the old URL is no longer used');
+});

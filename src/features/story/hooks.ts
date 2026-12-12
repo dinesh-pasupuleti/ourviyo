@@ -49,7 +49,8 @@ export function useStory(storyId: string | null) {
     }
     const before = current.current;
     const change = before ? compareRevisions(before, r.value) : null;
-    if (change === 'photos_removed' || change === 'updating') forget();   // content changed under us: drop app-controlled caches (P5-D7)
+    if (change === 'photos_removed') forget();   // photos disappeared under us: drop app-controlled caches (P5-D7). Never for a mere "updating" poll: that would blank the open collage every minute (review C1)
+    if (before && change === 'same') return;      // nothing changed: keep the same object (no re-announcement, no timeline rebuild; review C7)
     current.current = r.value;
     setState({ status: 'ready', story: r.value, change });
   }, [storyId, forget]);
@@ -101,6 +102,7 @@ export function useMemories(circleId: string | null) {
   const moreRef = useRef(false);
   const reload = useCallback(async (from: MemoriesCursor | null = null) => {
     const gen = ++generation.current;
+    moreRef.current = false;                           // a reload supersedes a paging request in flight (review C8)
     setState((s) => ({ ...s, status: s.rows.length && !from ? s.status : 'loading' }));
     const [page, months] = await Promise.all([listMemories(circleId, from), listMemoryMonths(circleId)]);
     if (gen !== generation.current) return;

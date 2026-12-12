@@ -260,7 +260,8 @@ export function reduce(s: SubmissionState, e: Event): Step {
       const { from, attempts } = c.reconcile;
       const r = e.result;
       if (!r.ok) {
-        if (r.kind === 'server') return failed(s, c, makeFailure(r.code, 'reconcile', c));
+        // after an ambiguous COMMIT a refused status check says nothing about the commit: never "nothing was shared" (review C5)
+        if (r.kind === 'server') return failed(s, c, from === 'commit' ? local('unknown_outcome', FAILURE_TEXT.unknown_outcome, 'reconcile') : makeFailure(r.code, 'reconcile', c));
         if (attempts + 1 >= MAX_RECONCILE_ATTEMPTS) return failed(s, c, local('unknown_outcome', FAILURE_TEXT.unknown_outcome, 'reconcile'));
         return reconcileStep(s, c, from, attempts + 1);
       }

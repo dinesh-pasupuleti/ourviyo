@@ -84,7 +84,11 @@ export function createUrlCache(deps: UrlCacheDeps): UrlCache {
             entries.set(key(id, v), { url, staleAt: at + Math.min(res.value.ttlMs, MAX_TTL_MS) - REFRESH_MARGIN_MS });
             lastKnown.set(key(id, v), url);
           }
-          else blockedUntil.set(key(id, v), at + 30_000); // not authorized or gone: do not hammer the function
+          else {
+            blockedUntil.set(key(id, v), at + 30_000); // not authorized or gone: do not hammer the function
+            entries.delete(key(id, v));
+            lastKnown.delete(key(id, v));              // a refusal ends our use of the old URL too (review C4)
+          }
         }
         notify();
       }
