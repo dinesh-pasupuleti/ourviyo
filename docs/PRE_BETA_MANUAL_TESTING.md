@@ -19,7 +19,7 @@
 | 4 | System camera and gallery selection open and return a photo | iPhone (Expo Go) | **Completed, owner-reported 2026-12-02** (under the superseded flexible-slot policy) | `docs/PHASE4_PLAN.md` 0.3 |
 | 4 | Spike cases B to F: landscape, 48 MP or panorama, old photo, screenshot, camera, camera permission denied; native memory with large inputs | iPhone | **Deferred** | `docs/PHASE4_IPHONE_SPIKE.md` |
 | 4 | Full section-policy checklist (S.1 to S.21 and sections 1 to 6): sections, boundaries, camera capture time, offline, replace, remove, delete, multi-circle, dark mode, Large Text, VoiceOver, app switcher, release-build absence of the dev spike screen | iPhone | **Deferred** (owner decision 2026-12-11) | `docs/PHASE4_IPHONE_TEST_PLAN.md` |
-| 5 | Story playback, collage, fullscreen viewer, memories, reduced motion, frame-rate and memory budgets with 120 photos | iPhone and low-end Android | **Not built yet** (rows are added when Phase 5 is approved) | |
+| 5 | Story playback, collage, fullscreen viewer, memories, Home highlight cards, reduced motion, VoiceOver and TalkBack, privacy cover, keep-awake, frame-rate and memory budgets with 120 photos | iPhone and low-end Android | **Built (Node-verified); every device check DEFERRED** (owner decision P5-D15); list in section 2 below | `docs/PHASE5_PLAN.md`, `docs/STORY_DESIGN.md` |
 | 6 | Reminders, highlight-ready push, deep links from notifications | iPhone and Android | **Not built yet** | |
 
 ## 2. Deferred items to run in the pre-beta pass
@@ -42,6 +42,19 @@
 6. WebP output bytes, sizes, orientation and metadata on a real Android camera photo.
 7. Time-zone detection returning a non-IANA string such as `GMT+1`, and a zone change without restarting the app.
 8. TalkBack pass; font scale; dark mode; back-button behaviour on every screen and sheet.
+
+### Phase 5 highlights (iPhone and Android; nothing below has been run on a device)
+1. **Playback look and feel**: the cinematic player at 1, 4, 12, 48 and 120 photos (use a synthetic circle): chapter cards (dawn, sun, afterglow, ring), scene variety (no repeated move), staggered tiles, name chips and captions, no blank tile, no cropped single photo, pacing against the bands in `docs/PRD.md` D7.
+2. **Controls**: tap left third (previous) and right two thirds (next), press-and-hold 280 ms pauses, pause/play button, close, end card (Replay, Browse photos, Close). **Known deviation to review:** swipe-down-to-close and chrome auto-hide are not implemented (a Close button and Android back remain).
+3. **Reduced motion and screen readers**: with Reduce Motion on, the player starts paused in manual mode, shows cuts or 120 ms fades, no push or stagger; with VoiceOver or TalkBack on it starts paused, each step announces ("Morning: photos by Asha and Ben"), increment and decrement move next and previous.
+4. **Light and dark system themes**: the player is always dark; the collage, viewer, memories and Home cards follow the system theme; Large Text in all of them.
+5. **Performance and memory (the P5-D15 budgets are NOT yet measured)**: frame rate in transitions and tile entries with the 120-photo story on a low-end Android and an older iPhone; memory while playing and after replay; no growth after repeated plays; the Android `decodeFormat: 'rgb'` fallback if memory is tight; thermal behaviour in a long session.
+6. **Image loading**: thumbnails appear first, display images crossfade in; leaving mid-story stops downloads; flaky network shows "Loading", then the stall state with Retry after 10 s; airplane mode mid-story.
+7. **Privacy**: the app-switcher cover appears on the player, collage and viewer (iOS snapshot timing is best effort); after sign-out no photo remains in any cache; a deleted photo disappears on the next refresh and playback does not continue with it.
+8. **Keep awake**: the screen stays on only while playing in the foreground and is released on pause, backgrounding, end and close (check with a short auto-lock setting).
+9. **Revision during playback**: delete a photo from another phone while a story plays; the player resumes or falls back to the collage with the Updating banner.
+10. **Home and memories**: "arrives at 8:00 AM" in the viewer's own time zone, flipping to ready at the reveal without reopening; the New pill for 24 hours; empty days show nothing; the archive's month headers, circle filter, Jump to month, paging.
+11. **Reveal timing across zones**: two members in different zones see the highlight at their own 8 AM (frozen zones); travel and DST days.
 
 ### Both platforms
 - Two-account scenarios from Phase 3 and Phase 4 run once more on the final build (one phone per account is easiest).

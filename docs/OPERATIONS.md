@@ -28,3 +28,6 @@ Run `node scripts/ops/usage-report.mjs` once a week (read-only, no key; uses the
 
 ## Behavior note: removing a member with an in-flight upload
 Removing a member (or a member leaving) does not instantly clean their pending post. They cannot upload or commit afterwards (the object policy requires current membership; commit is refused), nobody else can read the object, and it is collected when the pending post expires (30 minutes) or by the orphan sweep. Accepted.
+
+## Story finalization and regeneration (migration 22)
+`scheduler_tick` finalizes due stories (after the last member's window closes) and regenerates stale ones (after a photo deletion or an author's account deletion request). **Heartbeat notes:** a failed story shows only the class `story_retry` in `job_runs.note`; the SQLSTATE is in `daily_stories.last_error`, attempts in `daily_stories.attempts`, the backoff in `locked_until` (as the database owner). The tick turns red when an open story is more than 15 minutes past its finalization time, a stale story has waited more than 15 minutes, or a story has failed three times in a row. A story that cannot finalize or regenerate stays unrevealed or unserved (fail closed); fix the cause (read `last_error`) and the next tick retries after the backoff; clearing `locked_until` retries at once. A circle that is being deleted is skipped.
