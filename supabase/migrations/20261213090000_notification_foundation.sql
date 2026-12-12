@@ -85,6 +85,23 @@ as $$ select exists (select 1 from public.push_tokens t join auth.sessions s on 
                       where t.user_id = p_uid and (s.not_after is null or s.not_after > p_as_of)
                         and t.updated_at > p_as_of - interval '14 days') $$;   -- the app re-registers on every foreground: a device not seen for 14 days stops being used
 
+-- the contextual opt-in: nothing is ever delivered to an account that has not turned notifications on in the app (Home card or Settings). This
+-- matters where the operating system grants permission by itself (Android 12 and older) or already granted it to a previous account on the device.
+-- A token may still be registered without it (so a device that changes hands moves away from the previous account), but it is never delivered to.
+alter table public.notification_prefs add column push_opt_in_at timestamptz;
+grant update (push_opt_in_at) on table public.notification_prefs to authenticated;
+-- the consent time is the SERVER's: whatever a client sends, a new non-null value becomes the transaction time
+create function private.notification_prefs_stamp_opt_in() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  if new.push_opt_in_at is not null and new.push_opt_in_at is distinct from old.push_opt_in_at then new.push_opt_in_at := pg_catalog.clock_timestamp(); end if;
+  return new;
+end $$;
+revoke all on function private.notification_prefs_stamp_opt_in() from public, anon, authenticated, service_role;
+create trigger notification_prefs_stamp_opt_in before update of push_opt_in_at on public.notification_prefs
+  for each row execute function private.notification_prefs_stamp_opt_in();
+
 -- ===== push tokens =====================================================================================================================
 create table public.push_token_rate (
   user_id uuid not null references public.profiles (id) on delete cascade,

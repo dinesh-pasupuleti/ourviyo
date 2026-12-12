@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(88);
+select plan(93);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00', reminder_lead_minutes = 30;
 
@@ -191,6 +191,13 @@ select pg_temp.zn_try(format('select private.register_push_token_core(%L, %L, %L
 select is((select updated_at from public.push_tokens where token = pg_temp.zn_tok(310)), timestamptz '2027-01-01 10:00:00+00', '86 a refresh within a minute writes nothing');
 select pg_temp.zn_try(format('select private.register_push_token_core(%L, %L, %L, ''android'', %L)::text', pg_temp.zn_u(2), timestamptz '2027-01-01 10:02:00+00', pg_temp.zn_tok(310), pg_temp.zn_s(2)));
 select is((select updated_at from public.push_tokens where token = pg_temp.zn_tok(310)), timestamptz '2027-01-01 10:02:00+00', '87 a later refresh renews it (so an earlier send''s receipt can never invalidate it)');
+
+-- ===== the in-app opt-in ===================================================================================================================
+select is((select push_opt_in_at is null from public.notification_prefs where user_id = pg_temp.zn_u(2)), true, '88 nobody is opted in by default');
+select is(pg_temp.zn_as(2, $$with u as (update public.notification_prefs set push_opt_in_at = now() where user_id = auth.uid() returning 1) select count(*)::text from u$$), '1', '89 a member can record their own opt-in');
+select is((select push_opt_in_at is not null from public.notification_prefs where user_id = pg_temp.zn_u(2)), true, '90 and it is stored');
+select is(pg_temp.zn_as(2, $$with u as (update public.notification_prefs set push_opt_in_at = now() where user_id <> auth.uid() returning 1) select count(*)::text from u$$) || '/' || (select count(*) from public.notification_prefs where push_opt_in_at is not null and user_id <> pg_temp.zn_u(2) and user_id::text like '00000000-0000-4000-8000-00000300%'), '0/0', '91 never another member''s');
+select is(pg_temp.zn_anon($$with u as (update public.notification_prefs set push_opt_in_at = now() returning 1) select count(*)::text from u$$), 'ERR 42501 permission denied for table notification_prefs', '92 and anon cannot');
 
 -- ===== privileges ============================================================================================================================
 select is((select count(*) from unnest(array['public.set_quiet_hours(time,time)', 'public.get_notification_tag()', 'public.register_push_token(text,text)', 'public.unregister_push_token(text)']) f

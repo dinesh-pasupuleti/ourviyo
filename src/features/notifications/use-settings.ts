@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 
 import { useAuth } from '@/features/auth/provider';
 
-import { fetchNotificationPrefs, setNotificationToggles, setQuietHours, type NotificationPrefs } from './api';
+import { fetchNotificationPrefs, setNotificationToggles, setPushOptIn, setQuietHours, type NotificationPrefs } from './api';
 import type { PermissionState } from './ask-state.ts';
 import { getPermission, openSystemSettings, requestPermission, syncPushRegistration } from './native';
 import { DEFAULT_QUIET, isValidWindow, stepTime } from './quiet-hours.ts';
@@ -85,14 +85,33 @@ export function useNotificationSettings() {
     busyRef.current = true;
     setBusy(true);
     try {
-      const permission = await requestPermission();                                      // from a deliberate tap only
-      if (permission === 'granted') await syncPushRegistration(userId);
-      setState((cur) => (cur && cur.userId === userId && cur.value.status === 'ready' ? { userId, value: { ...cur.value, permission } } : cur));
+      const current = state.status === 'ready' ? state.permission : 'undetermined';
+      const permission = current === 'granted' ? 'granted' : await requestPermission();   // from a deliberate tap only; already granted (older Android, a previous account) needs no prompt
+      let optedIn = false;
+      if (permission === 'granted') {
+        optedIn = (await setPushOptIn(userId, true)).ok;                                   // the in-app opt-in: the server delivers nothing without it
+        if (optedIn) await syncPushRegistration(userId);
+      }
+      setState((cur) => (cur && cur.userId === userId && cur.value.status === 'ready' ? { userId, value: { ...cur.value, permission, prefs: { ...cur.value.prefs, optedIn: optedIn || cur.value.prefs.optedIn } } } : cur));
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [userId]);
+  }, [userId, state]);
 
-  return { state, busy, message, toggle, setQuiet, nudge, enableNotifications, openSystemSettings, reload: load };
+  const disableNotifications = useCallback(async () => {
+    if (!userId || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const r = await setPushOptIn(userId, false);
+      if (!r.ok) setMessage(r.failure.message);
+      await load();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [userId, load]);
+
+  return { state, busy, message, toggle, setQuiet, nudge, enableNotifications, disableNotifications, openSystemSettings, reload: load };
 }

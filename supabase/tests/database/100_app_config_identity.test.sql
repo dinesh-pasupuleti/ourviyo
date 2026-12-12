@@ -77,8 +77,8 @@ select is((select coalesce(string_agg(x, ',' order by x), '') from (
                     lateral aclexplode(t.attacl) a join pg_roles r on r.oid = a.grantee
               where n.nspname = 'public' and r.rolname = 'authenticated'
                 and c.relname in ('app_config', 'profiles', 'timezone_changes', 'notification_prefs', 'push_tokens')) s),
-          'app_config:SELECT,notification_prefs.capture_reminders_enabled:UPDATE,notification_prefs.highlight_ready_enabled:UPDATE,notification_prefs:SELECT,profiles.display_name:UPDATE,profiles:SELECT',
-          '30 authenticated holds exactly the reviewed privileges on this migration''s tables');
+          'app_config:SELECT,notification_prefs.capture_reminders_enabled:UPDATE,notification_prefs.highlight_ready_enabled:UPDATE,notification_prefs.push_opt_in_at:UPDATE,notification_prefs:SELECT,profiles.display_name:UPDATE,profiles:SELECT',
+          '30 authenticated holds exactly the reviewed privileges on this migration''s tables (plus the in-app opt-in column added by migration 26)');
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace,
                   lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
             where n.nspname = 'public' and c.relkind in ('r','S') and coalesce(r.rolname, 'PUBLIC') in ('anon', 'service_role', 'PUBLIC')

@@ -76,7 +76,7 @@ Android (preview APK, after `docs/PHASE6_SETUP.md`), then iPhone in Phase 7:
 - A warm tap while on onboarding or the retry screen (it should wait, then open).
 - A notification for account A tapped while account B is signed in: ignored.
 - No banner, sound or badge while the app is open; the visible list refreshes.
-- Android 13 and newer: the system prompt appears only from "Turn on" (Home card or Settings); both channels exist in system settings with private lock-screen content; denied twice leads to "Open phone settings". Android 12 and older: auto-granted, registers without the ask.
+- Android 13 and newer: the system prompt appears only from "Turn on" (Home card or Settings); both channels exist in system settings with private lock-screen content; denied twice leads to "Open phone settings". Android 12 and older: OS permission is auto-granted; confirm the Home ask card still appears after the first share, nothing is delivered before "Turn on", and delivery starts after it.
 - Sign out online: no further delivery. Sign out in airplane mode, then sign in as another account: the device token moves, the first account stops receiving.
 - Account deletion request stops delivery at once.
 - Quiet hours: a reminder inside the window is not delivered afterwards (no backlog); a highlight arrives when the window ends.

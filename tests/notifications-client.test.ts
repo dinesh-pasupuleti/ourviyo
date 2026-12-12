@@ -52,17 +52,20 @@ test('events: listeners are isolated and removable', () => {
 
 test('ask: contextual, once the permission is undetermined, snoozed after "Not now", capped', () => {
   const now = 1_000_000;
-  assert.equal(shouldOfferAsk('undetermined', EMPTY_ASK, now), false, 'never before a first share');
+  assert.equal(shouldOfferAsk('undetermined', false, EMPTY_ASK, now), false, 'never before a first share');
   const shared = afterFirstShare(EMPTY_ASK, now);
-  assert.equal(shouldOfferAsk('undetermined', shared, now), true);
-  for (const p of ['granted', 'denied', 'unavailable'] as const) assert.equal(shouldOfferAsk(p, shared, now), false, p);
+  assert.equal(shouldOfferAsk('undetermined', false, shared, now), true);
+  for (const p of ['denied', 'unavailable'] as const) assert.equal(shouldOfferAsk(p, false, shared, now), false, p);
+  assert.equal(shouldOfferAsk('granted', false, shared, now), true, 'Android 12 and older (or a previous account) already granted: the ask still appears, and only records the in-app opt-in');
+  assert.equal(shouldOfferAsk('granted', true, shared, now), false, 'already opted in');
+  assert.equal(shouldOfferAsk('undetermined', true, shared, now), false, 'opted in is opted in');
   assert.equal(afterFirstShare(shared, now + 5).firstShareAt, now, 'the first share is recorded once');
   const snoozed = afterNotNow(shared, now);
-  assert.equal(shouldOfferAsk('undetermined', snoozed, now + 13 * 86_400_000), false);
-  assert.equal(shouldOfferAsk('undetermined', snoozed, now + 14 * 86_400_000), true);
+  assert.equal(shouldOfferAsk('undetermined', false, snoozed, now + 13 * 86_400_000), false);
+  assert.equal(shouldOfferAsk('undetermined', false, snoozed, now + 14 * 86_400_000), true);
   let s = shared;
   for (let i = 0; i < 5; i += 1) s = afterNotNow(s, now);
-  assert.equal(shouldOfferAsk('undetermined', s, now + 999 * 86_400_000), false, 'after three declines it stays quiet');
+  assert.equal(shouldOfferAsk('undetermined', false, s, now + 999 * 86_400_000), false, 'after three declines it stays quiet');
 });
 
 test('ask store: stored text is validated', () => {
@@ -171,8 +174,8 @@ test('quiet hours: edges', () => {
 test('ask: boundaries and hostile stored values', () => {
   const now = 5_000_000;
   const snoozed = { firstShareAt: 1, snoozedUntil: now, declines: 1 };
-  assert.equal(shouldOfferAsk('undetermined', snoozed, now - 1), false);
-  assert.equal(shouldOfferAsk('undetermined', snoozed, now), true, 'the boundary instant is allowed');
+  assert.equal(shouldOfferAsk('undetermined', false, snoozed, now - 1), false);
+  assert.equal(shouldOfferAsk('undetermined', false, snoozed, now), true, 'the boundary instant is allowed');
   assert.deepEqual(parseAskStore('null'), EMPTY_ASK);
   assert.equal(parseAskStore('{"declines":2.5}').declines, 0);
   assert.equal(parseAskStore('{"firstShareAt":1e999}').firstShareAt, null, 'a non-finite number is dropped');

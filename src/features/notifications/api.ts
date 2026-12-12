@@ -5,7 +5,7 @@ import type { Result } from '../auth/api';
 import { mapProfileError } from '../profile/errors.ts';
 import { parseTime } from './quiet-hours.ts';
 
-export type NotificationPrefs = { captureReminders: boolean; highlightReady: boolean; quietStart: string | null; quietEnd: string | null };
+export type NotificationPrefs = { optedIn: boolean; captureReminders: boolean; highlightReady: boolean; quietStart: string | null; quietEnd: string | null };
 
 export async function registerPushToken(token: string, platform: 'ios' | 'android'): Promise<Result> {
   try {
@@ -38,10 +38,10 @@ export async function fetchNotificationTag(): Promise<Result<string>> {
 
 export async function fetchNotificationPrefs(userId: string): Promise<Result<NotificationPrefs>> {
   try {
-    const { data, error } = await getSupabase().from('notification_prefs').select('capture_reminders_enabled, highlight_ready_enabled, quiet_hours_start, quiet_hours_end').eq('user_id', userId).maybeSingle();
+    const { data, error } = await getSupabase().from('notification_prefs').select('capture_reminders_enabled, highlight_ready_enabled, quiet_hours_start, quiet_hours_end, push_opt_in_at').eq('user_id', userId).maybeSingle();
     if (error) return { ok: false, failure: mapAuthError(error) };
-    if (!data) return { ok: true, value: { captureReminders: true, highlightReady: true, quietStart: null, quietEnd: null } };
-    return { ok: true, value: { captureReminders: data.capture_reminders_enabled, highlightReady: data.highlight_ready_enabled, quietStart: parseTime(data.quiet_hours_start), quietEnd: parseTime(data.quiet_hours_end) } };
+    if (!data) return { ok: true, value: { optedIn: false, captureReminders: true, highlightReady: true, quietStart: null, quietEnd: null } };
+    return { ok: true, value: { optedIn: data.push_opt_in_at !== null, captureReminders: data.capture_reminders_enabled, highlightReady: data.highlight_ready_enabled, quietStart: parseTime(data.quiet_hours_start), quietEnd: parseTime(data.quiet_hours_end) } };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };
   }
@@ -55,6 +55,17 @@ export async function setNotificationToggles(userId: string, change: { captureRe
     const { data, error } = await getSupabase().from('notification_prefs').update(patch).eq('user_id', userId).select('user_id');
     if (error) return { ok: false, failure: mapAuthError(error) };
     return data && data.length === 1 ? { ok: true, value: undefined } : { ok: false, failure: { kind: 'unknown', message: "That didn't save. Please try again." } };   // 0 rows is a failure, not a success
+  } catch (e) {
+    return { ok: false, failure: mapAuthError(e) };
+  }
+}
+
+/** The in-app opt-in (the server delivers nothing to an account without it). `false` turns notifications off for this account. */
+export async function setPushOptIn(userId: string, on: boolean): Promise<Result> {
+  try {
+    const { data, error } = await getSupabase().from('notification_prefs').update({ push_opt_in_at: on ? new Date().toISOString() : null }).eq('user_id', userId).select('user_id');
+    if (error) return { ok: false, failure: mapAuthError(error) };
+    return data && data.length === 1 ? { ok: true, value: undefined } : { ok: false, failure: { kind: 'unknown', message: "That didn't save. Please try again." } };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };
   }

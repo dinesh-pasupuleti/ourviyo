@@ -95,6 +95,12 @@ begin
   return v_n;
 end $$;
 
+-- A token is DELIVERABLE only for an account that opted in inside the app AND whose registering session is alive and recent (see has_live_push_token).
+create function private.can_receive_push(p_uid uuid, p_as_of timestamptz) returns boolean
+language sql stable security definer set search_path = ''
+as $$ select private.has_live_push_token(p_uid, p_as_of)
+          and exists (select 1 from public.notification_prefs np where np.user_id = p_uid and np.push_opt_in_at is not null) $$;
+
 -- ===== claim ==================================================================================================================================
 -- Work claim with an explicit instant (the nonce is consumed by the wrapper below). Returns one row per LOGICAL notification.
 create function private.notify_claim_work(p_as_of timestamptz, p_limit integer default 100)
@@ -127,7 +133,7 @@ begin
               left join public.notification_prefs np on np.user_id = x.user_id
              where x.notify_status = 'pending' and x.reveal_at <= p_as_of
                and coalesce(np.highlight_ready_enabled, true)
-               and private.has_live_push_token(x.user_id, p_as_of)
+               and private.can_receive_push(x.user_id, p_as_of)
                and private.story_viewable(x.user_id, x.story_id, p_as_of)                       -- accessible NOW (membership, D17, circle, finalized)
                and exists (select 1 from private.story_visible_posts(x.story_id))               -- non-empty
                and not private.in_quiet_hours(np.quiet_hours_start, np.quiet_hours_end, coalesce(w.tz, p.timezone, 'UTC'), p_as_of)
@@ -157,7 +163,7 @@ begin
       from private.claim_section_reminders(p_as_of, p_limit) c
      group by c.user_id
   loop
-    if not private.has_live_push_token(r.uid, p_as_of) then                                    -- no usable token now: hand the rows back untouched (they stay eligible)
+    if not private.can_receive_push(r.uid, p_as_of) then                                    -- no usable token now: hand the rows back untouched (they stay eligible)
       update public.capture_reminders x set status = 'pending', claimed_at = null
         from rows from (pg_catalog.unnest(r.stories), pg_catalog.unnest(r.sections)) as u (sid, k)
        where x.story_id = u.sid and x.k = u.k and x.user_id = r.uid and x.status = 'claimed' and x.notify_claim_id is null;
@@ -246,7 +252,8 @@ begin
       perform private.notify_close_claim(c.cid, 'released');
       continue;
     end if;
-    if not exists (select 1 from public.profiles p where p.id = c.uid and p.deletion_requested_at is null and p.onboarded_at is not null)   -- never to an account that has not onboarded
+    if not exists (select 1 from public.notification_prefs np where np.user_id = c.uid and np.push_opt_in_at is not null)   -- never without the in-app opt-in
+       or not exists (select 1 from public.profiles p where p.id = c.uid and p.deletion_requested_at is null and p.onboarded_at is not null)   -- never to an account that has not onboarded
        or not coalesce((select case when c.k = 'capture' then np.capture_reminders_enabled else np.highlight_ready_enabled end from public.notification_prefs np where np.user_id = c.uid), true) then
       update public.capture_reminders x set status = 'skipped', skip_reason = 'recheck_account_or_prefs' where x.notify_claim_id = c.cid and x.status = 'claimed';
       update public.story_member_reveals x set notify_status = 'skipped', notify_skip_reason = 'recheck_account_or_prefs' where x.notify_claim_id = c.cid and x.notify_status = 'claimed';
@@ -514,7 +521,7 @@ as $$
              where r.status = 'pending' and r.send_at <= p_as_of and r.send_at > p_as_of - interval '35 minutes'
                and coalesce(np.capture_reminders_enabled, true)
                and not private.in_quiet_hours(np.quiet_hours_start, np.quiet_hours_end, w.tz, p_as_of)
-               and private.has_live_push_token(r.user_id, p_as_of)
+               and private.can_receive_push(r.user_id, p_as_of)
                and exists (select 1 from public.circle_memberships m where m.circle_id = s.circle_id and m.user_id = r.user_id and m.left_at is null and m.first_eligible_date <= s.local_date)
                and not exists (select 1 from public.daily_posts d where d.circle_id = s.circle_id and d.user_id = r.user_id and d.local_date = s.local_date and d.section = r.k and d.status = 'ready'))
     or exists (select 1 from public.story_member_reveals x join public.daily_stories s on s.id = x.story_id and s.status = 'finalized'
@@ -524,7 +531,7 @@ as $$
                 where x.notify_status = 'pending' and x.reveal_at <= p_as_of and x.reveal_at > p_as_of - pg_catalog.make_interval(hours => (select c.stale_notification_hours from public.app_config c))
                   and coalesce(np.highlight_ready_enabled, true)
                   and not private.in_quiet_hours(np.quiet_hours_start, np.quiet_hours_end, coalesce(w.tz, pr.timezone, 'UTC'), p_as_of)
-                  and private.has_live_push_token(x.user_id, p_as_of)
+                  and private.can_receive_push(x.user_id, p_as_of)
                   and private.story_viewable(x.user_id, x.story_id, p_as_of)))
     -- receipts and unfinished claims are settled even while the switch is off (a dead token must still be removed)
     or exists (select 1 from public.push_deliveries d where d.receipt_checked_at is null and d.created_at <= p_as_of - interval '15 minutes' and d.created_at >= p_as_of - interval '24 hours'
@@ -594,9 +601,9 @@ begin
   if (select c.notifications_enabled from public.app_config c) and private.notify_work_due(p_as_of)
      and coalesce((select s.last_dispatch_at from public.notification_state s), '-infinity'::timestamptz) <= p_as_of - interval '5 minutes'
      and exists (select 1 from public.capture_reminders r where r.status = 'pending' and r.send_at <= p_as_of - interval '5 minutes' and r.send_at > p_as_of - interval '35 minutes'
-                    and private.has_live_push_token(r.user_id, p_as_of)
+                    and private.can_receive_push(r.user_id, p_as_of)
                  union all
-                 select 1 from public.story_member_reveals x where x.notify_status = 'pending' and x.reveal_at <= p_as_of - interval '5 minutes' and private.has_live_push_token(x.user_id, p_as_of)) then
+                 select 1 from public.story_member_reveals x where x.notify_status = 'pending' and x.reveal_at <= p_as_of - interval '5 minutes' and private.can_receive_push(x.user_id, p_as_of)) then
     v_ok := false; v_nnote := pg_catalog.left(coalesce(v_nnote || ':', '') || 'notify_overdue', 60);   -- classes are appended: one alarm never hides another
   end if;
   if exists (select 1 from public.notification_state ns where ns.credential_error_at > p_as_of - interval '30 minutes') then
@@ -623,7 +630,7 @@ revoke all on function
   private.notify_settle_receipts_core(jsonb), private.api_notify_settle_receipts(jsonb), public.notify_settle_receipts(jsonb),
   private.notify_status_core(timestamptz), private.api_notify_status(), public.notify_status(),
   private.notify_note_credential_error(timestamptz), private.api_notify_note_credential_error(), public.notify_note_credential_error(),
-  private.sweep_notification_claims(timestamptz), private.drop_unsendable_reminders(timestamptz), private.notify_work_due(timestamptz), private.invoke_notifications(timestamptz), private.scheduler_tick(timestamptz)
+  private.sweep_notification_claims(timestamptz), private.can_receive_push(uuid, timestamptz), private.drop_unsendable_reminders(timestamptz), private.notify_work_due(timestamptz), private.invoke_notifications(timestamptz), private.scheduler_tick(timestamptz)
   from public, anon, authenticated, service_role;
 grant usage on schema private to service_role;
 grant execute on function

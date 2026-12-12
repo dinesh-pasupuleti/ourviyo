@@ -26,6 +26,7 @@ end $f$;
 insert into auth.users (id, email, raw_user_meta_data)
   select pg_temp.zd_u(g), 'zd-' || g || '@example.invalid', json_build_object('timezone', 'UTC')::jsonb from generate_series(1, 9) g;
 update public.profiles set onboarded_at = now(), age_confirmed_at = now() where id::text like '00000000-0000-4000-8000-00000310%';
+update public.notification_prefs set push_opt_in_at = timestamptz '2026-06-01 00:00+00' where user_id::text like '00000000-0000-4000-8000-00000310%';   -- everyone has opted in inside the app (the opt-in itself is tested in 320)
 create function pg_temp.zd_s(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000312' || lpad(to_hex(n), 4, '0'))::uuid $$;
 insert into auth.sessions (id, user_id) select pg_temp.zd_s(g), pg_temp.zd_u(g) from generate_series(1, 9) g;
 create function pg_temp.zd_fix() returns void language sql as $$ update public.push_tokens t set session_id = (select s.id from auth.sessions s where s.user_id = t.user_id limit 1) where t.session_id is null $$;

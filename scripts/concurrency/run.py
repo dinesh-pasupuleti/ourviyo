@@ -1036,6 +1036,7 @@ def give_tokens(users):
     for n in users:
         must(f"insert into auth.sessions (id, user_id) values ('{sess(n)}', '{uid(n)}');")
         must(f"insert into public.push_tokens (token, user_id, platform, session_id) values ('ExponentPushToken[zzconc{n:06d}abcdefghij]', '{uid(n)}', 'ios', '{sess(n)}');")
+        must(f"update public.notification_prefs set push_opt_in_at = now() where user_id = '{uid(n)}';")      # the in-app opt-in
 
 
 def notify_story(users):
@@ -1149,6 +1150,34 @@ def race_raw_queries(sqls):
     return [("ERR " + e) if e else str(r[0]["res"]) for r, e in res]
 
 
+def s_notify_reassign_vs_recheck():
+    """The device changes hands while the dispatcher rechecks: no error or deadlock; the token ends up with the new account only, and the claim
+    is consistent with what was handed out (handed out = dispatching; nothing handed out = released with the highlight back to pending)."""
+    circle, story, as_of = notify_story([1, 2])
+    must(f"select count(*) from private.notify_claim_work({as_of}, 100)")
+    cid = must(f"select claim_id::text as c from public.notification_claims where user_id = '{uid(1)}'", readonly=True)[0]["c"]
+    tok = f"ExponentPushToken[zzconc{1:06d}abcdefghij]"
+    res = race_raw([f"select count(*)::text from private.notify_recheck_core({as_of}, array['{cid}'::uuid])",
+                    f"select (private.register_push_token_core('{uid(2)}'::uuid, clock_timestamp(), '{tok}', 'ios', '{sess(2)}'::uuid))::text"])
+    owner = must(f"select user_id::text as u from public.push_tokens where token = '{tok}'", readonly=True)[0]["u"]
+    st = must(f"select c.state, (select notify_status from public.story_member_reveals where user_id = '{uid(1)}' limit 1) as reveal from public.notification_claims c where c.claim_id = '{cid}'", readonly=True)[0]
+    handed = res[0] == "1"
+    consistent = (handed and st["state"] == "dispatching") or (res[0] == "0" and st["state"] == "released" and st["reveal"] == "pending")
+    return owner == uid(2) and consistent and not any(x.startswith("ERR") for x in res), f"recheck handed out={res[0]} registration={res[1][:20]} owner_is_new_account={owner == uid(2)} claim={st['state']}/{st['reveal']}"
+
+
+def s_notify_revoke_vs_recheck():
+    """A session is revoked while the dispatcher rechecks: whatever the order, no error; tokens are handed out only if the recheck won, otherwise the claim is released."""
+    circle, story, as_of = notify_story([1])
+    must(f"select count(*) from private.notify_claim_work({as_of}, 100)")
+    cid = must(f"select claim_id::text as c from public.notification_claims where user_id = '{uid(1)}'", readonly=True)[0]["c"]
+    res = race_raw([f"select count(*)::text from private.notify_recheck_core({as_of}, array['{cid}'::uuid])", f"select (with d as (delete from auth.sessions where id = '{sess(1)}' returning 1) select count(*)::text from d)"])
+    st = must(f"select c.state, (select notify_status from public.story_member_reveals where user_id = '{uid(1)}' limit 1) as reveal from public.notification_claims c where c.claim_id = '{cid}'", readonly=True)[0]
+    consistent = (res[0] == "1" and st["state"] == "dispatching") or (res[0] == "0" and st["state"] == "released" and st["reveal"] == "pending")
+    live = must(f"select private.can_receive_push('{uid(1)}'::uuid, clock_timestamp()) as l", readonly=True)[0]["l"]
+    return consistent and live is False and not any(x.startswith("ERR") for x in res), f"recheck handed out={res[0]} revoked={res[1]} claim={st['state']}/{st['reveal']} deliverable_after={live}"
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
                                          s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
@@ -1159,7 +1188,7 @@ SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double
                                          s_commit_vs_finalize, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
                                          s_delete_vs_regenerate, s_account_deletion_vs_finalize, s_finalize_after_commit_in_flight,
                                          s_notify_two_claimers, s_notify_budget_cap, s_notify_recheck_once, s_notify_complete_vs_release, s_notify_receipt_lease,
-                                         s_notify_token_move_race, s_notify_register_vs_signout)}
+                                         s_notify_token_move_race, s_notify_register_vs_signout, s_notify_reassign_vs_recheck, s_notify_revoke_vs_recheck)}
 
 
 def main():

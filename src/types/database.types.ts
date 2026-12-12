@@ -688,6 +688,7 @@ export type Database = {
         Row: {
           capture_reminders_enabled: boolean
           highlight_ready_enabled: boolean
+          push_opt_in_at: string | null
           quiet_hours_end: string | null
           quiet_hours_start: string | null
           user_id: string
@@ -696,6 +697,7 @@ export type Database = {
         Insert: {
           capture_reminders_enabled?: boolean
           highlight_ready_enabled?: boolean
+          push_opt_in_at?: string | null
           quiet_hours_end?: string | null
           quiet_hours_start?: string | null
           user_id: string
@@ -703,6 +705,7 @@ export type Database = {
         Update: {
           capture_reminders_enabled?: boolean
           highlight_ready_enabled?: boolean
+          push_opt_in_at?: string | null
           quiet_hours_end?: string | null
           quiet_hours_start?: string | null
           user_id?: string

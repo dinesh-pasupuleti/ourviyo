@@ -207,7 +207,20 @@ try {
   check('a signed-out session (its token still valid) can no longer register a device token', stale.status >= 400 && stale.status < 500, `status ${stale.status}`);
   await signIn(A);
 
+  console.log('\n=== the in-app opt-in (nothing is delivered without it) ===');
+  const setOpt = (u, id) => u.client.from('notification_prefs').update({ push_opt_in_at: new Date().toISOString() }).eq('user_id', id).select('user_id');
+  const ownOpt = await setOpt(A, A.id);
+  check('A records their own opt-in', !ownOpt.error && ownOpt.data?.length === 1, clean(err(ownOpt)));
+  const stored = owner(`select push_opt_in_at > now() - interval '5 minutes' as fresh from public.notification_prefs where user_id = '${A.id}'`)[0];
+  check('the stored opt-in time is the server clock (a client-chosen value is replaced)', stored?.fresh === true);
+  const otherOpt = await setOpt(B, A.id);
+  check('B cannot record or change A\'s opt-in (no row is touched)', !otherOpt.error ? otherOpt.data?.length === 0 : true, clean(err(otherOpt)));
+  const anonOpt = await http('PATCH', `/rest/v1/notification_prefs?user_id=eq.${A.id}`, { json: { push_opt_in_at: null } });
+  check('no sign-in: the opt-in cannot be changed', anonOpt.status >= 400 && anonOpt.status < 500, `status ${anonOpt.status}`);
+  check('B (a live token, no opt-in) is not deliverable', owner(`select count(*) as n from public.notification_prefs where user_id = '${B.id}' and push_opt_in_at is not null`)[0].n === 0);
+
   console.log('\n=== quiet hours and preferences ===');
+
   check('A sets quiet hours 22:00 to 07:00', !(await rpc(A, 'set_quiet_hours', { p_start: '22:00', p_end: '07:00' })).error);
   check('quiet hours need 15-minute steps', !!(await rpc(A, 'set_quiet_hours', { p_start: '22:10', p_end: '07:00' })).error);
   check('quiet hours need both times or neither', !!(await rpc(A, 'set_quiet_hours', { p_start: '22:00', p_end: null })).error);
@@ -246,6 +259,7 @@ try {
     sql(`update public.daily_stories set finalize_after = now() - interval '1 minute' where id = '${story.id}'`);
     const fin = sql(`select private.finalize_story_core('${story.id}'::uuid, '2099-01-01 00:00:00+00'::timestamptz) as r`)[0]?.r;
     if (!['finalized', 'not_due'].includes(fin)) throw new Error(`finalization returned ${clean(fin)}`);
+    for (const u of [A, B]) { const o = await setOpt(u, u.id); if (o.error || o.data?.length !== 1) throw new Error('opt-in failed'); }   // both opt in inside the app first
     for (const [u, k] of [[A, 11], [B, 12]]) {
       const r = await rpc(u, 'register_push_token', { p_token: tokenFor(u === A ? 1 : 2, k), p_platform: 'android' });
       if (r.error) throw new Error(`register failed: ${clean(err(r))}`);

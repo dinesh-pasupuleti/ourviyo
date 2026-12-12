@@ -50,11 +50,14 @@ export function NotificationSettingsSection() {
           {body.permission === 'unavailable' ? (
             <ThemedText type="caption" themeColor="textSecondary">Notifications need the installed Ourviyo app on a phone. They are not available here.</ThemedText>
           ) : null}
-          {body.permission === 'undetermined' ? (
+          {!body.prefs.optedIn && (body.permission === 'undetermined' || body.permission === 'granted') ? (
             <>
               <ThemedText type="caption" themeColor="textSecondary">Get a gentle reminder before a photo window closes, and a note when your highlights are ready. Notifications never show names or photos.</ThemedText>
               <Button label="Turn on notifications" size="sm" loading={s.busy} onPress={() => void s.enableNotifications()} />
             </>
+          ) : null}
+          {body.prefs.optedIn ? (
+            <Row label="Notifications" hint="Turn everything off for this account." value onValueChange={() => void s.disableNotifications()} disabled={s.busy} />
           ) : null}
           {body.permission === 'denied' ? (
             <>
@@ -62,6 +65,8 @@ export function NotificationSettingsSection() {
               <Button label="Open phone settings" size="sm" variant="secondary" onPress={s.openSystemSettings} />
             </>
           ) : null}
+          {body.prefs.optedIn ? (
+            <>
           <Row label="Photo reminders" hint="A nudge shortly before a section closes." value={body.prefs.captureReminders} onValueChange={(v) => s.toggle('captureReminders', v)} disabled={s.busy} />
           <Row label="Highlights ready" hint="When a circle's highlights open for you." value={body.prefs.highlightReady} onValueChange={(v) => s.toggle('highlightReady', v)} disabled={s.busy} />
           <Row
@@ -76,6 +81,8 @@ export function NotificationSettingsSection() {
               <TimeStepper label="From" time={body.prefs.quietStart} onStep={(d) => s.nudge('start', d)} disabled={s.busy} />
               <TimeStepper label="Until" time={body.prefs.quietEnd} onStep={(d) => s.nudge('end', d)} disabled={s.busy} />
               <ThemedText type="caption" themeColor="textSecondary">Uses the time zone of your circle day.</ThemedText>
+            </>
+          ) : null}
             </>
           ) : null}
         </>
