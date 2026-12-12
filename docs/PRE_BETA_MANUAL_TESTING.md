@@ -19,8 +19,8 @@
 | 4 | System camera and gallery selection open and return a photo | iPhone (Expo Go) | **Completed, owner-reported 2026-12-02** (under the superseded flexible-slot policy) | `docs/PHASE4_PLAN.md` 0.3 |
 | 4 | Spike cases B to F: landscape, 48 MP or panorama, old photo, screenshot, camera, camera permission denied; native memory with large inputs | iPhone | **Deferred** | `docs/PHASE4_IPHONE_SPIKE.md` |
 | 4 | Full section-policy checklist (S.1 to S.21 and sections 1 to 6): sections, boundaries, camera capture time, offline, replace, remove, delete, multi-circle, dark mode, Large Text, VoiceOver, app switcher, release-build absence of the dev spike screen | iPhone | **Deferred** (owner decision 2026-12-11) | `docs/PHASE4_IPHONE_TEST_PLAN.md` |
-| 5 | Story playback, collage, fullscreen viewer, memories, Home highlight cards, reduced motion, VoiceOver and TalkBack, privacy cover, keep-awake, frame-rate and memory budgets with 120 photos | iPhone and low-end Android | **Built (Node-verified); every device check DEFERRED** (owner decision P5-D15); list in section 2 below | `docs/PHASE5_PLAN.md`, `docs/STORY_DESIGN.md` |
-| 6 | Reminders, highlight-ready push, deep links from notifications | iPhone and Android | **Not built yet** | |
+| 5 | Story playback, collage, fullscreen viewer, memories, Home highlight cards, reduced motion, VoiceOver and TalkBack, privacy cover (player, collage, viewer, Home, Memories, My photos, add-photo), keep-awake, frame-rate and memory budgets with 120 photos | iPhone and low-end Android | **Engineering complete 2026-12-12 (all owner-run suites passed); every device check DEFERRED, not run** (owner decision P5-D15); list in section 2 below | `docs/PHASE5_PLAN.md` 13.8, `docs/STORY_DESIGN.md` |
+| 6 | Reminders, highlight-ready push, deep links from notifications, notification permission flow, push-token lifecycle, quiet hours | iPhone and Android (a development build, not Expo Go) | **Plan awaiting approval; not built** | `docs/PHASE6_PLAN.md` |
 
 ## 2. Deferred items to run in the pre-beta pass
 
