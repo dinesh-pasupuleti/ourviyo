@@ -51,11 +51,12 @@ function promptHidden(label) {
 }
 
 let pass = 0, fail = 0;
-function check(name, cond, detail = '') { (cond ? pass++ : fail++); console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond || !detail ? '' : `  [${detail}]`}`); }
+function check(name, cond, detail = '') {
+  if (aborted) return; (cond ? pass++ : fail++); console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond || !detail ? '' : `  [${detail}]`}`); }
 const note = (s) => console.log(`      ${s}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-const clean = (s) => String(s).replace(/https?:\/\/\S+/g, '<url>').replace(/eyJ[\w.-]+/g, '<jwt>').replace(UUID_RE, '<uuid>').replace(/\s+/g, ' ').slice(0, 110);
+const clean = (s) => String(s).replace(/sb_(secret|publishable)_\S+/g, '<key>').replace(/https?:\/\/\S+/g, '<url>').replace(/eyJ[\w.-]+/g, '<jwt>').replace(UUID_RE, '<uuid>').replace(/\s+/g, ' ').slice(0, 110);
 const err = (r) => (r.error ? `${r.error.code ?? ''} ${r.error.message ?? ''}`.trim() : '');
 const newClient = (key) => createClient(URL_, key, { auth: { persistSession: false, autoRefreshToken: false } });
 const enc = (p) => p.split('/').map(encodeURIComponent).join('/');
@@ -69,6 +70,7 @@ const admin = newClient(serviceKey);
 const stamp = randomBytes(3).toString('hex');
 const touched = new Set();      // every object path this run uploaded
 const circles = new Set();
+let accountSubject = null;      // the account whose deletion this run requests (its job row outlives the account)
 
 async function http(method, path, { token, key = ANON, json, headers = {} } = {}) {
   const h = { apikey: key, ...headers };
@@ -85,11 +87,14 @@ async function http(method, path, { token, key = ANON, json, headers = {} } = {}
 // SQL as the database owner through the CLI's consented path (fixture setup only; statements are static or built from validated uuids)
 const UUIDR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const uuidOk = (...v) => v.forEach((x) => { if (!UUIDR.test(x)) throw new Error('invalid uuid in a SQL fixture'); });
+let aborted = false;   // set by Ctrl-C: nothing new may be created once cleanup has started
 function sql(text, { write = true } = {}) {
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  if (aborted) throw new Error('aborted');
+  const attempts = write ? 1 : 3;                     // fixture writes are NOT idempotent: never retried
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     const r = runDbQuery(ref, text, { readOnly: !write });
     if (r.ok) return r.rows;
-    if (attempt === 3) throw new Error(`SQL failed: ${clean(r.reason)}`);
+    if (attempt === attempts) throw new Error(`SQL failed: ${clean(r.reason)}`);
   }
   return [];
 }
@@ -122,18 +127,30 @@ const getsBytes = async (u, id, variant = 'display') => {
   return d.status === 200 && d.buf.equals(variant === 'display' ? LOSSY : LOSSLESS);
 };
 // direct Storage REST as a signed-in user: every client path must be refused (no client SELECT policy exists, migration 16)
+// POSITIVE CONTROL first: the same three requests with the privileged key must succeed for the same path, so a refusal below can only
+// mean the policy refused it (not a wrong route, bucket or path). Refusals must be 400/401/403/404 with a Storage error body.
+async function storageControl(path) {
+  const dir = path.split('/').slice(0, -1).join('/');
+  const get = await http('GET', `/storage/v1/object/authenticated/photos/${enc(path)}`, { key: serviceKey, token: serviceKey });
+  const signR = await http('POST', `/storage/v1/object/sign/photos/${enc(path)}`, { key: serviceKey, token: serviceKey, json: { expiresIn: 60 } });
+  const list = await http('POST', '/storage/v1/object/list/photos', { key: serviceKey, token: serviceKey, json: { prefix: dir, limit: 20 } });
+  return get.status === 200 && get.buf.equals(path.endsWith('thumb.webp') ? LOSSLESS : LOSSY) && signR.status === 200 && list.status === 200 && Array.isArray(list.j) && list.j.length >= 1;
+}
 async function directStorageDenied(u, path) {
   const dir = path.split('/').slice(0, -1).join('/');
-  const get = await http('GET', `/storage/v1/object/authenticated/photos/${enc(path)}`, { token: u.token });
-  const signR = await http('POST', `/storage/v1/object/sign/photos/${enc(path)}`, { token: u.token, json: { expiresIn: 60 } });
-  const list = await http('POST', '/storage/v1/object/list/photos', { token: u.token, json: { prefix: dir, limit: 20 } });
-  const refused = (r) => r.status >= 400 && r.status < 500 && r.status !== 429;
+  const asUser = (token) => ({ token });
+  const get = await http('GET', `/storage/v1/object/authenticated/photos/${enc(path)}`, asUser(u ? u.token : undefined));
+  const signR = await http('POST', `/storage/v1/object/sign/photos/${enc(path)}`, { ...asUser(u ? u.token : undefined), json: { expiresIn: 60 } });
+  const list = await http('POST', '/storage/v1/object/list/photos', { ...asUser(u ? u.token : undefined), json: { prefix: dir, limit: 20 } });
+  const pub = await http('GET', `/storage/v1/object/public/photos/${enc(path)}`, {});
+  const refused = (r) => [400, 401, 403, 404].includes(r.status) && !r.buf.equals(LOSSY) && !r.buf.equals(LOSSLESS);
   const emptyList = list.status === 200 && Array.isArray(list.j) && list.j.length === 0;
-  return { get: refused(get), sign: refused(signR), list: refused(list) || emptyList, codes: `${get.status}/${signR.status}/${list.status}` };
+  return { get: refused(get), sign: refused(signR), list: refused(list) || emptyList, pub: refused(pub), codes: `${get.status}/${signR.status}/${list.status}/${pub.status}` };
 }
 // explicit columns: the Data API grants are column-level (select * would be refused)
 const COLUMNS = { daily_posts: 'id,user_id,caption,status', story_manifests: 'story_id,revision' };
-const rows = async (u, table, filter) => (await u.client.from(table).select(COLUMNS[table]).match(filter)).data ?? [];
+// returns { ok, data }: a permission or network error is NOT an empty answer (an error must never satisfy a "sees nothing" check)
+const rows = async (u, table, filter) => { const r = await u.client.from(table).select(COLUMNS[table]).match(filter); return { ok: !r.error && Array.isArray(r.data), data: r.data ?? [] }; };
 
 async function removeObjects() {
   if (touched.size === 0) return { ok: true };
@@ -146,7 +163,7 @@ async function runCleanup() {
 }
 let cleaningUp = false;
 process.on('SIGINT', () => {
-  if (cleaningUp) return; cleaningUp = true;
+  if (cleaningUp) return; cleaningUp = true; aborted = true;   // no new fixture rows or checks once cleanup has started
   console.log('\ninterrupted: cleaning up synthetic data...');
   runAllCleanupSteps([{ name: 'remove uploaded objects', fn: removeObjects }, { name: 'guarded cleanup.sql', fn: async () => runCleanup() }]).finally(() => process.exit(130));
 });
@@ -154,8 +171,12 @@ process.on('SIGINT', () => {
 // =====================================================================================================================================
 const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map(mk);   // A author and owner, B member, C outsider, D late joiner, E member removed later
 let failedSetup = null;
+const denied = (r) => !!r.error && /not_available|P0002/.test(`${r.error.code} ${r.error.message}`);   // the uniform refusal, not just any error
+const noRows = (r) => r.ok && r.data.length === 0;                                                       // a real empty answer: an error never counts
 try {
   console.log('\n=== fixture ===');
+  const pre = sql("select count(*) as n from auth.users where email like 'zz-int-%@example.invalid'", { write: false })[0];
+  if (!pre || pre.n !== 0) throw new Error(`refusing to start: ${pre ? pre.n : '?'} synthetic users already exist (run the guarded cleanup first)`);
   for (const u of [A, B, C, D, E]) { await createUser(u); await signIn(u); }
   const created = await A.client.rpc('create_circle', { p_name: `zz story ${stamp}` });
   if (created.error || typeof created.data !== 'string') throw new Error(`create_circle failed: ${clean(err(created))}`);
@@ -167,19 +188,22 @@ try {
   }
   const story = sql(`select s.id::text as id, s.local_date::text as d from public.daily_stories s where s.circle_id = '${circle}' order by s.local_date desc limit 1`, { write: false })[0];
   if (!story) throw new Error('no story for the new circle');
-  uuidOk(story.id, A.id, B.id, E.id);
-  // B and E become eligible today (a real joiner starts the next date; D stays a late joiner on purpose)
+  uuidOk(story.id, A.id, B.id, D.id, E.id);
+  // B and E become eligible today; D keeps first_eligible_date TOMORROW (a real late joiner) but is given a window and a past reveal row,
+  // so that only the membership-period rule (D17) can be what denies D (no missing-row shortcut)
   sql(`do $f$ begin
     update public.circle_memberships set first_eligible_date = '${story.d}' where circle_id = '${circle}' and user_id in ('${B.id}', '${E.id}');
     insert into public.member_day_windows (story_id, user_id, tz, has_window, opens_at, closes_at, active_opens_at)
       select w.story_id, u.id, w.tz, w.has_window, w.opens_at, w.closes_at, w.active_opens_at
-        from public.member_day_windows w cross join (values ('${B.id}'::uuid), ('${E.id}'::uuid)) u(id)
+        from public.member_day_windows w cross join (values ('${B.id}'::uuid), ('${E.id}'::uuid), ('${D.id}'::uuid)) u(id)
        where w.story_id = '${story.id}' and w.user_id = '${A.id}';
     insert into public.story_member_reveals (story_id, user_id, reveal_at)
-      values ('${story.id}', '${B.id}', now() + interval '3 hours'), ('${story.id}', '${E.id}', now() - interval '1 hour')
+      values ('${story.id}', '${B.id}', now() + interval '3 hours'), ('${story.id}', '${E.id}', now() - interval '1 hour'), ('${story.id}', '${D.id}', now() - interval '1 hour')
       on conflict (story_id, user_id) do update set reveal_at = excluded.reveal_at;
     update public.story_member_reveals set reveal_at = now() - interval '1 hour' where story_id = '${story.id}' and user_id = '${A.id}';
   end $f$`);
+  const dFed = sql(`select first_eligible_date::text as f, '${story.d}'::date::text as d from public.circle_memberships where circle_id = '${circle}' and user_id = '${D.id}' and left_at is null`, { write: false })[0];
+  check('fixture: D is a real late joiner (first eligible after the story date) with a window and a past reveal row', !!dFed && dFed.f > dFed.d, JSON.stringify(dFed));
   // three ready photos: A (with a caption), B, E; real objects uploaded with the privileged key
   const posts = {};
   for (const [u, caption, slot] of [[A, 'Coffee before the hike', 1], [B, null, 1], [E, null, 1]]) {
@@ -198,25 +222,48 @@ try {
     end $f$`);
     posts[u.n] = { id, dir: base, display: `${base}/display.webp`, thumb: `${base}/thumb.webp` };
   }
+  // collection is over (the scheduled tick may finalize this story itself: both outcomes are the same finalized story)
+  sql(`update public.daily_stories set finalize_after = now() - interval '1 minute' where id = '${story.id}'`);
   const fin = sql(`select private.finalize_story_core('${story.id}'::uuid, '2099-01-01 00:00:00+00'::timestamptz) as r`)[0]?.r;
-  if (fin !== 'finalized') throw new Error(`finalization returned ${clean(fin)}`);
+  const finalState = sql(`select status, current_revision as rev from public.daily_stories where id = '${story.id}'`, { write: false })[0];
+  if (!['finalized', 'not_due'].includes(fin) || finalState?.status !== 'finalized') throw new Error(`finalization returned ${clean(fin)} / ${clean(JSON.stringify(finalState))}`);
   sql(`update public.story_member_reveals set reveal_at = now() + interval '3 hours' where story_id = '${story.id}' and user_id = '${B.id}'`);   // B is still before the reveal
-  note('fixture ready: a finalized story of three photos; reveal passed for A and E, still 3 hours ahead for B');
+  note('fixture ready: a finalized story of three photos; reveal passed for A, D and E (D is a late joiner), still 3 hours ahead for B');
+
+  // positive controls: the privileged key CAN read these paths (so a refusal later can only come from the policies)
+  check('control: the privileged key reads, signs and lists the fixture objects (display and thumbnail)', await storageControl(posts.a.display) && await storageControl(posts.a.thumb));
+  check('control: the author signs and downloads their own photo (display and thumbnail)', await getsBytes(A, posts.a.id) && await getsBytes(A, posts.a.id, 'thumb'));
 
   // ============================= BEFORE the viewer's reveal (B) =============================
   console.log('\n=== before the viewer\'s reveal (member B) ===');
-  const gs = await B.client.rpc('get_story', { p_story: story.id });
-  check('get_story is refused before the reveal (uniform not_available)', !!gs.error && /not_available|P0002/.test(`${gs.error.code} ${gs.error.message}`), clean(err(gs)));
+  check('get_story is refused before the reveal (uniform not_available)', denied(await B.client.rpc('get_story', { p_story: story.id })));
   check('another member\'s photo is not signed before the reveal (display)', await getsNothing(B, posts.a.id));
   check('nor the thumbnail', await getsNothing(B, posts.a.id, 'thumb'));
   const direct = await directStorageDenied(B, posts.a.display);
-  check('direct Storage: download, createSignedUrl and list are refused to B', direct.get && direct.sign && direct.list, direct.codes);
-  check('PostgREST: the other posts and the manifest are invisible before the reveal', (await rows(B, 'daily_posts', { story_id: story.id })).every((r) => r.user_id === B.id) && (await rows(B, 'story_manifests', { story_id: story.id })).length === 0);
-  check('list_memories is empty before the reveal', ((await B.client.rpc('list_memories')).data ?? []).length === 0);
-  const hs = (await B.client.rpc('get_highlight_status')).data ?? [];
-  check('the highlight card says "arriving" with no story id or cover (D6)', hs.length === 1 && hs[0].state === 'arriving' && hs[0].story_id === null && hs[0].cover_post_id === null, JSON.stringify(hs.map((x) => x.state)));
-  check('the author still gets their own photo', await getsBytes(A, posts.a.id));
+  check('direct Storage: download, createSignedUrl, list and the public route are refused to B', direct.get && direct.sign && direct.list && direct.pub, direct.codes);
+  const bPosts = await rows(B, 'daily_posts', { story_id: story.id });
+  check('PostgREST: B reads their OWN post and no other (an error would not count)', bPosts.ok && bPosts.data.length === 1 && bPosts.data[0].user_id === B.id, `ok=${bPosts.ok} n=${bPosts.data.length}`);
+  check('PostgREST: the manifest is invisible before the reveal', noRows(await rows(B, 'story_manifests', { story_id: story.id })));
+  const ml0 = await B.client.rpc('list_memories');
+  check('list_memories is an empty answer (not an error) before the reveal', !ml0.error && (ml0.data ?? []).length === 0, clean(err(ml0)));
+  const hsR = await B.client.rpc('get_highlight_status');
+  const hs = hsR.data ?? [];
+  check('the highlight card says "arriving" with no story id or cover (D6), and names who shared (A and E)', !hsR.error && hs.length === 1 && hs[0].state === 'arriving' && hs[0].story_id === null && hs[0].cover_post_id === null
+        && Array.isArray(hs[0].contributor_ids) && hs[0].contributor_ids.includes(A.id) && hs[0].contributor_ids.includes(E.id), `${clean(err(hsR))} ${JSON.stringify(hs.map((x) => x.state))}`);
   check('B still gets their own photo before the reveal', await getsBytes(B, posts.b.id));
+  // authorization shapes of sign-images
+  const mixed = await sign(B, [posts.b.id, posts.a.id, randomUUID()]);
+  check('a mixed batch (own, another member\'s before reveal, unknown id) returns only the own photo', mixed.status === 200 && Object.keys(mixed.urls).length === 1 && !!mixed.urls[posts.b.id], `status ${mixed.status} n=${Object.keys(mixed.urls).length}`);
+  const badVariant = await http('POST', '/functions/v1/sign-images', { token: B.token, json: { post_ids: [posts.b.id], variant: 'original' } });
+  check('an unknown variant is refused (4xx, not 429)', badVariant.status >= 400 && badVariant.status < 500 && badVariant.status !== 429, `status ${badVariant.status}`);
+  const tooMany = await http('POST', '/functions/v1/sign-images', { token: B.token, json: { post_ids: Array.from({ length: 51 }, () => randomUUID()), variant: 'display' } });
+  check('more than 50 ids are refused', tooMany.status >= 400 && tooMany.status < 500 && tooMany.status !== 429, `status ${tooMany.status}`);
+  const anonSign = await http('POST', '/functions/v1/sign-images', { json: { post_ids: [posts.a.id], variant: 'display' } });
+  check('no sign-in: sign-images refuses (401)', anonSign.status === 401, `status ${anonSign.status}`);
+  const anonDirect = await directStorageDenied(null, posts.a.display);
+  check('no sign-in: direct Storage (download, sign, list, public) is refused', anonDirect.get && anonDirect.sign && anonDirect.list && anonDirect.pub, anonDirect.codes);
+  const anonRpc = await http('POST', '/rest/v1/rpc/get_story', { json: { p_story: story.id } });
+  check('no sign-in: the story RPC is refused', anonRpc.status >= 400 && anonRpc.status < 500, `status ${anonRpc.status}`);
 
   // ============================= AFTER the reveal (B) =============================
   sql(`update public.story_member_reveals set reveal_at = now() - interval '1 minute' where story_id = '${story.id}' and user_id = '${B.id}'`);
@@ -224,55 +271,69 @@ try {
   const after = await B.client.rpc('get_story', { p_story: story.id });
   const sv = after.data;
   check('get_story succeeds after the reveal', !after.error && sv && sv.story_id === story.id, clean(err(after)));
-  check('it returns the three photos, the caption and a current manifest', sv && sv.posts.length === 3 && sv.manifest && sv.manifest.photo_count === 3 && sv.updating === false
+  check('it returns the three photos, the caption and a current manifest', !!sv && sv.posts.length === 3 && !!sv.manifest && sv.manifest.photo_count === 3 && sv.updating === false
         && sv.posts.some((p) => p.caption === 'Coffee before the hike'));
-  check('the manifest holds ids only (no caption, path, name or URL)', sv && !/Coffee|\.webp|display_name|https?:/.test(JSON.stringify(sv.manifest)));
+  check('the manifest holds ids only (no caption, path, name or URL)', !!sv && !!sv.manifest && !/Coffee|\.webp|display_name|https?:/.test(JSON.stringify(sv.manifest)));
   check('B can now sign and download another member\'s display image', await getsBytes(B, posts.a.id));
   check('and its thumbnail', await getsBytes(B, posts.a.id, 'thumb'));
   const sUrl = (await sign(B, [posts.a.id])).urls[posts.a.id];
-  const life = (() => { try { const t = JSON.parse(Buffer.from(new URL(sUrl).searchParams.get('token').split('.')[1], 'base64url').toString('utf8')); return t.exp - (t.iat ?? Math.floor(Date.now() / 1000)); } catch { return null; } })();
-  check('the signed URL lifetime is the server-fixed 300 seconds', life !== null && life >= 290 && life <= 310, `lifetime ${life}`);
+  const life = (() => { try { const t = JSON.parse(Buffer.from(new URL(sUrl).searchParams.get('token').split('.')[1], 'base64url').toString('utf8')); return typeof t.iat === 'number' ? t.exp - t.iat : null; } catch { return null; } })();
+  check('the signed URL lifetime is the server-fixed 300 seconds (read from the token itself)', life !== null && life >= 290 && life <= 310, `lifetime ${life}`);
   const direct2 = await directStorageDenied(B, posts.a.display);
-  check('direct Storage is STILL refused to B after the reveal (signing only through sign-images)', direct2.get && direct2.sign && direct2.list, direct2.codes);
-  const ml = (await B.client.rpc('list_memories')).data ?? [];
-  check('list_memories now lists the story with its cover and counts', ml.length === 1 && ml[0].story_id === story.id && ml[0].photo_count === 3 && ml[0].cover_post_id === posts.a.id, JSON.stringify(ml.map((x) => x.photo_count)));
+  check('direct Storage is STILL refused to B after the reveal (signing only through sign-images)', direct2.get && direct2.sign && direct2.list && direct2.pub, direct2.codes);
+  const mlR = await B.client.rpc('list_memories');
+  const ml = mlR.data ?? [];
+  check('list_memories now lists the story with its cover and counts', !mlR.error && ml.length === 1 && ml[0].story_id === story.id && ml[0].photo_count === 3 && ml[0].cover_post_id === posts.a.id, `${clean(err(mlR))} ${JSON.stringify(ml.map((x) => x.photo_count))}`);
   check('list_memory_months has the month', ((await B.client.rpc('list_memory_months')).data ?? []).length === 1);
   check('the highlight card is ready with the story', ((await B.client.rpc('get_highlight_status')).data ?? []).some((x) => x.state === 'ready' && x.story_id === story.id));
-  check('PostgREST: other members\' posts and the manifest are now readable (RLS second line)', (await rows(B, 'daily_posts', { story_id: story.id })).length === 3 && (await rows(B, 'story_manifests', { story_id: story.id })).length === 1);
+  const bAll = await rows(B, 'daily_posts', { story_id: story.id });
+  const bMan = await rows(B, 'story_manifests', { story_id: story.id });
+  check('PostgREST (RLS second line): other members\' posts and the manifest are now readable', bAll.ok && bAll.data.length === 3 && bMan.ok && bMan.data.length === 1, `posts ${bAll.data.length} manifests ${bMan.data.length}`);
 
   // ============================= who never sees it =============================
   console.log('\n=== outsider and late joiner ===');
-  const gsC = await C.client.rpc('get_story', { p_story: story.id });
-  check('an outsider gets the same uniform answer', !!gsC.error && /not_available|P0002/.test(`${gsC.error.code} ${gsC.error.message}`), clean(err(gsC)));
-  check('an outsider cannot sign anything', await getsNothing(C, posts.a.id));
+  check('an outsider gets the same uniform answer', denied(await C.client.rpc('get_story', { p_story: story.id })));
+  check('an outsider cannot sign anything (display and thumbnail)', await getsNothing(C, posts.a.id) && await getsNothing(C, posts.a.id, 'thumb'));
   const dC = await directStorageDenied(C, posts.a.display);
-  check('an outsider is refused on direct Storage', dC.get && dC.sign && dC.list, dC.codes);
-  check('an outsider sees no memories', ((await C.client.rpc('list_memories')).data ?? []).length === 0 && (await rows(C, 'story_manifests', { story_id: story.id })).length === 0);
-  const gsD = await D.client.rpc('get_story', { p_story: story.id });
-  check('a late joiner (first eligible tomorrow, D17) cannot open it', !!gsD.error && /not_available|P0002/.test(`${gsD.error.code} ${gsD.error.message}`), clean(err(gsD)));
-  check('nor sign its photos', await getsNothing(D, posts.a.id));
-  check('nor list it', ((await D.client.rpc('list_memories')).data ?? []).length === 0);
+  check('an outsider is refused on direct Storage', dC.get && dC.sign && dC.list && dC.pub, dC.codes);
+  const cMl = await C.client.rpc('list_memories');
+  const cHs = await C.client.rpc('get_highlight_status');
+  check('an outsider sees no memories and no cards (real empty answers)', !cMl.error && (cMl.data ?? []).length === 0 && !cHs.error && (cHs.data ?? []).length === 0);
+  check('an outsider reads no manifest and no post through PostgREST', noRows(await rows(C, 'story_manifests', { story_id: story.id })) && noRows(await rows(C, 'daily_posts', { story_id: story.id })));
+  check('a late joiner (D17: first eligible tomorrow; window and reveal rows exist) cannot open it', denied(await D.client.rpc('get_story', { p_story: story.id })));
+  check('nor sign its photos (display and thumbnail)', await getsNothing(D, posts.a.id) && await getsNothing(D, posts.a.id, 'thumb'));
+  const dD = await directStorageDenied(D, posts.a.display);
+  check('nor read them through direct Storage', dD.get && dD.sign && dD.list && dD.pub, dD.codes);
+  const dMl = await D.client.rpc('list_memories');
+  const dHs = await D.client.rpc('get_highlight_status');
+  check('nor list it, nor get a card for it', !dMl.error && (dMl.data ?? []).length === 0 && !dHs.error && (dHs.data ?? []).filter((x) => x.story_id === story.id).length === 0);
+  check('nor read posts or the manifest through PostgREST', noRows(await rows(D, 'story_manifests', { story_id: story.id })) && noRows(await rows(D, 'daily_posts', { story_id: story.id })));
 
   // ============================= removal (D15) =============================
   console.log('\n=== removed member (E) ===');
-  check('E can see it before removal', !(await E.client.rpc('get_story', { p_story: story.id })).error);
+  check('control: E opens the story and signs another member\'s photo before removal', !(await E.client.rpc('get_story', { p_story: story.id })).error && await getsBytes(E, posts.a.id));
   const rm = await A.client.rpc('remove_member', { p_circle: circle, p_user: E.id });
   check('the owner removes E', !rm.error, clean(err(rm)));
-  const gsE = await E.client.rpc('get_story', { p_story: story.id });
-  check('E can no longer open the story', !!gsE.error && /not_available|P0002/.test(`${gsE.error.code} ${gsE.error.message}`), clean(err(gsE)));
-  check('E cannot sign the others\' photos', await getsNothing(E, posts.a.id));
+  check('E can no longer open the story', denied(await E.client.rpc('get_story', { p_story: story.id })));
+  check('E cannot sign the others\' photos (display and thumbnail)', await getsNothing(E, posts.a.id) && await getsNothing(E, posts.a.id, 'thumb'));
+  const dE = await directStorageDenied(E, posts.a.display);
+  check('E cannot read them through direct Storage', dE.get && dE.sign && dE.list && dE.pub, dE.codes);
   check('E still gets their own retained photo', await getsBytes(E, posts.e.id));
-  check('E has no memories or cards', ((await E.client.rpc('list_memories')).data ?? []).length === 0 && ((await E.client.rpc('get_highlight_status')).data ?? []).length === 0);
+  const eMl = await E.client.rpc('list_memories');
+  const eHs = await E.client.rpc('get_highlight_status');
+  check('E has no memories and no cards (real empty answers)', !eMl.error && (eMl.data ?? []).length === 0 && !eHs.error && (eHs.data ?? []).length === 0);
+  const ePosts = await rows(E, 'daily_posts', { story_id: story.id });
+  check('E reads only their own post through PostgREST, and no manifest', ePosts.ok && ePosts.data.every((r) => r.user_id === E.id) && ePosts.data.length === 1 && noRows(await rows(E, 'story_manifests', { story_id: story.id })));
   check('E\'s photo stays in the story for the others (D15)', ((await B.client.rpc('get_story', { p_story: story.id })).data?.posts ?? []).some((p) => p.id === posts.e.id));
 
   // ============================= contribution deletion =============================
   console.log('\n=== the author deletes their photo (A) ===');
   const del = await A.client.rpc('delete_contribution', { p_post: posts.a.id });
-  check('A deletes the photo', !del.error, clean(err(del)));
+  check('A deletes the photo (a privacy deletion works at any time)', !del.error, clean(err(del)));
   check('the deleted photo can no longer be signed by anyone, A included', (await getsNothing(A, posts.a.id)) && (await getsNothing(B, posts.a.id)));
   let g = (await B.client.rpc('get_story', { p_story: story.id })).data;
-  check('the story is "updating": no manifest is served while stale, and the photo is gone from the list', g && g.updating === true && !g.manifest && !g.posts.some((p) => p.id === posts.a.id), `updating=${g?.updating}`);
-  check('the stale manifest is invisible to PostgREST too', (await rows(B, 'story_manifests', { story_id: story.id })).length === 0);
+  check('the story is "updating": no manifest is served while stale, and the photo is gone from the list', !!g && g.updating === true && !g.manifest && !g.posts.some((p) => p.id === posts.a.id), `updating=${g?.updating}`);
+  check('the stale manifest is invisible to PostgREST too', noRows(await rows(B, 'story_manifests', { story_id: story.id })));
   const t0 = Date.now(); let regenerated = false;
   while (Date.now() - t0 < 180000) {
     g = (await B.client.rpc('get_story', { p_story: story.id })).data;
@@ -285,14 +346,16 @@ try {
 
   // ============================= account deletion request (B) =============================
   console.log('\n=== an author requests account deletion (B) ===');
+  check('control: A can sign B\'s photo before B asks for deletion', await getsBytes(A, posts.b.id));
   await signIn(B);   // a fresh session satisfies the re-authentication rule
   const rq = await B.client.rpc('request_account_deletion');
   check('B requests account deletion', !rq.error, clean(err(rq)));
+  accountSubject = B.id;
   const gsA = await A.client.rpc('get_story', { p_story: story.id });
-  const aSees = gsA.data?.posts ?? [];
-  check('B\'s photo disappears for the others at once (before the worker runs)', gsA.error ? /not_available|P0002/.test(`${gsA.error.code} ${gsA.error.message}`) : !aSees.some((p) => p.id === posts.b.id), clean(err(gsA)));
-  check('and cannot be signed', await getsNothing(A, posts.b.id));
-  { const own = await sign(B, [posts.b.id]); check('B themselves can no longer sign their own photo (account being deleted)', !own.urls[posts.b.id], `status ${own.status}`); }
+  check('A still opens the story (E\'s retained photo remains) and B\'s photo is gone from it at once, before the worker runs', !gsA.error && (gsA.data?.posts ?? []).some((p) => p.id === posts.e.id) && !(gsA.data?.posts ?? []).some((p) => p.id === posts.b.id), clean(err(gsA)));
+  check('B\'s photo can no longer be signed by A (display and thumbnail)', await getsNothing(A, posts.b.id) && await getsNothing(A, posts.b.id, 'thumb'));
+  const own = await sign(B, [posts.b.id]);
+  check('B\'s own session no longer signs anything (sessions revoked: 401 or 403)', own.status === 401 || own.status === 403, `status ${own.status}`);
 } catch (e) {
   failedSetup = e;
   check('suite ran to completion', false, clean(e?.message ?? e));
@@ -304,11 +367,28 @@ try {
     { name: 'run the guarded cleanup.sql', fn: async () => runCleanup() },
   ]);
   check('cleanup steps all ran', steps.every((s) => s.ok), steps.filter((s) => !s.ok).map((s) => s.name).join(', '));
-  await sleep(1500);
-  const left = (() => {
-    try { return sql(`select (select count(*) from auth.users where email like 'zz-int-%@example.invalid') as users, (select count(*) from storage.objects o where o.bucket_id = 'photos' and split_part(o.name, '/', 1) = any (array[${[...circles].map((c) => `'${c}'`).join(',') || "'none'"}])) as objs`, { write: false })[0]; } catch { return null; }
-  })();
-  check('no synthetic user and no photo object is left', left !== null && left.users === 0 && left.objs === 0, left ? `users=${left.users} objects=${left.objs}` : 'verification query failed');
+  // finished deletion-job rows of the removed account and circles (their subject no longer exists, so cleanup.sql cannot match them)
+  const ids = [...circles, ...(accountSubject ? [accountSubject] : [])].filter((x) => UUIDR.test(x));
+  const arr = (kind) => (ids.length ? `array[${ids.map((x) => `'${x}'`).join(',')}]::${kind}[]` : `array[]::${kind}[]`);
+  const verify = () => { try { return sql(`select (select count(*) from auth.users where email like 'zz-int-%@example.invalid') as users,
+      (select count(*) from public.circles where id = any(${arr('uuid')})) as circles,
+      (select count(*) from public.daily_posts where circle_id = any(${arr('uuid')})) as posts,
+      (select count(*) from storage.objects o where o.bucket_id = 'photos' and split_part(o.name, '/', 1) = any(${arr('text')})) as objs,
+      (select count(*) from public.storage_cleanup_queue q where split_part(q.path, '/', 1) = any(${arr('text')})) as queue,
+      (select count(*) from public.deletion_jobs j where j.subject_id = any(${arr('uuid')})) as jobs`, { write: false })[0]; } catch { return null; } };
+  const clearJobs = () => { try { sql(`delete from public.deletion_jobs where subject_id = any(${arr('uuid')})`); } catch { /* verified below */ } };
+  clearJobs();
+  // the scheduled workers finish removal asynchronously: poll up to 2 minutes, removing stray objects again each round
+  let left = null; const t1 = Date.now();
+  for (;;) {
+    left = verify();
+    if (left && Object.values(left).every((n) => n === 0)) break;
+    if (Date.now() - t1 > 120000) break;
+    if (left && left.objs > 0) await removeObjects();
+    await sleep(6000);
+    clearJobs();
+  }
+  check('nothing is left: no synthetic user, circle, post, Storage object, cleanup-queue row or deletion-job row', left !== null && Object.values(left).every((n) => n === 0), left ? JSON.stringify(left) : 'verification query failed');
   console.log(`\nSTORY-E2E: ${pass} passed, ${fail} failed${failedSetup ? ' (suite aborted early)' : ''}`);
   process.exit(fail === 0 ? 0 : 1);
 }

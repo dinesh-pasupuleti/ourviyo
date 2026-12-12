@@ -7,7 +7,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(78);
+select plan(84);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick'));   -- the live tick must not race this file's tick call (it skips harmlessly)
@@ -353,6 +353,36 @@ update public.story_manifests set generator_version = '9' where story_id = pg_te
 update public.daily_stories set manifest_stale_at = timestamptz '2026-06-16 12:20:00+00', locked_until = null where id = pg_temp.zf_story(7);
 select is((select (r ->> 'ok') || '/' || coalesce(r ->> 'cleanup', 'null') from (select private.scheduler_tick(timestamptz '2026-06-16 12:30:00+00') r) z) ~ 'story_retry', true,
           '78 a failed story is reported as the class story_retry and the tick still records its heartbeat');
+
+
+-- ===== batch-level behaviour (QA review) ================================================================================================
+-- finalization failure isolation, backoff, the skipped branch and the heartbeat, through the real batch and tick
+select pg_temp.zf_circle(8, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[34]);     -- will fail to finalize
+select pg_temp.zf_circle(9, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[35]);     -- finalizes normally
+select pg_temp.zf_circle(10, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[36]);    -- deleted circle: skipped
+select pg_temp.zf_post(8, 34, timestamptz '2026-06-15 08:00:00+00', 1);
+select pg_temp.zf_post(9, 35, timestamptz '2026-06-15 08:00:00+00', 1);
+select pg_temp.zf_post(10, 36, timestamptz '2026-06-15 08:00:00+00', 1);
+update public.circles set deleted_at = timestamptz '2026-06-15 12:00:00+00' where id = pg_temp.zf_k(10);
+-- park every other open fixture story so the batch only sees these three
+update public.daily_stories set locked_until = timestamptz '2100-01-01 00:00:00+00' where status = 'open' and id not in (pg_temp.zf_story(8), pg_temp.zf_story(9), pg_temp.zf_story(10));
+-- make story 8's generation fail: a ready post whose author has no profile row cannot exist, so break the generator input instead
+do $d$ begin execute format('alter table public.daily_stories add constraint zf_break check (id <> %L or status <> ''finalized'') not valid', pg_temp.zf_story(8)); end $d$;
+select is((select (r ->> 'finalized') || '/' || (r ->> 'failed') from (select private.finalize_due_stories(timestamptz '2026-06-16 00:00:00+00', 100) r) z), '1/1',
+          '79 a failing story never blocks another in the finalization batch');
+alter table public.daily_stories drop constraint zf_break;
+select ok((select attempts = 1 and last_error = '23514' and locked_until > timestamptz '2026-06-16 00:00:00+00' and status = 'open' from public.daily_stories where id = pg_temp.zf_story(8)),
+          '80 the failed story stays open (nothing revealed), counts an attempt, records only the error class and backs off');
+select is((select status from public.daily_stories where id = pg_temp.zf_story(9)), 'finalized', '81 the other story finalized');
+select ok((select status = 'open' and locked_until = timestamptz '2026-06-16 00:30:00+00' from public.daily_stories where id = pg_temp.zf_story(10)),
+          '82 the batch skips a story of a deleted circle and backs it off 30 minutes (the purge cascades it)');
+-- the tick reports the failure class only, and records its heartbeat; 3 failures flip the heartbeat
+update public.daily_stories set locked_until = null, attempts = 2 where id = pg_temp.zf_story(8);
+do $d$ begin execute format('alter table public.daily_stories add constraint zf_break2 check (id <> %L or status <> ''finalized'') not valid', pg_temp.zf_story(8)); end $d$;
+select ok((select (r ->> 'ok')::boolean = false and (r ->> 'cleanup') ~ 'story_retry' from (select private.scheduler_tick(timestamptz '2026-06-16 02:00:00+00') r) z),
+          '83 three failures in a row turn the tick not ok and the note is the class story_retry');
+alter table public.daily_stories drop constraint zf_break2;
+select ok((select count(*) from public.job_runs where job = 'tick' and note ~ 'story_retry' and not ok and note ~ '^[a-z_:]{1,60}$' and started_at >= now() - interval '1 minute') >= 1, '84 the heartbeat rows with that note were written (class only, not ok)');
 
 select * from finish();
 rollback;

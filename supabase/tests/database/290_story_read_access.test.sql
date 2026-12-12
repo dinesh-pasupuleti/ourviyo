@@ -6,7 +6,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(71);
+select plan(75);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -103,8 +103,8 @@ select is(pg_temp.zr_auth(2, timestamptz '2026-06-16 07:59:59+00', array[(select
 select is((select state || '/' || to_char(reveal_at at time zone 'UTC', 'MM-DD HH24:MI') || '/' || array_length(contributor_ids, 1)
              from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 07:00:00+00') where circle_id = pg_temp.zr_k(1)),
           'arriving/06-16 08:00/3', '10 before reveal the card says it arrives at the viewer''s 08:00 and who contributed (no counts, no photos)');
-select is((select story_id::text || cover_post_id::text from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 07:00:00+00') where circle_id = pg_temp.zr_k(1)),
-          null, '11 and gives no story id or cover before reveal');
+select is((select (story_id is null and cover_post_id is null) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 07:00:00+00') where circle_id = pg_temp.zr_k(1)),
+          true, '11 and gives no story id or cover before reveal (the row exists, both are null)');
 select is((select count(*) from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 07:59:59+00', null, null, null, 30)), 0::bigint, '12 nothing in memories before reveal');
 
 -- ===== after reveal ==================================================================================================================
@@ -130,6 +130,12 @@ select is((select count(*) from private.get_highlight_status_core(pg_temp.zr_u(2
           '23 the ready card ends 24 hours after the viewer''s reveal');
 select is((select count(*) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00') where circle_id = pg_temp.zr_k(2)), 0::bigint,
           '24 an empty day shows no card (no playable story)');
+
+-- positive controls for the zero-count RLS checks further down: the same queries DO return rows for an eligible member
+select is(pg_temp.zr_as(2, format('select count(*)::text from public.story_manifests where story_id = %L', pg_temp.zr_story(1))), '1', '25a control: an eligible member reads the manifest row through RLS');
+select is(pg_temp.zr_as(2, format('select count(*)::text from public.daily_posts where id = %L', (select p6 from zr_p))), '1', '25b control: and another member''s ready post');
+select is(pg_temp.zr_as(2, format('select count(*)::text from public.get_contributor_profiles() where id = %L', pg_temp.zr_u(6))), '1', '25c control: and the contributor profile');
+select is(pg_temp.zr_as(5, format('select count(*)::text from public.story_manifests where story_id = %L', pg_temp.zr_story(1))), '0', '25d an outsider reads none of them');
 
 -- memories
 select is((select story_id::text || '/' || photo_count || '/' || contributor_count || '/' || (cover_post_id = (select p1 from zr_p)) || '/' || is_new || '/' || updating
