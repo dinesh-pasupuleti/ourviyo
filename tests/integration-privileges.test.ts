@@ -26,3 +26,14 @@ test('story-e2e onboards users as themselves and runs a credentials preflight', 
   assert.match(src, /async function preflight/);
   assert.doesNotMatch(src, /from\('profiles'\)\.update/);
 });
+
+test('notify-e2e keeps the kill switch safe: it refuses to start unless OFF, turns it on only for --chain, and restores OFF on every exit path', () => {
+  const src = readFileSync(new URL('notify-e2e.mjs', dir), 'utf8');
+  assert.match(src, /the kill switch is not OFF/);
+  assert.match(src, /process\.argv\.includes\('--chain'\)/);
+  assert.match(src, /process\.on\('SIGINT'[\s\S]*notifications_enabled = false/);
+  assert.match(src, /finally \{[\s\S]*notifications_enabled = false/);
+  assert.match(src, /async function preflight/);
+  assert.match(src, /complete_onboarding/);
+  assert.doesNotMatch(src, /sb_secret_[A-Za-z0-9]/, 'no key material in the script');
+});

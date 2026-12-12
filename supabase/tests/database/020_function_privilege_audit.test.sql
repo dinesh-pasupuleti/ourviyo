@@ -98,6 +98,8 @@ insert into zz_allowed_execute values ('public.notify_settle_receipts(jsonb)'::r
 insert into zz_allowed_execute values ('private.api_notify_settle_receipts(jsonb)'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('public.notify_status()'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('private.api_notify_status()'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_note_credential_error()'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_note_credential_error()'::regprocedure, 'service_role');
 
 -- Migration 17 (cleanup consumer): service-role-only RPCs (public invoker wrappers over private definers)
 insert into zz_allowed_execute values ('public.claim_cleanup(text)'::regprocedure, 'service_role');

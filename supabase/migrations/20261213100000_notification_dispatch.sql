@@ -46,7 +46,8 @@ revoke all on table public.notify_nonces from public, anon, authenticated, servi
 
 create table public.notification_state (
   singleton boolean primary key default true check (singleton),
-  last_dispatch_at timestamptz
+  last_dispatch_at timestamptz,
+  credential_error_at timestamptz                                             -- the dispatcher reported a refused or invalid push credential (the owner must act)
 );
 insert into public.notification_state default values;
 alter table public.notification_state enable row level security;
@@ -105,7 +106,6 @@ declare
   v_cfg public.app_config%rowtype; r record; v_claim uuid; v_date date;
 begin
   select * into v_cfg from public.app_config;
-  update public.notification_state set last_dispatch_at = p_as_of;                              -- liveness: the dispatcher ran
   if not v_cfg.notifications_enabled then return; end if;                                       -- the kill switch: claim nothing
 
   -- stale highlights are never sent (the owner-approved 12 hour cutoff); empty stories never are
@@ -178,6 +178,7 @@ begin
     claim_id := v_claim; user_id := r.uid; kind := 'capture'; story_id := null;
     return next;
   end loop;
+  update public.notification_state set last_dispatch_at = p_as_of;                              -- liveness: the dispatcher ran (written last, so concurrent claimers are not serialized by it)
 end $$;
 
 -- the nonce wrapper (one outstanding nonce, single use, 2 minutes; the header carries nothing else)
@@ -239,8 +240,13 @@ begin
   if p_claims is null or pg_catalog.cardinality(p_claims) > 200 then raise exception 'invalid_request' using errcode = '22023'; end if;
   for c in select n.claim_id as cid, n.user_id as uid, n.kind as k from public.notification_claims n where n.claim_id = any (p_claims) and n.state = 'claimed' order by n.created_at, n.claim_id for update of n loop
     -- account, switch and preferences first
-    if not v_cfg.notifications_enabled
-       or not exists (select 1 from public.profiles p where p.id = c.uid and p.deletion_requested_at is null and p.onboarded_at is not null)   -- never to an account that has not onboarded
+    if not v_cfg.notifications_enabled then                                                   -- switched off in the meantime: nothing was sent, so keep everything for later
+      update public.capture_reminders x set status = 'pending', claimed_at = null, notify_claim_id = null where x.notify_claim_id = c.cid and x.status = 'claimed';
+      update public.story_member_reveals x set notify_status = 'pending', notify_claimed_at = null, notify_claim_id = null where x.notify_claim_id = c.cid and x.notify_status = 'claimed';
+      perform private.notify_close_claim(c.cid, 'released');
+      continue;
+    end if;
+    if not exists (select 1 from public.profiles p where p.id = c.uid and p.deletion_requested_at is null and p.onboarded_at is not null)   -- never to an account that has not onboarded
        or not coalesce((select case when c.k = 'capture' then np.capture_reminders_enabled else np.highlight_ready_enabled end from public.notification_prefs np where np.user_id = c.uid), true) then
       update public.capture_reminders x set status = 'skipped', skip_reason = 'recheck_account_or_prefs' where x.notify_claim_id = c.cid and x.status = 'claimed';
       update public.story_member_reveals x set notify_status = 'skipped', notify_skip_reason = 'recheck_account_or_prefs' where x.notify_claim_id = c.cid and x.notify_status = 'claimed';
@@ -446,6 +452,17 @@ create function public.notify_settle_receipts(p_results jsonb) returns integer
 language sql volatile security invoker set search_path = ''
 as $$ select private.api_notify_settle_receipts(p_results) $$;
 
+-- ===== credential errors (the dispatcher reports; the tick turns red) =========================================================================
+create function private.notify_note_credential_error(p_as_of timestamptz) returns void
+language sql security definer set search_path = ''
+as $$ update public.notification_state set credential_error_at = p_as_of $$;
+create function private.api_notify_note_credential_error() returns void
+language sql security definer set search_path = ''
+as $$ select private.notify_note_credential_error(pg_catalog.clock_timestamp()) $$;
+create function public.notify_note_credential_error() returns void
+language sql volatile security invoker set search_path = ''
+as $$ select private.api_notify_note_credential_error() $$;
+
 -- ===== monitoring: counts only ================================================================================================================
 create function private.notify_status_core(p_as_of timestamptz) returns jsonb
 language sql stable security definer set search_path = ''
@@ -457,6 +474,7 @@ as $$
     'receipts_pending', (select pg_catalog.count(*) from public.push_deliveries d where d.receipt_checked_at is null),
     'receipts_late', (select pg_catalog.count(*) from public.push_deliveries d where d.receipt_checked_at is null and d.created_at <= p_as_of - interval '45 minutes'),
     'last_dispatch_age_seconds', (select pg_catalog.floor(extract(epoch from (p_as_of - s.last_dispatch_at)))::integer from public.notification_state s),
+    'credential_error_age_seconds', (select pg_catalog.floor(extract(epoch from (p_as_of - s.credential_error_at)))::integer from public.notification_state s),
     'tokens', (select pg_catalog.count(*) from public.push_tokens)) $$;
 create function private.api_notify_status() returns jsonb
 language sql stable security definer set search_path = ''
@@ -489,7 +507,7 @@ end $$;
 create function private.notify_work_due(p_as_of timestamptz) returns boolean
 language sql stable security definer set search_path = ''
 as $$
-  select (select c.notifications_enabled from public.app_config c) and (
+  select ((select c.notifications_enabled from public.app_config c) and (
     exists (select 1 from public.capture_reminders r join public.daily_stories s on s.id = r.story_id and s.status = 'open'
               join public.member_day_windows w on w.story_id = r.story_id and w.user_id = r.user_id and w.has_window
               left join public.notification_prefs np on np.user_id = r.user_id
@@ -507,7 +525,8 @@ as $$
                   and coalesce(np.highlight_ready_enabled, true)
                   and not private.in_quiet_hours(np.quiet_hours_start, np.quiet_hours_end, coalesce(w.tz, pr.timezone, 'UTC'), p_as_of)
                   and private.has_live_push_token(x.user_id, p_as_of)
-                  and private.story_viewable(x.user_id, x.story_id, p_as_of))
+                  and private.story_viewable(x.user_id, x.story_id, p_as_of)))
+    -- receipts and unfinished claims are settled even while the switch is off (a dead token must still be removed)
     or exists (select 1 from public.push_deliveries d where d.receipt_checked_at is null and d.created_at <= p_as_of - interval '15 minutes' and d.created_at >= p_as_of - interval '24 hours'
                   and (d.receipt_claimed_until is null or d.receipt_claimed_until <= p_as_of))
     or exists (select 1 from public.notification_claims n where n.state = 'claimed' and n.created_at <= p_as_of - interval '1 minute')) $$;
@@ -578,10 +597,13 @@ begin
                     and private.has_live_push_token(r.user_id, p_as_of)
                  union all
                  select 1 from public.story_member_reveals x where x.notify_status = 'pending' and x.reveal_at <= p_as_of - interval '5 minutes' and private.has_live_push_token(x.user_id, p_as_of)) then
-    v_ok := false; v_nnote := coalesce(v_nnote, 'notify_overdue');
+    v_ok := false; v_nnote := pg_catalog.left(coalesce(v_nnote || ':', '') || 'notify_overdue', 60);   -- classes are appended: one alarm never hides another
+  end if;
+  if exists (select 1 from public.notification_state ns where ns.credential_error_at > p_as_of - interval '30 minutes') then
+    v_ok := false; v_nnote := pg_catalog.left(coalesce(v_nnote || ':', '') || 'notify_credentials', 60);   -- classes are appended: one alarm never hides another
   end if;
   if v_lost > 0 or exists (select 1 from public.push_deliveries d where d.receipt_checked_at is null and d.created_at <= p_as_of - interval '45 minutes') then
-    v_ok := false; v_nnote := coalesce(v_nnote, 'notify_lost_or_late');
+    v_ok := false; v_nnote := pg_catalog.left(coalesce(v_nnote || ':', '') || 'notify_lost_or_late', 60);   -- classes are appended: one alarm never hides another
   end if;
   if v_nnote is not null then v_note := pg_catalog.left(coalesce(v_note || ':', '') || v_nnote, 60); end if;
   insert into public.job_runs (job, started_at, finished_at, ok, note) values ('tick', v_started, pg_catalog.clock_timestamp(), v_ok, v_note);
@@ -600,6 +622,7 @@ revoke all on function
   private.notify_receipts_due_core(timestamptz, integer), private.api_notify_receipts_due(integer), public.notify_receipts_due(integer),
   private.notify_settle_receipts_core(jsonb), private.api_notify_settle_receipts(jsonb), public.notify_settle_receipts(jsonb),
   private.notify_status_core(timestamptz), private.api_notify_status(), public.notify_status(),
+  private.notify_note_credential_error(timestamptz), private.api_notify_note_credential_error(), public.notify_note_credential_error(),
   private.sweep_notification_claims(timestamptz), private.drop_unsendable_reminders(timestamptz), private.notify_work_due(timestamptz), private.invoke_notifications(timestamptz), private.scheduler_tick(timestamptz)
   from public, anon, authenticated, service_role;
 grant usage on schema private to service_role;
@@ -610,5 +633,6 @@ grant execute on function
   private.api_notify_release(uuid), public.notify_release(uuid),
   private.api_notify_receipts_due(integer), public.notify_receipts_due(integer),
   private.api_notify_settle_receipts(jsonb), public.notify_settle_receipts(jsonb),
-  private.api_notify_status(), public.notify_status()
+  private.api_notify_status(), public.notify_status(),
+  private.api_notify_note_credential_error(), public.notify_note_credential_error()
   to service_role;

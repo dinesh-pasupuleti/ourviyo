@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
+import { unregisterThisDevice } from '@/features/notifications/native';
 import { fetchMyProfile } from '@/features/profile/api';
 import { getSupabase } from '@/lib/supabase';
 
@@ -77,6 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     userInitiatedSignOut.current = true;
+    await unregisterThisDevice().catch(() => undefined);   // this device stops receiving this account's notifications (best effort, bounded to a few seconds, before the session ends)
     try {
       await signOutLocal();
     } catch {

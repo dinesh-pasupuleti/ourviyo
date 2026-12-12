@@ -23,6 +23,8 @@ import { CAPTION_MAX_CHARS, captionError, captionLength, normalizeCaption } from
 import type { ProcessedPhoto } from '../processing.ts';
 import { processPickedPhoto } from '../processing-expo.ts';
 import { usePhotos } from '../provider.tsx';
+import { useAuth } from '@/features/auth/provider';
+import { markFirstShare } from '@/features/notifications/use-ask';
 import { buildDays, momentEndedText, nextTryText, sectionClosedText } from '../sections.ts';
 import { deviceInstant, serverNow } from '../server-clock.ts';
 import { circleStatusText, isInFlight, isSettled, summarize, type CircleSubmission } from '../submission-machine.ts';
@@ -358,6 +360,13 @@ function ProgressStep({ sent, onDone, onStartOver, onCamera }: { sent: ReadonlyM
   useEffect(() => {
     if (announcement && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(announcement);
   }, [announcement]);
+  // the first successful share is the moment a notification ask makes sense (recorded once, per account, on this device)
+  const { state: auth } = useAuth();
+  const sharedUserId = auth.status === 'signedIn' ? auth.userId : null;
+  const sentSomething = state !== null && isSettled(state) && (summarize(state).outcome === 'all_sent' || summarize(state).outcome === 'partial');
+  useEffect(() => {
+    if (sentSomething && sharedUserId) void markFirstShare(sharedUserId);
+  }, [sentSomething, sharedUserId]);
   if (!state) return <Loading label="Preparing" />;
   const settled = isSettled(state);
   const summary = summarize(state);

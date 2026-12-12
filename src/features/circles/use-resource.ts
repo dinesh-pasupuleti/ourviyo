@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import type { Result } from '../auth/api';
+import { subscribeNotificationArrived } from '../notifications/events.ts';
 import type { AuthFailure } from '../auth/errors.ts';
 
 export type Resource<T> = { status: 'loading' } | { status: 'ready'; data: T; at: number } | { status: 'error'; failure: AuthFailure };
@@ -38,7 +39,11 @@ export function useResource<T>(load: () => Promise<Result<T>>): { resource: Reso
       const sub = AppState.addEventListener('change', (s) => {
         if (s === 'active') void refetch();
       });
-      return () => sub.remove();
+      const offArrived = subscribeNotificationArrived(() => void refetch());   // a notification arrived while the app is open (no banner is shown): refresh what is visible
+      return () => {
+        sub.remove();
+        offArrived();
+      };
     }, [refetch]),
   );
   return { resource, refetch };

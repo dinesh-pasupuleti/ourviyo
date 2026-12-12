@@ -4,7 +4,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(90);
+select plan(113);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00', reminder_lead_minutes = 30, notifications_enabled = true, daily_notification_cap = 10;
 
@@ -125,14 +125,14 @@ update public.story_member_reveals set notify_status = 'pending', notify_claim_i
 insert into public.push_tokens (token, user_id, platform) values (pg_temp.zd_tok(6), pg_temp.zd_u(2), 'ios') on conflict do nothing;
 select pg_temp.zd_fix();
 create temp table zd_c3 as select claim_id from private.notify_claim_work(timestamptz '2026-06-16 09:30:00+00', 100) where user_id = pg_temp.zd_u(2);
-select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 09:30:00.5+00', array(select claim_id from zd_c3));
+select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 09:30:00.5+00', array(select claim_id from zd_c3))), 1::bigint, '27a control: the claim exists and is rechecked (test 28 below is not vacuous)');
 select private.notify_complete_core(timestamptz '2026-06-16 09:30:01+00', (select claim_id from zd_c3), jsonb_build_array(jsonb_build_object('token', pg_temp.zd_tok(5), 'status', 'error', 'error', 'DeviceNotRegistered')), false);
 select is((select count(*) from public.push_tokens where token = pg_temp.zd_tok(5)), 1::bigint, '28 a result naming another account''s token never deletes it');
 -- release: only for a request that provably reached nobody; bounded
 update public.story_member_reveals set notify_status = 'pending', notify_claim_id = null, notify_claimed_at = null, attempts = 0 where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2);
 create temp table zd_c4 as select claim_id from private.notify_claim_work(timestamptz '2026-06-16 10:00:00+00', 100) where user_id = pg_temp.zd_u(2);
 select is(private.notify_release_core(timestamptz '2026-06-16 10:00:01+00', (select claim_id from zd_c4)), 'released', '29 a request Expo provably did not accept is released');
-select is((select notify_status from public.story_member_reveals where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2)) || '/' || pg_temp.zd_n(2), 'pending/' || (select coalesce(sum(n), 0) from public.notification_daily_counts where user_id = pg_temp.zd_u(2)), '30 back to pending and the budget is refunded');
+select is((select notify_status from public.story_member_reveals where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2)) || '/' || pg_temp.zd_n(2), 'pending/1', '30 back to pending; the budget slot of the claim is refunded (the earlier SENT claim of the day keeps its own slot)');
 update public.story_member_reveals set attempts = 5 where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2);
 create temp table zd_c5 as select claim_id from private.notify_claim_work(timestamptz '2026-06-16 10:05:00+00', 100) where user_id = pg_temp.zd_u(2);
 select is(private.notify_release_core(timestamptz '2026-06-16 10:05:01+00', (select claim_id from zd_c5)), 'skipped', '31 after the bounded number of attempts it is dropped, not retried forever');
@@ -154,7 +154,7 @@ update public.notification_prefs set quiet_hours_start = null, quiet_hours_end =
 update public.story_member_reveals set notify_status = 'pending', notify_claim_id = null, notify_claimed_at = null where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2);
 update public.app_config set notifications_enabled = false;
 select is(pg_temp.zd_claims(timestamptz '2026-06-16 09:05:00+00'), 'none', '37 the kill switch stops all claims');
-select is(private.notify_work_due(timestamptz '2026-06-16 09:05:00+00'), false, '38 and the tick sees no work');
+select is(private.notify_work_due(timestamptz '2026-06-16 09:05:00+00'), true, '38 while off, only unfinished claims and receipts are still work (they must be settled); no new claim is made (37)');
 update public.app_config set notifications_enabled = true;
 update public.story_member_reveals set notify_status = 'pending', notify_claim_id = null, notify_claimed_at = null where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2);
 -- an empty day never produces a highlight
@@ -163,6 +163,7 @@ select private.finalize_story_core(pg_temp.zd_story(2), timestamptz '2026-06-16 
 insert into public.push_tokens (token, user_id, platform) values (pg_temp.zd_tok(7), pg_temp.zd_u(7), 'ios');
 select pg_temp.zd_fix();
 select is(pg_temp.zd_claims(timestamptz '2026-06-16 09:10:00+00'), '02:highlight', '39 an empty story produces no highlight notification (only the real one is claimed)');
+select is((select count(*) from public.story_member_reveals where story_id = pg_temp.zd_story(2) and notify_status = 'skipped' and notify_skip_reason = 'empty_story'), (select count(*) from public.story_member_reveals where story_id = pg_temp.zd_story(2)), '39b control: the empty story has reveal rows and every one is closed as empty_story');
 
 -- ===== daily budget with highlight priority =======================================================================================================
 update public.app_config set daily_notification_cap = 2;
@@ -234,8 +235,8 @@ select pg_temp.zd_circle(7, date '2026-06-15', timestamptz '2026-06-15 00:00:00+
 update public.notification_prefs set quiet_hours_start = '09:30', quiet_hours_end = '10:20' where user_id = pg_temp.zd_u(8);
 insert into public.push_tokens (token, user_id, platform) values (pg_temp.zd_tok(80), pg_temp.zd_u(8), 'ios');
 select pg_temp.zd_fix();
-select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:50:00+00', 100) where user_id = pg_temp.zd_u(8)), 0::bigint, '57m a reminder whose send time was inside quiet hours is NOT sent when a later run happens after they end (the dispatcher did not run in between)');
-select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(8) and r.story_id = pg_temp.zd_story(7) and r.k = 1), 'late', '57n it is dropped (late), never delivered as a backlog');
+select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:50:00+00', 100) where user_id = pg_temp.zd_u(8)), 0::bigint, '57m a reminder that is 50 minutes late is not sent (a later run never delivers a backlog)');
+select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(8) and r.story_id = pg_temp.zd_story(7) and r.k = 1), 'late', '57n it is dropped as late');
 select pg_temp.zd_circle(8, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[9]);
 update public.notification_prefs set quiet_hours_start = '09:30', quiet_hours_end = '10:20' where user_id = pg_temp.zd_u(9);
 select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:05:00+00');
@@ -266,6 +267,44 @@ insert into public.push_deliveries (id, user_id, token_hash, kind, ticket_id, cr
 select private.notify_settle_receipts_core(jsonb_build_array(jsonb_build_object('id', '00000000-0000-4000-8000-000003100098', 'status', 'error', 'error', 'DeviceNotRegistered')));
 select is((select count(*) from public.push_tokens where token = pg_temp.zd_tok(42)), 1::bigint, '57v a replayed receipt for an already-settled delivery deletes nothing');
 
+-- the send instant inside quiet hours, evaluated after they end (within the 35 minutes): dropped as quiet_hours
+update public.notification_prefs set quiet_hours_start = '09:30', quiet_hours_end = '10:20' where user_id = pg_temp.zd_u(4);
+insert into public.push_tokens (token, user_id, platform, updated_at, session_id) values (pg_temp.zd_tok(43), pg_temp.zd_u(4), 'ios', timestamptz '2026-06-14 00:00+00', pg_temp.zd_s(4));
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:25:00+00');
+select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(4) and r.story_id = pg_temp.zd_story(10) and r.k = 1), 'quiet_hours', '57w the send time (10:00) was inside quiet hours: dropped when first seen at 10:25, after they ended');
+-- the 35 minute lateness boundary
+select pg_temp.zd_circle(11, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[2]);
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:34:59+00');
+select is((select r.status from public.capture_reminders r where r.user_id = pg_temp.zd_u(2) and r.story_id = pg_temp.zd_story(11) and r.k = 1), 'pending', '57x 34 minutes 59 seconds late is still sendable');
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:35:00+00');
+select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(2) and r.story_id = pg_temp.zd_story(11) and r.k = 1), 'late', '57y at exactly 35 minutes late it is dropped');
+-- the capture lifecycle after a recheck: ttl, complete, and the claim row
+create temp table zd_cap as select claim_id from public.notification_claims where user_id = pg_temp.zd_u(7) and kind = 'capture' and state = 'claimed';
+select is((select count(*) from zd_cap), 1::bigint, '57z control: user 7 has an open capture claim from 57g');
+create temp table zd_caprc as select * from private.notify_recheck_core(timestamptz '2026-06-15 10:05:30+00', array(select claim_id from zd_cap));
+select is((select count(*) from zd_caprc), 1::bigint, '57za the capture claim passes its recheck');
+select ok((select ttl_seconds between 60 and 7200 and kind = 'capture' and story_id is null from zd_caprc), '57zb its lifetime ends with the section (never a story id for a reminder)');
+select is(private.notify_complete_core(timestamptz '2026-06-15 10:05:40+00', (select claim_id from zd_cap), jsonb_build_array(jsonb_build_object('token', pg_temp.zd_tok(75), 'status', 'ok', 'ticket_id', 'ticket-capt-0001')), false), 'sent', '57zc completing a capture claim marks it sent');
+select is((select status || '/' || (sent_at is not null)::text from public.capture_reminders where user_id = pg_temp.zd_u(7) and story_id = pg_temp.zd_story(6) and k = 1), 'sent/true', '57zd and its reminder row is sent with a time');
+-- complete input matrix (atomic: a refused call changes nothing)
+insert into public.notification_claims (claim_id, user_id, local_date, kind, state, dispatched_at, created_at) values
+  ('00000000-0000-4000-8000-0000031000a1', pg_temp.zd_u(4), date '2026-06-15', 'highlight', 'dispatching', timestamptz '2026-06-15 10:00+00', timestamptz '2026-06-15 10:00+00'),
+  ('00000000-0000-4000-8000-0000031000a2', pg_temp.zd_u(4), date '2026-06-15', 'highlight', 'dispatching', timestamptz '2026-06-15 10:00+00', timestamptz '2026-06-15 10:00+00');
+select is(pg_temp.zd_try($$select private.notify_complete_core(timestamptz '2026-06-15 10:06+00', '00000000-0000-4000-8000-0000031000a1', (select jsonb_agg(jsonb_build_object('token', 'ExponentPushToken[abcdefghij123456]', 'status', 'ok', 'ticket_id', 'ticket-many-0001')) from generate_series(1, 6)), false)$$), 'ERR 22023 invalid_request', '57ze more than 5 results are refused');
+select is(pg_temp.zd_try($$select private.notify_complete_core(timestamptz '2026-06-15 10:06+00', '00000000-0000-4000-8000-0000031000a1', jsonb_build_array(jsonb_build_object('token', 'ExponentPushToken[abcdefghij123456]', 'status', 'weird')), false)$$), 'ERR 22023 invalid_request', '57zf an unknown status is refused');
+select is((select state from public.notification_claims where claim_id = '00000000-0000-4000-8000-0000031000a1'), 'dispatching', '57zg and the claim is untouched by a refused call');
+select is(private.notify_complete_core(timestamptz '2026-06-15 10:07+00', '00000000-0000-4000-8000-0000031000a2', jsonb_build_array(jsonb_build_object('token', pg_temp.zd_tok(41), 'status', 'ok', 'ticket_id', 'ticket-mixd-0001'), jsonb_build_object('token', pg_temp.zd_tok(42), 'status', 'error', 'error', 'DeviceNotRegistered')), false), 'sent', '57zh a mixed answer (one accepted, one not registered) is sent');
+select is((select count(*) from public.push_tokens where token = pg_temp.zd_tok(41)) || '/' || (select count(*) from public.push_tokens where token = pg_temp.zd_tok(42)), '1/0', '57zi only the dead token was removed');
+select is(private.notify_complete_core(timestamptz '2026-06-15 10:08+00', '00000000-0000-4000-8000-0000031000a2', '[]'::jsonb, false), 'ignored', '57zj a settled claim ignores a second completion');
+-- behaviour (not only grants): no client role can call any dispatcher entry point
+select is((select count(*) from unnest(array[
+    $$select count(*)::text from public.notify_claim('0000000000000000000000000000000000000000000000000000000000000000')$$, $$select count(*)::text from public.notify_recheck(array[]::uuid[])$$,
+    $$select public.notify_complete('00000000-0000-4000-8000-000000000001', '[]'::jsonb, false)$$, $$select public.notify_release('00000000-0000-4000-8000-000000000001')$$,
+    $$select count(*)::text from public.notify_receipts_due(1)$$, $$select public.notify_settle_receipts('[]'::jsonb)::text$$, $$select public.notify_status()::text$$, $$select public.notify_note_credential_error()::text$$]) q
+            where pg_temp.zd_as('authenticated', q) like 'ERR 42501%' and pg_temp.zd_as('anon', q) like 'ERR 42501%'), 8::bigint, '57zk every dispatcher entry point is refused to both authenticated and anon');
+select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname in ('notification_claims', 'notify_nonces', 'notification_state') and c.relrowsecurity
+            and not has_table_privilege('authenticated', c.oid, 'select') and not has_table_privilege('anon', c.oid, 'select') and not has_table_privilege('service_role', c.oid, 'select')), 3::bigint, '57zl the migration 27 tables have row level security and no grants');
+
 -- ===== the sweep: never handed out = released; handed out and unsettled = lost, never retried, budget slot kept ============================
 update public.story_member_reveals set notify_status = 'pending', notify_claim_id = null, notify_claimed_at = null, notify_skip_reason = null, attempts = 0 where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2);
 delete from public.notification_daily_counts where user_id = pg_temp.zd_u(2);
@@ -294,6 +333,20 @@ select private.notify_settle_receipts_core(jsonb_build_array(jsonb_build_object(
 select is((select count(*) from public.push_tokens where token in (pg_temp.zd_tok(71), pg_temp.zd_tok(72))), 2::bigint, '59a a token registered again after the send, or reassigned to another account, is never invalidated by an old receipt');
 select is(private.notify_settle_receipts_core(jsonb_build_array(jsonb_build_object('id', '00000000-0000-4000-8000-000003100001', 'status', 'error', 'error', 'DeviceNotRegistered'))), 1, '59 a not-registered receipt is settled');
 select is((select count(*) from public.push_tokens where token = pg_temp.zd_tok(70)), 0::bigint, '60 and invalidates exactly that account''s matching token');
+
+-- ===== switching off in flight, and the credential alarm =============================================================================================
+update public.story_member_reveals set notify_status = 'pending', notify_claim_id = null, notify_claimed_at = null, notify_skip_reason = null, attempts = 0 where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2);
+delete from public.notification_daily_counts where user_id = pg_temp.zd_u(2);
+select is(pg_temp.zd_claims(timestamptz '2026-06-16 15:00:00+00'), '02:highlight', '58x a highlight is claimed');
+update public.app_config set notifications_enabled = false;
+select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 15:00:05+00', array(select claim_id from public.notification_claims where user_id = pg_temp.zd_u(2) and state = 'claimed'))), 0::bigint, '58y the switch was turned off before dispatch: nothing is handed out');
+select is((select notify_status from public.story_member_reveals where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2)) || '/' || pg_temp.zd_n(2), 'pending/0', '58z and the highlight is kept for later (back to pending, budget refunded), not lost');
+update public.app_config set notifications_enabled = true;
+select private.notify_note_credential_error(timestamptz '2026-06-16 16:00:00+00');
+select private.scheduler_tick(timestamptz '2026-06-16 16:05:00+00');
+select ok((select note like '%notify_credentials%' and not ok from public.job_runs where job = 'tick' order by started_at desc limit 1), '58za a recent credential error turns the heartbeat red with a class');
+select private.scheduler_tick(timestamptz '2026-06-16 16:40:00+00');
+select ok((select (note is null or note not like '%notify_credentials%') from public.job_runs where job = 'tick' order by started_at desc limit 1), '58zb and it clears when the error is more than 30 minutes old');
 
 select * from finish();
 rollback;

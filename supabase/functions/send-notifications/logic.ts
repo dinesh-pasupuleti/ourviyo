@@ -21,10 +21,11 @@ export type ExpoMessage = {
   body: string;
   data: { v: 1; k: Kind; s?: string; t: string };
   ttl: number;
-  priority: 'high';
+  priority: 'high' | 'default';
   sound: 'default';
   channelId: 'reminders' | 'highlights';
-  collapseId?: string;
+  collapseId: string;                  // coalesces messages in transit
+  tag: string;                         // Android: a newer one replaces an already-shown notification of the same kind
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -60,23 +61,34 @@ export function parseClaims(data: unknown): { claim_id: string }[] | null {
   return out;
 }
 
-export function parseRecheck(data: unknown): Recheck[] | null {
+function parseRecheckRow(r: unknown): Recheck | null {
+  if (!isRecord(r)) return null;
+  const { claim_id, kind, story_id, tag, tokens, platforms, ttl_seconds } = r;
+  if (typeof claim_id !== 'string' || !UUID.test(claim_id)) return null;
+  if (kind !== 'capture' && kind !== 'highlight') return null;
+  if (story_id !== null && (typeof story_id !== 'string' || !UUID.test(story_id))) return null;
+  if (typeof tag !== 'string' || !TAG.test(tag)) return null;
+  if (!Array.isArray(tokens) || !Array.isArray(platforms) || tokens.length !== platforms.length || tokens.length === 0 || tokens.length > 5) return null;
+  if (!tokens.every((t) => typeof t === 'string' && TOKEN.test(t))) return null;
+  if (!platforms.every((p) => p === 'ios' || p === 'android')) return null;
+  if (typeof ttl_seconds !== 'number' || !Number.isInteger(ttl_seconds) || ttl_seconds < 60 || ttl_seconds > 86_400) return null;
+  return { claim_id, kind, story_id: story_id ?? null, tag, tokens: tokens as string[], platforms: platforms as string[], ttl_seconds };
+}
+
+/**
+ * One bad row never discards the others: valid rows are returned, and the claim ids of malformed rows (whose tokens were handed out but never
+ * used) are returned separately so the caller can release them. null when the answer is not even an array.
+ */
+export function parseRecheckRows(data: unknown): { rows: Recheck[]; badClaimIds: string[] } | null {
   if (!Array.isArray(data)) return null;
-  const out: Recheck[] = [];
+  const rows: Recheck[] = [];
+  const badClaimIds: string[] = [];
   for (const r of data) {
-    if (!isRecord(r)) return null;
-    const { claim_id, kind, story_id, tag, tokens, platforms, ttl_seconds } = r;
-    if (typeof claim_id !== 'string' || !UUID.test(claim_id)) return null;
-    if (kind !== 'capture' && kind !== 'highlight') return null;
-    if (story_id !== null && (typeof story_id !== 'string' || !UUID.test(story_id))) return null;
-    if (typeof tag !== 'string' || !TAG.test(tag)) return null;
-    if (!Array.isArray(tokens) || !Array.isArray(platforms) || tokens.length !== platforms.length || tokens.length === 0 || tokens.length > 5) return null;
-    if (!tokens.every((t) => typeof t === 'string' && TOKEN.test(t))) return null;
-    if (!platforms.every((p) => p === 'ios' || p === 'android')) return null;
-    if (typeof ttl_seconds !== 'number' || !Number.isInteger(ttl_seconds) || ttl_seconds < 60 || ttl_seconds > 86_400) return null;
-    out.push({ claim_id, kind, story_id: story_id ?? null, tag, tokens: tokens as string[], platforms: platforms as string[], ttl_seconds });
+    const ok = parseRecheckRow(r);
+    if (ok) rows.push(ok);
+    else if (isRecord(r) && typeof r.claim_id === 'string' && UUID.test(r.claim_id)) badClaimIds.push(r.claim_id);
   }
-  return out;
+  return { rows, badClaimIds };
 }
 
 export function buildMessages(r: Recheck): ExpoMessage[] {
@@ -89,10 +101,11 @@ export function buildMessages(r: Recheck): ExpoMessage[] {
     body: text.body,
     data,
     ttl: r.ttl_seconds,
-    priority: 'high' as const,
+    priority: r.kind === 'capture' ? ('high' as const) : ('default' as const),   // a reminder is time-sensitive; a highlight is not
     sound: 'default' as const,
     channelId: r.kind === 'capture' ? ('reminders' as const) : ('highlights' as const),
-    collapseId: r.kind === 'capture' ? 'capture' : 'highlight',                // a rare duplicate replaces instead of stacking
+    collapseId: r.kind,                                                          // a rare duplicate replaces instead of stacking
+    tag: r.kind,
   }));
 }
 
@@ -102,7 +115,8 @@ export function payloadBytes(messages: readonly ExpoMessage[]): number {
 
 export type SendOutcome =
   | { kind: 'accepted'; tickets: TicketResult[] }      // Expo answered with one ticket per message (ok or error each)
-  | { kind: 'not_accepted' }                           // PROVABLY nothing was accepted and a retry is safe (HTTP 429 or 5xx with an errors body and no tickets)
+  | { kind: 'not_accepted' }                           // PROVABLY nothing was accepted and a retry is safe (HTTP 429, or 5xx with an errors body and no tickets)
+  | { kind: 'credentials' }                            // HTTP 401 or 403: Expo refused the credential, so nothing was accepted; retried after the owner fixes it (and the heartbeat goes red)
   | { kind: 'rejected' }                               // a definitive refusal (400, 401, 403...): never retried
   | { kind: 'ambiguous' };                             // anything else (timeout, connection loss, unreadable answer): NEVER retried
 
@@ -126,24 +140,33 @@ export function classifySend(httpStatus: number | null, body: unknown, messageCo
     }
     return { kind: 'accepted', tickets };
   }
-  if ((httpStatus === 429 || (httpStatus >= 500 && httpStatus <= 599)) && hasErrors && !hasData) return { kind: 'not_accepted' };
-  if (httpStatus === 400 || httpStatus === 401 || httpStatus === 403 || httpStatus === 413) return { kind: 'rejected' };
+  if (httpStatus === 401 || httpStatus === 403) return hasData ? { kind: 'ambiguous' } : { kind: 'credentials' };
+  if (httpStatus === 429 && !hasData) return { kind: 'not_accepted' };             // too many requests: provably refused, whatever the body
+  if (httpStatus >= 500 && httpStatus <= 599 && hasErrors && !hasData) return { kind: 'not_accepted' };
+  if (httpStatus === 400 || httpStatus === 413) return { kind: 'rejected' };
   return { kind: 'ambiguous' };
 }
 
-export type ClaimTotals = { accepted: { token: string; ticketId: string }[]; errors: { token: string; error: string }[]; notAccepted: number; rejected: number; ambiguous: number };
+export type ClaimTotals = { accepted: { token: string; ticketId: string }[]; errors: { token: string; error: string }[]; notAccepted: number; rejected: number; ambiguous: number; credential: boolean };
+
+/** Ticket or receipt errors that mean OUR credentials are wrong (the owner must act). */
+export const CREDENTIAL_ERRORS: ReadonlySet<string> = new Set(['InvalidCredentials', 'MismatchSenderId']);
 
 export function newTotals(): ClaimTotals {
-  return { accepted: [], errors: [], notAccepted: 0, rejected: 0, ambiguous: 0 };
+  return { accepted: [], errors: [], notAccepted: 0, rejected: 0, ambiguous: 0, credential: false };
 }
 
 export function addOutcome(t: ClaimTotals, tokens: readonly string[], o: SendOutcome): void {
   if (o.kind === 'accepted') {
     o.tickets.forEach((r, i) => {
       if (r.status === 'ok') t.accepted.push({ token: tokens[i], ticketId: r.ticketId });
-      else t.errors.push({ token: tokens[i], error: r.error });
+      else {
+        t.errors.push({ token: tokens[i], error: r.error });
+        if (CREDENTIAL_ERRORS.has(r.error)) t.credential = true;
+      }
     });
   } else if (o.kind === 'not_accepted') t.notAccepted += tokens.length;
+  else if (o.kind === 'credentials') { t.notAccepted += tokens.length; t.credential = true; }
   else if (o.kind === 'rejected') t.rejected += tokens.length;
   else t.ambiguous += tokens.length;
 }

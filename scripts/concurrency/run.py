@@ -134,6 +134,7 @@ def cleanup(saved_cfg, only_created=True):
                                    max_circles_per_user = {saved_cfg['max_circles_per_user']},
                                    notifications_enabled = {saved_cfg.get('notifications_enabled', False)},
                                    daily_notification_cap = {saved_cfg.get('daily_notification_cap', 10)};
+      update public.notification_state set last_dispatch_at = least(last_dispatch_at, pg_catalog.clock_timestamp()), credential_error_at = null;   -- scenarios use explicit instants; never leave a future liveness mark
     end $c$;""")
 
 
@@ -1050,8 +1051,8 @@ def s_notify_two_claimers():
     circle, story, as_of = notify_story([1, 2, 3])
     res = race_raw([f"select count(*)::text from private.notify_claim_work({as_of}, 100)"] * 2)
     total = sum(int(x) for x in res if x.isdigit())
-    claims = must("select count(*) as n, count(distinct user_id) as u from public.notification_claims", readonly=True)[0]
-    budget = must("select coalesce(sum(n), 0) as n, count(*) as r from public.notification_daily_counts", readonly=True)[0]
+    claims = must(f"select count(*) as n, count(distinct user_id) as u from public.notification_claims where user_id in (select id from auth.users where email like '{EMAIL_LIKE}')", readonly=True)[0]
+    budget = must(f"select coalesce(sum(n), 0) as n, count(*) as r from public.notification_daily_counts where user_id in (select id from auth.users where email like '{EMAIL_LIKE}')", readonly=True)[0]
     return total == 3 and claims["n"] == 3 and claims["u"] == 3 and budget["n"] == 3 and budget["r"] == 3, f"claimed per racer={res} claim rows={claims['n']} budget slots={budget['n']}"
 
 
@@ -1071,9 +1072,9 @@ def s_notify_recheck_once():
     """Two dispatchers recheck the same claim: the tokens are handed out exactly once (no duplicate send), the claim is dispatching."""
     circle, story, as_of = notify_story([1])
     must(f"select count(*) from private.notify_claim_work({as_of}, 100)")
-    cid = must("select claim_id::text as c from public.notification_claims", readonly=True)[0]["c"]
+    cid = must(f"select claim_id::text as c from public.notification_claims where {SYN}", readonly=True)[0]["c"]
     res = race_raw([f"select count(*)::text from private.notify_recheck_core({as_of}, array['{cid}'::uuid])"] * 2)
-    state = must("select state from public.notification_claims", readonly=True)[0]["state"]
+    state = must(f"select state from public.notification_claims where {SYN}", readonly=True)[0]["state"]
     return sorted(res) == ["0", "1"] and state == "dispatching", f"rows handed out per racer={res} state={state}"
 
 
@@ -1082,15 +1083,15 @@ def s_notify_complete_vs_release():
     released gives it back); never both."""
     circle, story, as_of = notify_story([1])
     must(f"select count(*) from private.notify_claim_work({as_of}, 100)")
-    cid = must("select claim_id::text as c from public.notification_claims", readonly=True)[0]["c"]
+    cid = must(f"select claim_id::text as c from public.notification_claims where {SYN}", readonly=True)[0]["c"]
     must(f"select count(*) from private.notify_recheck_core({as_of}, array['{cid}'::uuid])")
     tok = f"ExponentPushToken[zzconc{1:06d}abcdefghij]"
     results = f"jsonb_build_array(jsonb_build_object('token', '{tok}', 'status', 'ok', 'ticket_id', 'ticket-conc-000001'))"
     res = race_raw([f"select private.notify_complete_core({as_of}, '{cid}'::uuid, {results}, false)",
                     f"select private.notify_release_core({as_of}, '{cid}'::uuid)"])
-    st = must("select c.state, (select coalesce(sum(n), 0) from public.notification_daily_counts) as slots, "
-              "(select count(*) from public.push_deliveries) as deliveries, "
-              "(select notify_status from public.story_member_reveals limit 1) as reveal from public.notification_claims c", readonly=True)[0]
+    st = must(f"select c.state, (select coalesce(sum(n), 0) from public.notification_daily_counts where user_id in (select id from auth.users where email like '{EMAIL_LIKE}')) as slots, "
+              f"(select count(*) from public.push_deliveries where user_id in (select id from auth.users where email like '{EMAIL_LIKE}')) as deliveries, "
+              f"(select notify_status from public.story_member_reveals where user_id in (select id from auth.users where email like '{EMAIL_LIKE}') limit 1) as reveal from public.notification_claims c where c.user_id in (select id from auth.users where email like '{EMAIL_LIKE}')", readonly=True)[0]
     sent = st["state"] == "sent" and st["slots"] == 1 and st["deliveries"] == 1 and st["reveal"] == "sent"
     released = st["state"] in ("released", "skipped") and st["slots"] == 0 and st["deliveries"] == 0 and st["reveal"] in ("pending", "skipped")
     return (sent or released) and not (sent and released), f"results={[x[:30] for x in res]} final={st}"
@@ -1120,9 +1121,10 @@ def s_notify_token_move_race():
                 f"select (public.register_push_token('{tok}', 'ios'))::text as res, pg_sleep({HOLD});")
     with cf.ThreadPoolExecutor(max_workers=2) as ex:
         out = [f.result() for f in [ex.submit(query, racer(n)) for n in (1, 2)]]
-    rows = must(f"select user_id::text as u from public.push_tokens where token = '{tok}'", readonly=True)
+    rows = must(f"select user_id::text as u, session_id::text as s from public.push_tokens where token = '{tok}'", readonly=True)
     errs = [e for _, e in out if e]
-    return len(rows) == 1 and rows[0]["u"] in (uid(1), uid(2)) and not errs, f"owners={[r['u'][-4:] for r in rows]} errors={errs}"
+    bound = len(rows) == 1 and rows[0]["s"] == sess(1 if rows[0]["u"] == uid(1) else 2)       # the surviving row is bound to ITS owner's session
+    return len(rows) == 1 and rows[0]["u"] in (uid(1), uid(2)) and bound and not errs, f"owners={[r['u'][-4:] for r in rows]} session_matches_owner={bound} errors={errs}"
 
 
 def s_notify_register_vs_signout():
@@ -1137,7 +1139,8 @@ def s_notify_register_vs_signout():
            f"select (public.register_push_token('{tok}', 'ios'))::text as res, pg_sleep({HOLD});")
     out = race_raw_queries([reg, f"select pg_sleep_until(to_timestamp({start}));\ndelete from auth.sessions where id = '{sess(1)}';\nselect 'deleted' as res, pg_sleep({HOLD});"])
     live = must(f"select private.has_live_push_token('{uid(1)}'::uuid, clock_timestamp()) as l", readonly=True)[0]["l"]
-    return live is False, f"results={[x[:40] for x in out]} token live after sign-out={live}"
+    reg_ok = out[0] in ("", "None", "null") or out[0].startswith("ERR") and "not_authorized" in out[0]     # registered before the sign-out, or refused after it: both fine
+    return live is False and reg_ok, f"results={[x[:40] for x in out]} token live after sign-out={live}"
 
 
 def race_raw_queries(sqls):

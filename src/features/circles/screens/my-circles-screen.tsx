@@ -21,6 +21,7 @@ import { confirmAcceptTransfer, confirmDeclineTransfer } from '../confirmations.
 import { useIncomingTransfers, useMyCircles, useMyId } from '../hooks.ts';
 import { describeExpiry, mapAcceptOutcome } from '../transfer.ts';
 import { useActionRunner } from '../use-action-runner.ts';
+import { NotificationAskCard } from '@/features/notifications/ask-card';
 import { TodayCard } from '@/features/photos/screens/today-card';
 import { HighlightCards } from '@/features/story/components/highlight-cards';
 
@@ -99,6 +100,7 @@ export function MyCirclesScreen() {
         <>
           <HighlightCards circles={list} names={NO_NAMES} />
           <TodayCard />
+          <NotificationAskCard />
           <View style={styles.list}>
             {list.map((c) => (
               <CircleCard key={c.id} circle={c} isOwner={c.ownerId === me} onPress={() => router.push(`/circles/${c.id}`)} />

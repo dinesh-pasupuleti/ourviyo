@@ -25,7 +25,7 @@ Then tell Claude: it regenerates `src/types/database.types.ts`, runs the concurr
 5. Give the file to EAS Build as a **file secret** (it is not committed): `npx eas-cli env:create --name GOOGLE_SERVICES_JSON --type file --visibility secret --environment preview` and choose the downloaded file (`app.config.ts` already reads it). Delete your local copy afterwards if you do not build locally.
 
 ## 4. Build and install the Android test build (free plan: about 30 builds a month)
-The app's `EXPO_PUBLIC_*` values are needed at build time: `npx eas-cli env:create` (visibility: *secret* or *sensitive*), names `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`, environment `preview`. Then `npx eas-cli build --platform android --profile preview` and install the APK on your phone (or an Android emulator with Google Play services). Expo Go cannot receive push on Android.
+The app's `EXPO_PUBLIC_*` values are needed at build time: `npx eas-cli env:create` (visibility: *sensitive*; these two values are embedded in the app bundle anyway, so they are not secrets, but they are kept out of Git), names `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`, environment `preview` (add `"environment": "preview"` to the `preview` profile in `eas.json` if EAS does not pick it up). Then `npx eas-cli build --platform android --profile preview` and install the APK on your phone (or an Android emulator with Google Play services; the app treats a failed token fetch as "notifications unavailable"). Expo Go cannot receive push on Android.
 
 ## 5. Edge Function and secrets (your terminal)
 ```

@@ -5,6 +5,7 @@ import { useColorScheme } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Screen } from '@/components/ui/screen';
 import { AuthProvider, useAuth } from '@/features/auth/provider';
+import { NotificationsBridge } from '@/features/notifications/bridge';
 import { Colors } from '@/constants/theme';
 import { getEnv } from '@/lib/env';
 
@@ -57,6 +58,7 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={navTheme(scheme)}>
       <AuthProvider>
+        <NotificationsBridge />
         <RootNavigator />
       </AuthProvider>
     </ThemeProvider>

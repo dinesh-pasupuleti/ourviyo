@@ -20,7 +20,7 @@
 | 4 | Spike cases B to F: landscape, 48 MP or panorama, old photo, screenshot, camera, camera permission denied; native memory with large inputs | iPhone | **Deferred** | `docs/PHASE4_IPHONE_SPIKE.md` |
 | 4 | Full section-policy checklist (S.1 to S.21 and sections 1 to 6): sections, boundaries, camera capture time, offline, replace, remove, delete, multi-circle, dark mode, Large Text, VoiceOver, app switcher, release-build absence of the dev spike screen | iPhone | **Deferred** (owner decision 2026-12-11) | `docs/PHASE4_IPHONE_TEST_PLAN.md` |
 | 5 | Story playback, collage, fullscreen viewer, memories, Home highlight cards, reduced motion, VoiceOver and TalkBack, privacy cover (player, collage, viewer, Home, Memories, My photos, add-photo), keep-awake, frame-rate and memory budgets with 120 photos | iPhone and low-end Android | **Engineering complete 2026-12-12 (all owner-run suites passed); every device check DEFERRED, not run** (owner decision P5-D15); list in section 2 below | `docs/PHASE5_PLAN.md` 13.8, `docs/STORY_DESIGN.md` |
-| 6 | Reminders, highlight-ready push, deep links from notifications, notification permission flow, push-token lifecycle, quiet hours | iPhone and Android (a development build, not Expo Go) | **Plan awaiting approval; not built** | `docs/PHASE6_PLAN.md` |
+| 6 | Reminders, highlight-ready push, deep links from notifications, notification permission flow, push-token lifecycle, quiet hours | iPhone and Android (a development build, not Expo Go) | **Built and verified by automated suites; NOT device-tested (iPhone push deferred to Phase 7; Android needs the owner's Expo/Firebase setup)** | `docs/PHASE6_PLAN.md`, `docs/PHASE6_SETUP.md` |
 
 ## 2. Deferred items to run in the pre-beta pass
 
@@ -68,3 +68,19 @@ D13 compliance (privacy policy, terms, report and block, retention including `au
 
 ## 4. How to record results
 For each row: date, device and OS version, build type (Expo Go, development, release), who ran it, PASS or FAIL, and a note or screenshot for every failure. Record them in `docs/PHASE2_TESTING.md` under a "Pre-beta device pass" heading and update the status column above.
+
+
+## Phase 6 device checklist (pre-beta; none of this has been run on a device)
+Android (preview APK, after `docs/PHASE6_SETUP.md`), then iPhone in Phase 7:
+- A cold-start tap on a reminder and on a highlight, signed in and signed out; confirm one navigation only (the launch response may be reported by both the launch lookup and the listener).
+- A warm tap while on onboarding or the retry screen (it should wait, then open).
+- A notification for account A tapped while account B is signed in: ignored.
+- No banner, sound or badge while the app is open; the visible list refreshes.
+- Android 13 and newer: the system prompt appears only from "Turn on" (Home card or Settings); both channels exist in system settings with private lock-screen content; denied twice leads to "Open phone settings". Android 12 and older: auto-granted, registers without the ask.
+- Sign out online: no further delivery. Sign out in airplane mode, then sign in as another account: the device token moves, the first account stops receiving.
+- Account deletion request stops delivery at once.
+- Quiet hours: a reminder inside the window is not delivered afterwards (no backlog); a highlight arrives when the window ends.
+- Android Expo Go: no error or warning; Settings shows "not available here".
+- `getExpoPushTokenAsync` works with the committed project id in the preview APK; the `GOOGLE_SERVICES_JSON` file secret is picked up; EAS selects the `preview` environment.
+- Doze and battery optimisation on a vendor phone: reminder delivery near the end of a section.
+- iPhone (Phase 7): SecureStore access options, APNs credentials, permission flow, foreground behaviour.

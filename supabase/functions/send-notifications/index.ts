@@ -7,7 +7,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import {
-  addOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, parseClaims, parseReceipts, parseRecheck,
+  addOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaims, parseReceipts, parseRecheckRows,
   type SendOutcome,
 } from './logic.ts';
 
@@ -65,9 +65,18 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
     if (Date.now() - started > TIME_BUDGET_MS) break;                                // out of time: the rest stay claimed and are released by the tick (never handed out)
     const re = await admin.rpc('notify_recheck', { p_claims: group.map((c) => c.claim_id) });
     if (re.error) { console.error('send-notifications: error_class=recheck_failed'); continue; }   // claims stay; the tick closes them as lost after 10 minutes
-    const rows = parseRecheck(re.data);
-    if (rows === null) { console.error('send-notifications: error_class=unexpected_recheck_shape'); continue; }
-    skipped += group.length - rows.length;                                           // the database already closed those at the recheck
+    const parsed = parseRecheckRows(re.data);
+    if (parsed === null) {                                                           // not even a list: none of these tokens was used, so release the whole group
+      console.error('send-notifications: error_class=unexpected_recheck_shape');
+      for (const c of group) await admin.rpc('notify_release', { p_claim: c.claim_id });
+      continue;
+    }
+    for (const id of parsed.badClaimIds) {                                           // one malformed row never costs the others: release only that claim (nothing was sent)
+      console.error('send-notifications: error_class=unexpected_recheck_row');
+      await admin.rpc('notify_release', { p_claim: id });
+    }
+    const rows = parsed.rows;
+    skipped += group.length - rows.length - parsed.badClaimIds.length;               // the database already closed those at the recheck
 
     type Item = { claimId: string; tokens: string[] };
     const flat = rows.flatMap((r) => buildMessages(r).map((m) => ({ claimId: r.claim_id, message: m })));
@@ -98,6 +107,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
       const t = totals.get(r.claim_id)!;
       accepted += t.accepted.length;
       ticketErrors += t.errors.length;
+      if (t.credential) credentialErrors += 1;
       const d = decide(t);
       if (d.action === 'release') {
         const rel = await admin.rpc('notify_release', { p_claim: r.claim_id });
@@ -119,13 +129,15 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
     const byTicket = new Map(rows.map((r) => [r.ticket_id, r.id]));
     const res = await expoPost(RECEIPTS_URL, accessToken, { ids: rows.map((r) => r.ticket_id) });
     if (res.status === 401 || res.status === 403) credentialErrors += 1;
-    const parsed = res.status === 200 ? parseReceipts(res.body, rows.map((r) => r.ticket_id)) : null;
-    if (parsed && parsed.length > 0) {
-      const s = await admin.rpc('notify_settle_receipts', { p_results: parsed.map((p) => ({ id: byTicket.get(p.id), status: p.status, error: p.error })) });
+    const receipts = res.status === 200 ? parseReceipts(res.body, rows.map((r) => r.ticket_id)) : null;
+    if (receipts && receipts.some((p) => p.error !== undefined && CREDENTIAL_ERRORS.has(p.error))) credentialErrors += 1;
+    if (receipts && receipts.length > 0) {
+      const s = await admin.rpc('notify_settle_receipts', { p_results: receipts.map((p) => ({ id: byTicket.get(p.id), status: p.status, error: p.error })) });
       if (s.error) console.error('send-notifications: error_class=settle_failed');
       else settled = typeof s.data === 'number' ? s.data : 0;
     }
   }
+  if (credentialErrors > 0) await admin.rpc('notify_note_credential_error');         // the heartbeat goes red until the credential works again
   console.log(`send-notifications: claims=${claims.length} sent=${sent} released=${released} skipped=${skipped} accepted=${accepted} ticket_errors=${ticketErrors} credential_errors=${credentialErrors} receipts_settled=${settled}`);
   return reply(200, { ok: true });                                                  // counts go to the log only
 });

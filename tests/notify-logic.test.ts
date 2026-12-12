@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  addOutcome, buildMessages, chunk, classifySend, decide, MAX_PAYLOAD_BYTES, newTotals, parseClaims, parseReceipts, parseRecheck, payloadBytes,
+  addOutcome, buildMessages, chunk, classifySend, decide, MAX_PAYLOAD_BYTES, newTotals, parseClaims, parseReceipts, parseRecheckRows, payloadBytes,
 } from '../supabase/functions/send-notifications/logic.ts';
 
 const C = '11111111-1111-4111-8111-111111111111';
@@ -14,34 +14,36 @@ test('claims and recheck rows are validated at the boundary', () => {
   assert.deepEqual(parseClaims([{ claim_id: C }]), [{ claim_id: C }]);
   assert.equal(parseClaims([{ claim_id: 'x' }]), null);
   assert.equal(parseClaims({}), null);
-  assert.ok(parseRecheck([row()]));
+  assert.ok(parseRecheckRows([row()])!.rows.length === 1);
   for (const bad of [{ kind: 'x' }, { tag: 'short' }, { tokens: [] }, { tokens: ['nope'], platforms: ['ios'] }, { platforms: ['web'] }, { ttl_seconds: 5 }, { ttl_seconds: 1.5 },
                      { tokens: [TOK(1), TOK(2)] }, { story_id: 'x' }, { tokens: [TOK(1), TOK(2), TOK(3), TOK(4), TOK(5), TOK(6)], platforms: ['ios', 'ios', 'ios', 'ios', 'ios', 'ios'] }]) {
-    assert.equal(parseRecheck([row(bad)]), null, JSON.stringify(bad));
+    const r = parseRecheckRows([row(bad)])!;
+    assert.deepEqual([r.rows.length, r.badClaimIds], [0, [C]], JSON.stringify(bad));
   }
 });
 
 test('messages are neutral and the data payload is the allow-list only', () => {
   for (const kind of ['capture', 'highlight'] as const) {
-    const [m] = buildMessages(parseRecheck([row({ kind })])![0]);
-    assert.deepEqual(Object.keys(m).sort(), ['body', 'channelId', 'collapseId', 'data', 'priority', 'sound', 'title', 'to', 'ttl']);
+    const [m] = buildMessages(parseRecheckRows([row({ kind })])!.rows[0]);
+    assert.deepEqual(Object.keys(m).sort(), ['body', 'channelId', 'collapseId', 'data', 'priority', 'sound', 'tag', 'title', 'to', 'ttl']);
+    assert.equal(m.priority, kind === 'capture' ? 'high' : 'default');
+    assert.equal(m.tag, kind);
     assert.ok(Object.keys(m.data).every((k) => ['v', 'k', 's', 't'].includes(k)));
     assert.ok(!/[0-9]/.test(m.title + m.body), 'no counts or numbers in visible text');
     assert.ok(!/https?:|ourviyo:/i.test(JSON.stringify(m.data)), 'never a URL');
   }
-  const cap = buildMessages(parseRecheck([row({ kind: 'capture', story_id: null })])![0])[0];
+  const cap = buildMessages(parseRecheckRows([row({ kind: 'capture', story_id: null })])!.rows[0])[0];
   assert.equal(cap.channelId, 'reminders');
   assert.equal(cap.data.s, undefined);
-  const hl = buildMessages(parseRecheck([row()])![0])[0];
+  const hl = buildMessages(parseRecheckRows([row()])!.rows[0])[0];
   assert.equal(hl.channelId, 'highlights');
   assert.equal(hl.data.s, S);
-  assert.equal(buildMessages(parseRecheck([row({ story_id: null })])![0])[0].data.s, undefined, 'several stories: no deep link');
+  assert.equal(buildMessages(parseRecheckRows([row({ story_id: null })])!.rows[0])[0].data.s, undefined, 'several stories: no deep link');
 });
 
-test('a full request of 100 messages stays under 4 KiB per message set limits used by Expo', () => {
-  const msgs = Array.from({ length: 5 }, (_, i) => buildMessages(parseRecheck([row({ tokens: [TOK(i)] })])![0])[0]);
-  assert.ok(payloadBytes(msgs) < MAX_PAYLOAD_BYTES * 5);
-  assert.ok(payloadBytes([msgs[0]]) < MAX_PAYLOAD_BYTES);
+test('each message stays far below Expo\'s 4 KiB payload limit', () => {
+  const msgs = Array.from({ length: 5 }, (_, i) => buildMessages(parseRecheckRows([row({ tokens: [TOK(i)] })])!.rows[0])[0]);
+  for (const m of msgs) assert.ok(payloadBytes([m]) < MAX_PAYLOAD_BYTES / 4, 'a single message is a small fraction of the limit');
 });
 
 test('chunking', () => {
@@ -59,7 +61,13 @@ test('send classification: only a provable non-acceptance may be retried', () =>
   assert.deepEqual(classifySend(503, { errors: [{}] }, 1), { kind: 'not_accepted' });
   assert.deepEqual(classifySend(503, 'Bad gateway', 1), { kind: 'ambiguous' }, 'an unreadable 5xx proves nothing');
   assert.deepEqual(classifySend(500, { data: [{ status: 'ok', id: 'ticket-aaaa-0001' }] }, 1), { kind: 'ambiguous' }, 'a 5xx carrying tickets is never retried');
-  assert.deepEqual(classifySend(401, { errors: [{}] }, 1), { kind: 'rejected' });
+  assert.deepEqual(classifySend(401, { errors: [{ code: 'UNAUTHORIZED' }] }, 1), { kind: 'credentials' }, 'nothing was accepted: released and retried after the owner fixes the credential');
+  assert.deepEqual(classifySend(403, null, 1), { kind: 'credentials' });
+  assert.deepEqual(classifySend(429, null, 1), { kind: 'not_accepted' }, '429 is provably a refusal whatever the body');
+  assert.deepEqual(classifySend(429, 'Too Many Requests', 1), { kind: 'not_accepted' });
+  assert.deepEqual(classifySend(429, { data: [{ status: 'ok', id: 'ticket-aaaa-0001' }] }, 1), { kind: 'ambiguous' }, 'a 429 that carries tickets is never retried');
+  assert.deepEqual(classifySend(200, { errors: [{ code: 'X' }] }, 1), { kind: 'ambiguous' }, 'a 200 with no tickets proves nothing');
+  assert.deepEqual(classifySend(413, { errors: [{}] }, 1), { kind: 'rejected' });
   assert.deepEqual(classifySend(400, { errors: [{}] }, 1), { kind: 'rejected' });
   assert.deepEqual(classifySend(200, { data: [{ status: 'weird' }] }, 1), { kind: 'ambiguous' });
   assert.deepEqual(classifySend(302, {}, 1), { kind: 'ambiguous' });
@@ -86,4 +94,40 @@ test('receipts parsing keeps only known ids and error classes', () => {
   const r = parseReceipts(body, ['ticket-a-000001', 'ticket-b-000002', 'ticket-c-000003'])!;
   assert.deepEqual(r, [{ id: 'ticket-a-000001', status: 'ok' }, { id: 'ticket-b-000002', status: 'error', error: 'DeviceNotRegistered' }, { id: 'ticket-c-000003', status: 'error', error: 'Error' }]);
   assert.equal(parseReceipts('nope', []), null);
+});
+
+test('credentials: released for a later retry, and flagged so the heartbeat goes red', () => {
+  const t = newTotals(); addOutcome(t, [TOK(1)], { kind: 'credentials' });
+  assert.equal(t.credential, true);
+  assert.deepEqual(decide(t), { action: 'release' });
+  const u = newTotals(); addOutcome(u, [TOK(1)], { kind: 'accepted', tickets: [{ status: 'error', error: 'MismatchSenderId' }] });
+  assert.equal(u.credential, true, 'a ticket-level credential error is flagged too');
+  const v = newTotals(); addOutcome(v, [TOK(1)], { kind: 'accepted', tickets: [{ status: 'error', error: 'DeviceNotRegistered' }] });
+  assert.equal(v.credential, false);
+});
+
+test('one malformed recheck row costs only that claim; a non-list answer is reported', () => {
+  const good = row();
+  const bad = row({ claim_id: '33333333-3333-4333-8333-333333333333', tokens: ['nope'], platforms: ['ios'] });
+  const r = parseRecheckRows([good, bad, 'junk', null])!;
+  assert.equal(r.rows.length, 1);
+  assert.deepEqual(r.badClaimIds, ['33333333-3333-4333-8333-333333333333']);
+  assert.equal(parseRecheckRows({ not: 'a list' }), null);
+});
+
+test('mixed outcomes across a claim\'s tokens: any accepted part makes the logical notification sent', () => {
+  const t = newTotals();
+  addOutcome(t, [TOK(1)], { kind: 'accepted', tickets: [{ status: 'ok', ticketId: 'ticket-aaaa-0001' }] });
+  addOutcome(t, [TOK(2)], { kind: 'accepted', tickets: [{ status: 'error', error: 'DeviceNotRegistered' }] });
+  const d = decide(t) as { action: 'complete'; results: { token: string; status: string }[]; unconfirmed: boolean };
+  assert.equal(d.action, 'complete');
+  assert.deepEqual(d.results.map((x) => x.status).sort(), ['error', 'ok']);
+  assert.equal(d.unconfirmed, false);
+});
+
+test('receipts: request-level errors and unknown shapes give nothing', () => {
+  assert.equal(parseReceipts({ errors: [{ code: 'PUSH_TOO_MANY_RECEIPTS' }] }, ['ticket-a-000001']), null);
+  assert.deepEqual(parseReceipts({ data: {} }, ['ticket-a-000001']), []);
+  const r = parseReceipts({ data: { 'ticket-a-000001': { status: 'error', details: { error: 'MessageTooBig' } } } }, ['ticket-a-000001'])!;
+  assert.deepEqual(r, [{ id: 'ticket-a-000001', status: 'error', error: 'MessageTooBig' }]);
 });

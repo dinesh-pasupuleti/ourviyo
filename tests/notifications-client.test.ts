@@ -87,3 +87,107 @@ test('quiet hours helpers', () => {
   assert.equal(isValidWindow('22:00', '07:00'), true);
   assert.equal(isValidWindow('08:00', '08:00'), false);
 });
+
+import { isPushSupported, looksLikeExpoToken, platformOf, REFRESH_MS, shouldRegister } from '../src/features/notifications/registration.ts';
+
+test('registration: re-register when the pair changes or after the refresh interval, never in a tight loop', () => {
+  const T = 'ExponentPushToken[abcdefghij0001]';
+  const last = { userId: 'u1', token: T, at: 1_000 };
+  assert.equal(shouldRegister(null, 'u1', T, 1_000), true);
+  assert.equal(shouldRegister(last, 'u1', T, 1_000 + REFRESH_MS - 1), false);
+  assert.equal(shouldRegister(last, 'u1', T, 1_000 + REFRESH_MS), true);
+  assert.equal(shouldRegister(last, 'u2', T, 1_001), true, 'a different account on the same device always registers (the token moves)');
+  assert.equal(shouldRegister(last, 'u1', 'ExponentPushToken[abcdefghij0002]', 1_001), true, 'a rotated token registers at once');
+});
+
+test('registration: only real platforms, never Expo Go, only well-formed tokens', () => {
+  assert.equal(platformOf('ios'), 'ios');
+  assert.equal(platformOf('android'), 'android');
+  assert.equal(platformOf('web'), null);
+  assert.equal(isPushSupported('android', 'storeClient'), false, 'Android Expo Go cannot receive remote push');
+  assert.equal(isPushSupported('ios', 'storeClient'), false, 'an iOS Expo Go token would belong to Expo Go, not this app');
+  assert.equal(isPushSupported('ios', 'bare'), true);
+  assert.equal(isPushSupported('android', null), true);
+  assert.equal(isPushSupported('android', 'standalone'), true);
+  assert.equal(isPushSupported('web', null), false);
+  assert.equal(looksLikeExpoToken('ExponentPushToken[abcdefghij0001]'), true);
+  for (const bad of ['', 'nope', 'ExponentPushToken[short]', 'ExponentPushToken[abc def ghij1234]', 'FcmToken[abcdefghijklmnop]']) assert.equal(looksLikeExpoToken(bad), false, bad);
+});
+
+import { createSeen, decideTap } from '../src/features/notifications/tap.ts';
+import { emitAskChanged, subscribeAskChanged } from '../src/features/notifications/events.ts';
+
+test('tap: a launch tap WAITS for the restored session, then is checked against this account', () => {
+  const data = { v: 1, k: 'highlight', s: S, t: TAG };
+  assert.deepEqual(decideTap('initializing', null, data, 'splash'), { action: 'wait' }, 'never thrown away while the session is restored');
+  assert.deepEqual(decideTap('signedOut', null, data, 'auth'), { action: 'discard' });
+  assert.deepEqual(decideTap('signedIn', null, data, 'app'), { action: 'need_tag' });
+  assert.deepEqual(decideTap('signedIn', TAG, data, 'app'), { action: 'open', target: `/story/${S}`, now: true });
+  assert.deepEqual(decideTap('signedIn', TAG, data, 'onboarding'), { action: 'open', target: `/story/${S}`, now: false }, 'opened once the app group is available');
+  assert.deepEqual(decideTap('signedIn', '0123456789abcdef', data, 'app'), { action: 'ignore', reason: 'other_account' });
+  assert.deepEqual(decideTap('signedIn', TAG, { v: 1, k: 'url' }, 'app'), { action: 'ignore', reason: 'invalid' });
+  assert.deepEqual(decideTap('signedIn', TAG, { v: 1, k: 'capture', t: TAG }, 'app'), { action: 'open', target: '/', now: true });
+});
+
+test('tap: one notification never navigates twice', () => {
+  const seen = createSeen(2);
+  assert.equal(seen('a'), false);
+  assert.equal(seen('a'), true);
+  seen('b'); seen('c');
+  assert.equal(seen('a'), false, 'only the last few are remembered');
+});
+
+test('payload: case, length and newline tricks are rejected', () => {
+  const up = TAG.toUpperCase();
+  for (const bad of [{ v: 1, k: 'capture', t: up }, { v: 1, k: 'capture', t: TAG + '0' }, { v: 1, k: 'capture', t: TAG.slice(1) }, { v: 1, k: 'capture', t: TAG + '\n' }, { v: '1', k: 'capture', t: TAG },
+                     { v: 1, k: 5, t: TAG }, { v: 1, k: 'highlight', s: 'ABCDEF01-2222-4222-8222-222222222222', t: TAG }, { v: 1, k: 'highlight', s: S + '\n', t: TAG }, { v: 1, k: 'capture', t: 'a'.repeat(10_000) }]) {
+    assert.deepEqual(parseNotificationData(bad, TAG), { ok: false, reason: 'invalid' }, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.deepEqual(parseNotificationData({ v: 1, k: 'capture', t: TAG }, up), { ok: false, reason: 'unverified' }, 'an own tag in the wrong shape is never trusted');
+  assert.deepEqual(parseNotificationData({ v: 1, k: 'highlight', t: TAG }, TAG), { ok: true, kind: 'highlight', storyId: null });
+});
+
+test('registration: token shape boundaries', () => {
+  const body = (n: number) => `ExponentPushToken[${'a'.repeat(n)}]`;
+  assert.equal(looksLikeExpoToken(body(9)), false);
+  assert.equal(looksLikeExpoToken(body(10)), true);
+  assert.equal(looksLikeExpoToken(body(200)), true);
+  assert.equal(looksLikeExpoToken(body(201)), false);
+  assert.equal(looksLikeExpoToken('ExpoPushToken[abcdefghij1234]'), true);
+  assert.equal(looksLikeExpoToken(body(12) + '\n'), false);
+});
+
+test('quiet hours: edges', () => {
+  for (const bad of ['12:60', ' 22:00', '23:45:01']) assert.equal(parseTime(bad), null, bad);
+  assert.equal(parseTime('00:00'), '00:00');
+  assert.equal(parseTime('23:45:00'), '23:45');
+  assert.equal(stepTime('10:00', 97), '10:15', '97 steps = 24h 15m');
+  assert.equal(stepTime('10:00', -97), '09:45');
+  assert.equal(formatTime('12:00'), '12:00 pm');
+  assert.equal(formatTime('11:45'), '11:45 am');
+  assert.equal(isValidWindow('99:00', '07:00'), false);
+});
+
+test('ask: boundaries and hostile stored values', () => {
+  const now = 5_000_000;
+  const snoozed = { firstShareAt: 1, snoozedUntil: now, declines: 1 };
+  assert.equal(shouldOfferAsk('undetermined', snoozed, now - 1), false);
+  assert.equal(shouldOfferAsk('undetermined', snoozed, now), true, 'the boundary instant is allowed');
+  assert.deepEqual(parseAskStore('null'), EMPTY_ASK);
+  assert.equal(parseAskStore('{"declines":2.5}').declines, 0);
+  assert.equal(parseAskStore('{"firstShareAt":1e999}').firstShareAt, null, 'a non-finite number is dropped');
+});
+
+test('events: unsubscribing during an emit and twice is safe; the ask channel is separate', () => {
+  let n = 0;
+  const off = subscribeNotificationArrived(() => { n += 1; off(); });
+  emitNotificationArrived(); emitNotificationArrived(); off();
+  assert.equal(n, 1);
+  let a = 0;
+  const offA = subscribeAskChanged(() => { a += 1; });
+  emitNotificationArrived();
+  assert.equal(a, 0);
+  emitAskChanged();
+  assert.equal(a, 1);
+  offA(); offA();
+});

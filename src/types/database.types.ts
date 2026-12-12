@@ -1289,6 +1289,11 @@ export type Database = {
         Args: { p_circle: string; p_limit: number }
         Returns: string
       }
+      // TODO(phase6): hand-added until `supabase gen types` is rerun after migrations 26 and 27 are deployed; regeneration replaces these.
+      get_notification_tag: { Args: Record<PropertyKey, never>; Returns: string }
+      register_push_token: { Args: { p_platform: string; p_token: string }; Returns: undefined }
+      set_quiet_hours: { Args: { p_end: string | null; p_start: string | null }; Returns: undefined }
+      unregister_push_token: { Args: { p_token: string }; Returns: undefined }
       set_timezone: { Args: { p_time_zone: string }; Returns: string }
     }
     Enums: {
