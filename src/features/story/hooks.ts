@@ -1,0 +1,147 @@
+import { useFocusEffect } from 'expo-router';
+import { Image } from 'expo-image';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, AppState, type AppStateStatus } from 'react-native';
+
+import type { AuthFailure } from '../auth/errors.ts';
+import { usePhotos } from '../photos/provider';
+import { getHighlightStatus, getStory, listMemories, listMemoryMonths, type MemoriesCursor } from './api.ts';
+import { compareRevisions, type HighlightStatus, type MemoryRow, type MonthRow, type RevisionChange, type StoryView } from './manifest.ts';
+
+export type StoryState =
+  | { status: 'loading' }
+  | { status: 'ready'; story: StoryView; change: RevisionChange | null }
+  | { status: 'not_available' }
+  | { status: 'error'; failure: AuthFailure };
+
+/** Clears app-controlled image content (memory cache and signed URLs) when access or content changed (P5-D7). */
+function useForgetImages() {
+  const { urls } = usePhotos();
+  return useCallback(() => {
+    urls.clear();
+    void Image.clearMemoryCache();
+  }, [urls]);
+}
+
+/**
+ * Loads a story and keeps it current while open (requirement 7): refetches when the app returns to the foreground, every 60 s
+ * while focused, and on demand. A revision that removed photos or a denial clears the image caches; `change` tells the screen
+ * what happened so it can resume safely or fall back to the collage.
+ */
+export function useStory(storyId: string | null) {
+  const [state, setState] = useState<StoryState>({ status: 'loading' });
+  const current = useRef<StoryView | null>(null);
+  const forget = useForgetImages();
+
+  const load = useCallback(async () => {
+    if (!storyId) return setState({ status: 'not_available' });
+    const r = await getStory(storyId);
+    if (!r.ok) {
+      if (r.failure.kind === 'not_available') {
+        if (current.current) forget();                                // access ended while open: drop what we hold
+        current.current = null;
+        setState({ status: 'not_available' });
+      } else if (!current.current) setState({ status: 'error', failure: r.failure.failure });
+      return;
+    }
+    const before = current.current;
+    const change = before ? compareRevisions(before, r.value) : null;
+    if (change === 'photos_removed') forget();
+    current.current = r.value;
+    setState({ status: 'ready', story: r.value, change });
+  }, [storyId, forget]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      const timer = setInterval(() => void load(), 60_000);
+      const sub = AppState.addEventListener('change', (s) => s === 'active' && void load());
+      return () => {
+        clearInterval(timer);
+        sub.remove();
+      };
+    }, [load]),
+  );
+  return { state, reload: load };
+}
+
+export function useHighlightStatus() {
+  const [rows, setRows] = useState<HighlightStatus[]>([]);
+  const load = useCallback(async () => {
+    const r = await getHighlightStatus();
+    if (r.ok) setRows(r.value);
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      const sub = AppState.addEventListener('change', (s) => s === 'active' && void load());
+      return () => sub.remove();
+    }, [load]),
+  );
+  // refresh exactly when the next "arriving" highlight is due (the viewer's own reveal time), so the card flips to ready
+  useEffect(() => {
+    const due = rows.filter((r) => r.state === 'arriving').map((r) => r.revealAtMs).sort((a, b) => a - b)[0];
+    if (due === undefined) return;
+    const t = setTimeout(() => void load(), Math.max(1000, due - Date.now() + 2000));
+    return () => clearTimeout(t);
+  }, [rows, load]);
+  return { rows, reload: load };
+}
+
+export type MemoriesState = { status: 'loading' | 'ready' | 'error'; rows: MemoryRow[]; months: MonthRow[]; next: MemoriesCursor | null; loadingMore: boolean; failure: AuthFailure | null };
+
+export function useMemories(circleId: string | null) {
+  const [state, setState] = useState<MemoriesState>({ status: 'loading', rows: [], months: [], next: null, loadingMore: false, failure: null });
+  const generation = useRef(0);
+  const reload = useCallback(async (from: MemoriesCursor | null = null) => {
+    const gen = ++generation.current;
+    setState((s) => ({ ...s, status: s.rows.length && !from ? s.status : 'loading' }));
+    const [page, months] = await Promise.all([listMemories(circleId, from), listMemoryMonths(circleId)]);
+    if (gen !== generation.current) return;
+    if (!page.ok) return setState((s) => ({ ...s, status: 'error', failure: page.failure }));
+    setState({ status: 'ready', rows: page.value.rows, months: months.ok ? months.value : [], next: page.value.next, loadingMore: false, failure: null });
+  }, [circleId]);
+  const loadMore = useCallback(async () => {
+    const gen = generation.current;
+    let cursor: MemoriesCursor | null = null;
+    setState((s) => {
+      cursor = s.next;
+      return s.next && !s.loadingMore ? { ...s, loadingMore: true } : s;
+    });
+    if (!cursor) return;
+    const page = await listMemories(circleId, cursor);
+    if (gen !== generation.current) return;
+    setState((s) => (page.ok ? { ...s, rows: [...s.rows, ...page.value.rows], next: page.value.next, loadingMore: false } : { ...s, loadingMore: false }));
+  }, [circleId]);
+  useFocusEffect(
+    useCallback(() => {
+      void reload();
+    }, [reload]),
+  );
+  return { state, reload, loadMore };
+}
+
+/** True while the app is not in the foreground: photo screens render an opaque cover (P5-D12) and the player pauses. */
+export function usePrivacyCovered(): boolean {
+  const [covered, setCovered] = useState(AppState.currentState !== 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s: AppStateStatus) => setCovered(s !== 'active'));
+    return () => sub.remove();
+  }, []);
+  return covered;
+}
+
+/** Whether a screen reader is on (the player then starts paused in manual mode). */
+export function useScreenReader(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isScreenReaderEnabled().then((v) => alive && setOn(v)).catch(() => undefined);
+    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn);
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  return on;
+}

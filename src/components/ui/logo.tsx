@@ -1,14 +1,16 @@
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
  * Original Ourviyo mark: a ring (the circle of friends) holding a half sun on a horizon (the 8 AM reveal).
  * Built from plain views so it needs no image dependency and follows the theme.
  */
-export function LogoMark({ size = 72 }: { size?: number }) {
-  const theme = useTheme();
+export function LogoMark({ size = 72, scheme }: { size?: number; scheme?: 'light' | 'dark' }) {
+  const themed = useTheme();
+  const theme = scheme ? Colors[scheme] : themed;   // the story player forces dark (P5-D5)
   const ring = Math.max(3, Math.round(size * 0.07));
   const inner = size - ring * 2;
   const sun = inner * 0.5;

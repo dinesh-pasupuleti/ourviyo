@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 function mix(a: string, b: string, t: number): string {
@@ -9,12 +10,14 @@ function mix(a: string, b: string, t: number): string {
 }
 
 /** The "dawn" wash: a vertical blend from dawnStart to dawnEnd drawn with stacked bands (no gradient dependency). */
-export function DawnBackdrop({ height = 320, bands = 24 }: { height?: number; bands?: number }) {
-  const theme = useTheme();
+export function DawnBackdrop({ height = 320, bands = 24, scheme, end }: { height?: number; bands?: number; scheme?: 'light' | 'dark'; end?: string }) {
+  const themed = useTheme();
+  const theme = scheme ? Colors[scheme] : themed;   // the story player forces dark (P5-D5)
+  const to = end ?? theme.dawnEnd;
   return (
     <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.wrap, { height }]}>
       {Array.from({ length: bands }).map((_, i) => (
-        <View key={i} style={{ flex: 1, backgroundColor: mix(theme.dawnStart, theme.dawnEnd, i / (bands - 1)) }} />
+        <View key={i} style={{ flex: 1, backgroundColor: mix(theme.dawnStart, to, i / (bands - 1)) }} />
       ))}
     </View>
   );

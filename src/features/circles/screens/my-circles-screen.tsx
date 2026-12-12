@@ -22,6 +22,9 @@ import { useIncomingTransfers, useMyCircles, useMyId } from '../hooks.ts';
 import { describeExpiry, mapAcceptOutcome } from '../transfer.ts';
 import { useActionRunner } from '../use-action-runner.ts';
 import { TodayCard } from '@/features/photos/screens/today-card';
+import { HighlightCards } from '@/features/story/components/highlight-cards';
+
+const NO_NAMES: ReadonlyMap<string, string> = new Map();   // member names are not loaded on Home: the arriving card shows a count
 
 const STEPS = [
   ['Share through the day', 'Add a few photos to the circles you choose.'],
@@ -94,6 +97,7 @@ export function MyCirclesScreen() {
       ) : null}
       {list && list.length > 0 ? (
         <>
+          <HighlightCards circles={list} names={NO_NAMES} />
           <TodayCard />
           <View style={styles.list}>
             {list.map((c) => (

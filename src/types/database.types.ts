@@ -468,6 +468,7 @@ export type Database = {
           finalized_at: string | null
           freeze_at: string
           id: string
+          last_error: string | null
           local_date: string
           locked_until: string | null
           manifest_stale_at: string | null
@@ -483,6 +484,7 @@ export type Database = {
           finalized_at?: string | null
           freeze_at: string
           id?: string
+          last_error?: string | null
           local_date: string
           locked_until?: string | null
           manifest_stale_at?: string | null
@@ -497,6 +499,7 @@ export type Database = {
           finalized_at?: string | null
           freeze_at?: string
           id?: string
+          last_error?: string | null
           local_date?: string
           locked_until?: string | null
           manifest_stale_at?: string | null
@@ -1134,6 +1137,18 @@ export type Database = {
           requested_at: string
         }[]
       }
+      get_highlight_status: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          circle_id: string
+          contributor_ids: string[]
+          cover_post_id: string
+          local_date: string
+          reveal_at: string
+          state: string
+          story_id: string
+        }[]
+      }
       get_incoming_transfer_requests: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1144,6 +1159,7 @@ export type Database = {
           request_id: string
         }[]
       }
+      get_story: { Args: { p_story: string }; Returns: Json }
       get_submission_options: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1192,6 +1208,33 @@ export type Database = {
         }[]
       }
       leave_circle: { Args: { p_circle: string }; Returns: undefined }
+      list_memories: {
+        Args: {
+          p_before_date?: string
+          p_before_story?: string
+          p_circle?: string
+          p_limit?: number
+        }
+        Returns: {
+          circle_id: string
+          circle_name: string
+          contributor_count: number
+          cover_post_id: string
+          is_new: boolean
+          local_date: string
+          photo_count: number
+          reveal_at: string
+          story_id: string
+          updating: boolean
+        }[]
+      }
+      list_memory_months: {
+        Args: { p_circle?: string }
+        Returns: {
+          month: string
+          stories: number
+        }[]
+      }
       list_my_contributions: {
         Args: {
           p_before_committed?: string
