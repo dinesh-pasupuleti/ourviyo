@@ -52,6 +52,8 @@ export type Failure = {
 export type CircleSubmission = {
   /** A begin whose outcome was unknown has been repeated once with the SAME request id (see state_result). */
   rebegun?: boolean;
+  /** Automatic resumes after a checked-and-still-pending request; bounded so an endless 5xx can never loop (review M1). Reset by a user retry. */
+  resumes?: number;
   circleId: string;
   circleName: string;
   canReplace: boolean;
@@ -102,6 +104,7 @@ export type Effect =
 export type Step = { state: SubmissionState; effects: Effect[] };
 
 export const MAX_RECONCILE_ATTEMPTS = 3;
+export const MAX_RESUMES = 3;
 
 export function createSubmission(destinations: readonly Destination[], caption: string | null): SubmissionState {
   const circles: Record<string, CircleSubmission> = {};
@@ -268,8 +271,11 @@ export function reduce(s: SubmissionState, e: Event): Step {
       const strictPending = row !== null && row.status === 'pending' && row.sectionEndsAtMs != null;
       const live = strictPending || (row !== null && row.status === 'pending' && (row.expiresAtMs === null || row.expiresAtMs > e.nowMs));
       if (live) {
-        // Resume the same request. After an ambiguous begin the paths are unknown, so begin again (idempotent).
-        return from === 'begin' ? withCircle(s, { ...c, phase: 'begun', reconcile: null }, [beginEffect(c)]) : proceed(s, c);
+        // Resume the same request (bounded: a server that keeps answering "unknown" while the row stays pending must not loop).
+        if ((c.resumes ?? 0) >= MAX_RESUMES) return failed(s, c, local('unknown_outcome', FAILURE_TEXT.unknown_outcome, 'reconcile'));
+        const again: CircleSubmission = { ...c, resumes: (c.resumes ?? 0) + 1 };
+        // After an ambiguous begin the paths are unknown, so begin again (idempotent).
+        return from === 'begin' ? withCircle(s, { ...again, phase: 'begun', reconcile: null }, [beginEffect(again)]) : proceed(s, again);
       }
       // a post the user removed or deleted is FINAL: never resubmit it under a new request id
       if (row && (row.status === 'deleted' || row.status === 'removed')) return failed(s, c, local('removed', FAILURE_TEXT.removed, 'begin', false));
@@ -288,9 +294,10 @@ export function reduce(s: SubmissionState, e: Event): Step {
       const f = c.failure;
       if (c.phase !== 'failed' || !f || !f.retryable) return unchanged(s);
       if (f.restart) return startFresh(s, c, e.freshRequestId);
-      if (f.resume === 'begin') return withCircle(s, { ...c, phase: 'begun', failure: null }, [beginEffect(c)]);
-      if (f.resume === 'reconcile') return reconcileStep(s, c, c.post ? 'commit' : 'begin', 0);
-      const base = f.resetUploads ? { ...c, uploaded: { display: false, thumb: false } } : c;
+      const r0: CircleSubmission = { ...c, resumes: 0, rebegun: false };   // a user retry starts a fresh, bounded series (reviews M1, L8)
+      if (f.resume === 'begin') return withCircle(s, { ...r0, phase: 'begun', failure: null }, [beginEffect(r0)]);
+      if (f.resume === 'reconcile') return reconcileStep(s, r0, r0.post ? 'commit' : 'begin', 0);
+      const base = f.resetUploads ? { ...r0, uploaded: { display: false, thumb: false } } : r0;
       return proceed(s, base); // 'upload' and 'commit' both continue from what is still missing
     }
 
@@ -329,8 +336,10 @@ function names(list: readonly string[]): string {
 export function summarize(s: SubmissionState): Summary {
   const phase = (id: string) => s.circles[id];
   const sent = s.order.filter((id) => phase(id).phase === 'done').map((id) => phase(id).circleName);
-  const unconfirmed = s.order.filter((id) => phase(id).phase === 'failed' && phase(id).failure?.code === 'may_have_sent').map((id) => phase(id).circleName);
-  const bad = s.order.filter((id) => phase(id).phase === 'failed' && phase(id).failure?.code !== 'may_have_sent').map((id) => phase(id).circleName);
+  // an outcome that could not be confirmed (the user left, or every check was ambiguous) is never reported as "nothing was shared" (review M2)
+  const isUnconfirmed = (id: string) => phase(id).phase === 'failed' && (phase(id).failure?.code === 'may_have_sent' || phase(id).failure?.kind === 'unknown_outcome');
+  const unconfirmed = s.order.filter(isUnconfirmed).map((id) => phase(id).circleName);
+  const bad = s.order.filter((id) => phase(id).phase === 'failed' && !isUnconfirmed(id)).map((id) => phase(id).circleName);
   const extra = unconfirmed.length ? ` We couldn't confirm ${names(unconfirmed)}: it may still have been sent, check My photos.` : '';
   if (!isSettled(s)) return { outcome: 'in_progress', sent, failed: bad, unconfirmed, text: 'Sending your photo...' };
   if (bad.length === 0 && unconfirmed.length === 0) return { outcome: 'all_sent', sent, failed: bad, unconfirmed, text: `Sent to ${names(sent)}.` };

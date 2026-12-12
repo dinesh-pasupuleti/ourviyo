@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useSharedValue, withTiming } from 'react-native-reanimated';
+import { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useReducedMotion as useReanimatedReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/ui/avatar';
@@ -31,6 +31,7 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
   const router = useRouter();
   const { state, reload } = useStory(storyId);
   const covered = usePrivacyCovered();
+  const screenReader = useScreenReader();       // null until the platform answered: the player waits, so manual mode is right from the first frame
   const [resumePost, setResumePost] = useState<string | null>(null);   // the photo on screen, to resume after a revision
 
   const toCollage = useCallback(() => router.replace({ pathname: '/story/[storyId]/collage', params: { storyId } }), [router, storyId]);
@@ -41,8 +42,8 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
 
   return (
     <View style={styles.fill}>
-      {state.status === 'ready' && state.story.manifest ? (
-        <Player key={state.story.manifest.contentHash} story={state.story} resumePost={resumePost} onShow={setResumePost} covered={covered} onBrowse={toCollage} onClose={() => router.back()} onRetry={() => void reload()} />
+      {state.status === 'ready' && state.story.manifest && screenReader !== null ? (
+        <Player key={state.story.manifest.contentHash} story={state.story} screenReader={screenReader} resumePost={resumePost} onShow={setResumePost} covered={covered} onBrowse={toCollage} onClose={() => router.back()} onRetry={() => void reload()} />
       ) : (
         <SafeAreaView style={[styles.fill, styles.center]}>
           <LogoMark size={48} scheme="dark" />
@@ -62,13 +63,14 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
   );
 }
 
-type PlayerProps = { story: StoryView; resumePost: string | null; onShow: (postId: string | null) => void; covered: boolean; onBrowse: () => void; onClose: () => void; onRetry: () => void };
+type PlayerProps = { story: StoryView; screenReader: boolean; resumePost: string | null; onShow: (postId: string | null) => void; covered: boolean; onBrowse: () => void; onClose: () => void; onRetry: () => void };
 
-function Player({ story, resumePost, onShow, covered, onBrowse, onClose, onRetry }: PlayerProps) {
+function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, onClose, onRetry }: PlayerProps) {
   const manifest = story.manifest!;
-  const reducedMotion = useReducedMotion();
-  const screenReader = useScreenReader();
-  const [manual] = useState(() => reducedMotion || screenReader);   // decided at open (P5-D6); Play still available
+  const reducedNow = useReanimatedReducedMotion();   // synchronous
+  const reducedLive = useReducedMotion();             // follows live changes
+  const reducedMotion = reducedNow || reducedLive;
+  const [manual] = useState(() => reducedMotion || screenReader);          // decided at open (P5-D6); Play still available
   const reduced = reducedMotion || manual;
   const tl: Timeline = useMemo(() => buildTimeline(manifest), [manifest]);
   const posts = useMemo(() => new Map<string, StoryPost>(story.posts.map((p) => [p.id, p])), [story.posts]);
@@ -114,19 +116,30 @@ function Player({ story, resumePost, onShow, covered, onBrowse, onClose, onRetry
   useEffect(() => {
     void urls.ensure(preload.sign, 'display');
   }, [urls, preload.sign]);
+  // signed URLs live 300 s: refresh what is about to expire (the cache fetches only stale or missing ones), through the server's current authorization
+  useEffect(() => {
+    const t = setInterval(() => {
+      void urls.ensure(allIds, 'thumb');
+      void urls.ensure(preload.sign, 'display');
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [urls, allIds, preload.sign]);
   useEffect(() => {
     for (const id of preload.load) {
       const u = urls.get(id, 'display');
       if (!u || requested.current.has(id)) continue;
       requested.current.add(id);
-      void Image.prefetch(u, { cachePolicy: 'memory' }).then((ok) => {
-        setPrefetched((s) => new Set(s).add(id));
-        if (!ok) requested.current.delete(id);
-      });
+      void Image.prefetch(u, { cachePolicy: 'memory' })
+        .then((ok) => {
+          if (ok) setPrefetched((s) => new Set(s).add(id));
+          else requested.current.delete(id);                       // a failed prefetch is retried later, never counted as loaded (review L9)
+        })
+        .catch(() => requested.current.delete(id));
     }
   }, [preload.load, urls, urlVersion]);
   const sourceOf = useCallback(
-    (id: string): ImageSource => ({ display: prefetched.has(id) ? urls.get(id, 'display') : null, thumb: urls.get(id, 'thumb') }),
+    // a stale URL keeps an image that is already on screen mounted until its refresh arrives (review M4)
+    (id: string): ImageSource => ({ display: prefetched.has(id) ? (urls.get(id, 'display') ?? urls.last(id, 'display')) : null, thumb: urls.get(id, 'thumb') ?? urls.last(id, 'thumb') }),
     // urlVersion: a refreshed URL re-renders
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [prefetched, urls, urlVersion],
@@ -167,9 +180,10 @@ function Player({ story, resumePost, onShow, covered, onBrowse, onClose, onRetry
     [starts, total],
   );
 
-  const arm = useCallback(() => {
-    const from = elapsed.get();
-    elapsed.set(withTiming(total, { duration: Math.max(0, total - from), easing: Easing.linear }));
+  // `from` is passed explicitly after a seek: a write from the JS thread is queued to the UI runtime, so reading it back could return the old value (review M5)
+  const arm = useCallback((from?: number) => {
+    const start = from ?? elapsed.get();
+    elapsed.set(withTiming(total, { duration: Math.max(0, total - start), easing: Easing.linear }));
   }, [elapsed, total]);
   useEffect(() => {
     if (running) arm();
@@ -203,9 +217,10 @@ function Player({ story, resumePost, onShow, covered, onBrowse, onClose, onRetry
     }
     setEnded(false);
     const i = starts.findIndex((s, k) => s <= target && (k + 1 >= starts.length || starts[k + 1] > target));
-    elapsed.set(manual || !playing ? target + Math.min(900, (tl.steps[i]?.ms ?? 1000) - 1) : target);
+    const at = manual || !playing ? target + Math.min(900, (tl.steps[i]?.ms ?? 1000) - 1) : target;
+    elapsed.set(at);
     setIndex(Math.max(0, i));
-    if (keepPlaying && running) arm();
+    if (keepPlaying && running) arm(at);
   };
 
   // a scene with no usable photo on this device is skipped (deferred: never a state update inside the effect itself)
@@ -326,7 +341,7 @@ function Player({ story, resumePost, onShow, covered, onBrowse, onClose, onRetry
         )}
         {stalled ? (
           <View style={styles.stalled}>
-            <Button label="Retry" onPress={onRetry} />
+            <Button label="Retry" onPress={() => { setFailed(new Set()); requested.current.clear(); onRetry(); }} />
             <Button label="Browse photos" variant="secondary" onPress={onBrowse} />
           </View>
         ) : null}

@@ -207,3 +207,15 @@ test('memories, months and highlight rows are validated', () => {
   assert.equal(hs.length, 2);
   assert.equal(hs[1].state === 'arriving' && hs[1].contributorIds.length, 1);
 });
+
+test('a deletion that also marks the story stale is classified as removed photos first (clears caches, review M3)', () => {
+  const a = parseStory(storyJson());
+  const staleAndFewer = parseStory(storyJson({ updating: true, manifest: null, posts: [post(1), post(3, 'morning', 3, 1440, 1080), post(4, 'evening'), post(5, 'evening')] }));
+  assert.ok(a && staleAndFewer);
+  assert.equal(compareRevisions(a, staleAndFewer), 'photos_removed');
+});
+
+test('repeated post rows are dropped (review L10)', () => {
+  const s = parseStory(storyJson({ posts: [post(1), post(1), post(2), post(3, 'morning', 3, 1440, 1080), post(4, 'evening'), post(5, 'evening')] }));
+  assert.equal(s?.posts.length, 5);
+});

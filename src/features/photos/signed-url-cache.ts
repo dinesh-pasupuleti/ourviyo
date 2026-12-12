@@ -15,6 +15,8 @@ export const MAX_BATCH = 50;
 export type UrlCache = {
   /** The URL if it is still fresh, otherwise null. */
   get(postId: string, variant: Variant): string | null;
+  /** The most recent URL even when it is stale (so an image already on screen is not unmounted before its refresh arrives); null after clear(). */
+  last(postId: string, variant: Variant): string | null;
   /** Ensures fresh URLs for these posts (fetching only what is missing or stale). */
   ensure(postIds: readonly string[], variant: Variant): Promise<void>;
   /** Earliest time (ms) at which one of these entries becomes stale, or null if none is cached. */
@@ -28,6 +30,7 @@ export type UrlCache = {
 
 export function createUrlCache(deps: UrlCacheDeps): UrlCache {
   const entries = new Map<string, { url: string; staleAt: number }>();
+  const lastKnown = new Map<string, string>();
   const inFlight = new Set<string>();
   const blockedUntil = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -46,6 +49,7 @@ export function createUrlCache(deps: UrlCacheDeps): UrlCache {
 
   return {
     get: (id, v) => (fresh(id, v) ? (entries.get(key(id, v))?.url ?? null) : null),
+    last: (id, v) => lastKnown.get(key(id, v)) ?? null,
     nextRefreshAt(ids, v) {
       let min: number | null = null;
       for (const id of ids) {
@@ -76,7 +80,10 @@ export function createUrlCache(deps: UrlCacheDeps): UrlCache {
         }
         for (const id of batch) {
           const url = res.value.urls[id];
-          if (typeof url === 'string' && url !== '') entries.set(key(id, v), { url, staleAt: at + Math.min(res.value.ttlMs, MAX_TTL_MS) - REFRESH_MARGIN_MS });
+          if (typeof url === 'string' && url !== '') {
+            entries.set(key(id, v), { url, staleAt: at + Math.min(res.value.ttlMs, MAX_TTL_MS) - REFRESH_MARGIN_MS });
+            lastKnown.set(key(id, v), url);
+          }
           else blockedUntil.set(key(id, v), at + 30_000); // not authorized or gone: do not hammer the function
         }
         notify();
@@ -85,6 +92,7 @@ export function createUrlCache(deps: UrlCacheDeps): UrlCache {
     clear() {
       generation++;
       entries.clear();
+      lastKnown.clear();
       inFlight.clear();
       blockedUntil.clear();
       notify();

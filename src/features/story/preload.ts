@@ -17,7 +17,7 @@ export type PreloadPlan = {
   sign: string[];
   /** display ids to download and decode now (current step plus the next LOAD_AHEAD_SCENES scene steps). */
   load: string[];
-  /** display ids that may be released from memory (more than KEEP_BEHIND_SCENES scene steps behind). */
+  /** display ids more than KEEP_BEHIND_SCENES scene steps behind. ADVISORY: expo-image can only clear its whole memory cache, so decoded images are released by the platform's own LRU; this list is for tests and future use. */
   release: string[];
 };
 

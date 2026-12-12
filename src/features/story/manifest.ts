@@ -150,9 +150,13 @@ export function parseStory(raw: unknown): StoryView | null {
   if (!isInt(revision, 0, 1_000_000) || typeof updating !== 'boolean' || !Array.isArray(posts) || !Array.isArray(contributors)) return null;
   if (posts.length > MAX_STORY_PHOTOS || contributors.length > MAX_STORY_PHOTOS) return null;
   const parsedPosts: StoryPost[] = [];
+  const seenIds = new Set<string>();
   for (const p of posts) {
     const q = parsePost(p);
-    if (q) parsedPosts.push(q);                                         // a malformed row is dropped, never rendered
+    if (q && !seenIds.has(q.id)) {                                      // a malformed or repeated row is dropped, never rendered
+      seenIds.add(q.id);
+      parsedPosts.push(q);
+    }
   }
   parsedPosts.sort((a, b) => a.order - b.order);
   const people: Contributor[] = [];
@@ -225,9 +229,10 @@ export function parseHighlightRows(raw: unknown): HighlightStatus[] {
 /** What changed between two loads of the same story while it is open (requirement 7). */
 export type RevisionChange = 'same' | 'updating' | 'photos_removed' | 'regenerated';
 export function compareRevisions(before: StoryView, after: StoryView): RevisionChange {
-  if (after.updating || after.manifest === null) return 'updating';
+  // removed photos first: a deletion marks the story stale in the same transaction, so "updating" would otherwise hide it (review M3)
   const now = new Set(after.posts.map((p) => p.id));
   if (before.posts.some((p) => !now.has(p.id))) return 'photos_removed';
+  if (after.updating || after.manifest === null) return 'updating';
   if (before.manifest && after.manifest && before.manifest.contentHash === after.manifest.contentHash) return 'same';
   return before.revision === after.revision ? 'same' : 'regenerated';
 }

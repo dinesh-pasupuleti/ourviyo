@@ -383,7 +383,7 @@ function ProgressStep({ sent, onDone, onStartOver, onCamera }: { sent: ReadonlyM
         return (
           <Card key={id} accessibilityLabel={`${c.circleName}: ${circleStatusText(c)}`}>
             <ThemedText type="bodyStrong">{c.circleName}</ThemedText>
-            <ThemedText themeColor={c.phase === 'failed' ? 'danger' : c.phase === 'done' ? 'success' : 'textSecondary'}>{c.phase === 'done' ? '✓ Sent' : c.phase === 'failed' ? `Couldn't send: ${circleStatusText(c)}` : circleStatusText(c)}</ThemedText>
+            <ThemedText themeColor={c.phase === 'failed' ? 'danger' : c.phase === 'done' ? 'success' : 'textSecondary'}>{c.phase === 'done' ? '✓ Sent' : c.phase === 'failed' ? (c.failure?.kind === 'unknown_outcome' ? circleStatusText(c) : `Couldn't send: ${circleStatusText(c)}`) : circleStatusText(c)}</ThemedText>
             {changed ? <ThemedText type="caption">{momentEndedText(nextStart, serverTime, tz)}</ThemedText> : null}
             {closed ? <ThemedText type="caption">{sectionClosedText(end, nextStart, serverTime, tz)}</ThemedText> : null}
             {exhausted ? <ThemedText type="caption">{nextTryText(nextStart, serverTime, tz)}</ThemedText> : null}

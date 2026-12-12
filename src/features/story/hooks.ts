@@ -31,11 +31,14 @@ function useForgetImages() {
 export function useStory(storyId: string | null) {
   const [state, setState] = useState<StoryState>({ status: 'loading' });
   const current = useRef<StoryView | null>(null);
+  const generation = useRef(0);
   const forget = useForgetImages();
 
   const load = useCallback(async () => {
     if (!storyId) return setState({ status: 'not_available' });
+    const gen = ++generation.current;
     const r = await getStory(storyId);
+    if (gen !== generation.current) return;          // an older answer never replaces a newer one, and nothing lands after blur or unmount (review L1)
     if (!r.ok) {
       if (r.failure.kind === 'not_available') {
         if (current.current) forget();                                // access ended while open: drop what we hold
@@ -46,7 +49,7 @@ export function useStory(storyId: string | null) {
     }
     const before = current.current;
     const change = before ? compareRevisions(before, r.value) : null;
-    if (change === 'photos_removed') forget();
+    if (change === 'photos_removed' || change === 'updating') forget();   // content changed under us: drop app-controlled caches (P5-D7)
     current.current = r.value;
     setState({ status: 'ready', story: r.value, change });
   }, [storyId, forget]);
@@ -59,6 +62,7 @@ export function useStory(storyId: string | null) {
       return () => {
         clearInterval(timer);
         sub.remove();
+        generation.current++;                         // late answers after leaving are ignored
       };
     }, [load]),
   );
@@ -82,7 +86,7 @@ export function useHighlightStatus() {
   useEffect(() => {
     const due = rows.filter((r) => r.state === 'arriving').map((r) => r.revealAtMs).sort((a, b) => a - b)[0];
     if (due === undefined) return;
-    const t = setTimeout(() => void load(), Math.max(1000, due - Date.now() + 2000));
+    const t = setTimeout(() => void load(), Math.max(15_000, due - Date.now() + 2000));   // never faster than every 15 s, even with a skewed device clock (review L5)
     return () => clearTimeout(t);
   }, [rows, load]);
   return { rows, reload: load };
@@ -93,24 +97,28 @@ export type MemoriesState = { status: 'loading' | 'ready' | 'error'; rows: Memor
 export function useMemories(circleId: string | null) {
   const [state, setState] = useState<MemoriesState>({ status: 'loading', rows: [], months: [], next: null, loadingMore: false, failure: null });
   const generation = useRef(0);
+  const nextRef = useRef<MemoriesCursor | null>(null);
+  const moreRef = useRef(false);
   const reload = useCallback(async (from: MemoriesCursor | null = null) => {
     const gen = ++generation.current;
     setState((s) => ({ ...s, status: s.rows.length && !from ? s.status : 'loading' }));
     const [page, months] = await Promise.all([listMemories(circleId, from), listMemoryMonths(circleId)]);
     if (gen !== generation.current) return;
     if (!page.ok) return setState((s) => ({ ...s, status: 'error', failure: page.failure }));
+    nextRef.current = page.value.next;
+    moreRef.current = false;
     setState({ status: 'ready', rows: page.value.rows, months: months.ok ? months.value : [], next: page.value.next, loadingMore: false, failure: null });
   }, [circleId]);
   const loadMore = useCallback(async () => {
     const gen = generation.current;
-    let cursor: MemoriesCursor | null = null;
-    setState((s) => {
-      cursor = s.next;
-      return s.next && !s.loadingMore ? { ...s, loadingMore: true } : s;
-    });
-    if (!cursor) return;
+    const cursor = nextRef.current;
+    if (!cursor || moreRef.current) return;           // refs, not state updaters: the cursor is read synchronously (review L3)
+    moreRef.current = true;
+    setState((s) => ({ ...s, loadingMore: true }));
     const page = await listMemories(circleId, cursor);
     if (gen !== generation.current) return;
+    moreRef.current = false;
+    if (page.ok) nextRef.current = page.value.next;
     setState((s) => (page.ok ? { ...s, rows: [...s.rows, ...page.value.rows], next: page.value.next, loadingMore: false } : { ...s, loadingMore: false }));
   }, [circleId]);
   useFocusEffect(
@@ -131,12 +139,12 @@ export function usePrivacyCovered(): boolean {
   return covered;
 }
 
-/** Whether a screen reader is on (the player then starts paused in manual mode). */
-export function useScreenReader(): boolean {
-  const [on, setOn] = useState(false);
+/** Whether a screen reader is on (the player then starts paused in manual mode). `null` until the platform has answered: the player waits (review H1). */
+export function useScreenReader(): boolean | null {
+  const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
-    AccessibilityInfo.isScreenReaderEnabled().then((v) => alive && setOn(v)).catch(() => undefined);
+    AccessibilityInfo.isScreenReaderEnabled().then((v) => alive && setOn(v)).catch(() => alive && setOn(false));
     const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn);
     return () => {
       alive = false;

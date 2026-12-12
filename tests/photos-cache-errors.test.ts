@@ -122,3 +122,14 @@ test('request ids look like v4 uuids and differ', () => {
   assert.notEqual(a, b);
   assert.match(newRequestId(), re);
 });
+
+test('the last known URL survives expiry (an image on screen stays mounted) but never survives clear (review M4)', async () => {
+  const { cache, advance } = setup();
+  await cache.ensure(['a'], 'display');
+  advance(400_000);
+  assert.equal(cache.get('a', 'display'), null, 'stale: not served as fresh');
+  assert.equal(cache.last('a', 'display'), 'https://x/a', 'but the last known URL is still available');
+  assert.equal(cache.last('a', 'thumb'), null);
+  cache.clear();
+  assert.equal(cache.last('a', 'display'), null, 'sign-out or access change forgets everything');
+});

@@ -182,7 +182,8 @@ test('reconcile that stays ambiguous gives up as unknown_outcome, never success;
   assert.equal(log.filter((e) => e.type === 'reconcile').length, MAX_RECONCILE_ATTEMPTS);
   assert.equal(state.circles.a.phase, 'failed');
   assert.equal(state.circles.a.failure?.kind, 'unknown_outcome');
-  assert.equal(summarize(state).outcome, 'none');
+  assert.equal(summarize(state).outcome, 'partial', 'an unconfirmed outcome is never reported as nothing shared (review M2)');
+  assert.match(summarize(state).text, /may still have been sent/);
   const r = reduce(state, { type: 'retry', circleId: 'a', freshRequestId: 'x' });
   assert.deepEqual(r.effects, [{ type: 'reconcile', circleId: 'a', requestId: 'req-a' }]);
 });
@@ -467,4 +468,23 @@ test('using up the section tries is a final, honest failure: not retryable, no r
   assert.equal(f?.restart, false);
   assert.match(f?.message ?? '', /used all the tries for this moment, including photos you removed or replaced/);
   assert.deepEqual(r.log.map((e) => e.type), ['begin']);
+});
+
+test('a server that keeps answering ambiguously while the row stays pending cannot loop forever (review M1)', () => {
+  let commits = 0;
+  const { state } = run(createSubmission([dest('a')], null), send('a'), {
+    commit: () => { commits++; return { ok: false, kind: 'ambiguous' }; },
+    reconcile: () => ({ ok: true, row: { postId: 'p', status: 'pending', expiresAtMs: null, sectionEndsAtMs: null } }),
+  });
+  assert.equal(state.circles.a.phase, 'failed');
+  assert.equal(state.circles.a.failure?.kind, 'unknown_outcome');
+  assert.ok(commits <= 5, `commits ${commits}`);
+});
+
+test('a user retry after a re-begun outcome starts a fresh bounded series (review L8)', () => {
+  const failedState = run(createSubmission([dest('a')], null), send('a'), { begin: () => ({ ok: false, kind: 'ambiguous' }), reconcile: () => ({ ok: true, row: null }) }).state;
+  assert.equal(failedState.circles.a.phase, 'failed');
+  const r = reduce(failedState, { type: 'retry', circleId: 'a', freshRequestId: 'x' });
+  assert.equal(r.state.circles.a.rebegun, false);
+  assert.equal(r.state.circles.a.resumes, 0);
 });

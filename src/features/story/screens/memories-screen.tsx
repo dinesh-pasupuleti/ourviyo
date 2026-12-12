@@ -125,7 +125,7 @@ export function MemoriesScreen() {
                     setJump(false);
                     const [y, mo] = m.month.split('-').map(Number);
                     const after = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 10);
-                    void reload({ beforeDate: after, beforeStory: 'ffffffff-ffff-4fff-bfff-ffffffffffff' });
+                    void reload({ beforeDate: after, beforeStory: '00000000-0000-0000-0000-000000000000' });
                   }}>
                   <ThemedText type="body">{`${monthLabel(m.month)} · ${m.stories}`}</ThemedText>
                 </Pressable>

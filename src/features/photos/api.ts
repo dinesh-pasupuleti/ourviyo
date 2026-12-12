@@ -29,9 +29,12 @@ const bad = (e: unknown, status?: number): { ok: false; failure: AuthFailure } =
 
 export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>> {
   try {
+    const sentAt = Date.now();
     const { data, error, status } = await getSupabase().rpc('get_submission_options');
     if (error) return bad(error, status);
-    const fetchedAtMs = Date.now();
+    const rtt = Date.now() - sentAt;
+    const fetchedAtMs = sentAt + Math.round(rtt / 2);   // the server read its clock about halfway through the request
+    const anchored = rtt <= 3000;                         // a slow answer is no anchor for a capture time (review L7)
     const out: SubmissionOption[] = [];
     for (const r of data ?? []) {
       const opens = ms(r.opens_at);
@@ -45,7 +48,7 @@ export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>
         sectionAvailable: r.section_available === true,
         nextSectionStartsAtMs: ms(r.next_section_starts_at),
       };
-      const base = { serverNowMs: ms(r.server_now), fetchedAtMs, circleId: r.circle_id, localDate: r.local_date, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining, ...section };
+      const base = { serverNowMs: anchored ? ms(r.server_now) : null, fetchedAtMs, circleId: r.circle_id, localDate: r.local_date, photoLimit: r.photo_limit, used: r.used, remaining: r.remaining, ...section };
       if (!r.has_window) out.push({ ...base, hasWindow: false, opensAtMs: 0, closesAtMs: 0 });
       else if (opens !== null && closes !== null) out.push({ ...base, hasWindow: true, opensAtMs: opens, closesAtMs: closes });
     }
@@ -58,8 +61,12 @@ export async function getSubmissionOptions(): Promise<Result<SubmissionOption[]>
 /** One row per section of today for each of the caller's circles on strict windows (own rows only). Rows that fail validation are dropped. */
 export async function getTodaySections(): Promise<Result<SectionRow[]>> {
   try {
+    const sentAt = Date.now();
     const { data, error, status } = await getSupabase().rpc('get_today_sections');
-    return error ? bad(error, status) : { ok: true, value: parseSectionRows(data ?? [], Date.now()) };
+    if (error) return bad(error, status);
+    const rtt = Date.now() - sentAt;
+    const rows = parseSectionRows(data ?? [], sentAt + Math.round(rtt / 2));
+    return { ok: true, value: rtt <= 3000 ? rows : rows.map((r) => ({ ...r, serverNowMs: null })) };
   } catch (e) {
     return bad(e);
   }
