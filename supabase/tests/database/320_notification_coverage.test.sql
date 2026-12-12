@@ -6,7 +6,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(63);
+select plan(64);
 
 update public.app_config set notifications_enabled = true, max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00', reminder_lead_minutes = 30, daily_notification_cap = 10, stale_notification_hours = 12;
 
@@ -254,12 +254,13 @@ select pg_temp.zx_finalized(43, array[30]);
 select count(*) from private.notify_claim_work(timestamptz '2026-06-16 08:00+00', 100) where user_id = pg_temp.zx_u(30);
 update public.notification_prefs set push_opt_in_at = null where user_id = pg_temp.zx_u(30);
 select pg_temp.zx_step($a$select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 08:00:10+00', array(select claim_id from public.notification_claims where user_id = pg_temp.zx_u(30) and state = 'claimed'))$a$, $c$$1 = '0' and (select state from public.notification_claims where user_id = pg_temp.zx_u(30)) = 'skipped'$c$, $l$G4 turning notifications off between claim and dispatch stops the send$l$);
--- the reminder path for an account with a live token that never opted in: handed back untouched, then claimed once it opts in
+-- the reminder path for an account with a live token that never opted in: never claimed at all (stays pending, untouched), claimed once it opts in
 select pg_temp.zx_ready(35);
 update public.notification_prefs set push_opt_in_at = null where user_id = pg_temp.zx_u(35);
 select pg_temp.zx_circle(44, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[35], 4);
 select pg_temp.zx_step($a$select pg_temp.zx_claims(timestamptz '2026-06-15 10:01+00')$a$, $c$$1 not like '%23:%' and (select status || '/' || (claimed_at is null)::text || '/' || attempts from public.capture_reminders where story_id = pg_temp.zx_story(44) and k = 1) = 'pending/true/0' and not exists (select 1 from public.notification_claims where user_id = pg_temp.zx_u(35)) and not exists (select 1 from public.notification_daily_counts where user_id = pg_temp.zx_u(35))$c$, 'G6 a reminder for an account that has not opted in is not claimed: it stays pending, untouched, with no claim and no budget taken');
-update public.notification_prefs set push_opt_in_at = now() where user_id = pg_temp.zx_u(35);
+select pg_temp.zx_check((select count(*) from private.claim_section_reminders(timestamptz '2026-06-15 10:02+00', 100) where user_id = pg_temp.zx_u(35)) = 0 and (select attempts from public.capture_reminders where story_id = pg_temp.zx_story(44) and k = 1) = 0, 'G6b the reminder claim itself never takes a not-opted-in account''s row (no claim-and-release churn), however often it runs');
+select private.set_push_opt_in_core(pg_temp.zx_u(35), true, null);
 select pg_temp.zx_check((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:05+00', 100) where user_id = pg_temp.zx_u(35)) = 1, 'G7 after the in-app opt-in the same reminder is claimed (still within its section)');
 -- the consent time is the server's
 select pg_temp.zx_check((select push_opt_in_at from public.notification_prefs where user_id = pg_temp.zx_u(35)) > timestamptz '2026-12-01 00:00+00', 'G8 whatever a client sends, the stored opt-in time is the server clock (not a client-chosen value)');

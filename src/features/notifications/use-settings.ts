@@ -58,7 +58,7 @@ export function useNotificationSettings() {
   const toggle = useCallback((which: 'captureReminders' | 'highlightReady', value: boolean) => {
     if (state.status !== 'ready' || !userId) return;
     void apply({ ...state.prefs, [which]: value }, async () => {
-      const r = await setNotificationToggles(userId, { [which]: value });
+      const r = await setNotificationToggles({ [which]: value });
       return r.ok ? { ok: true } : { ok: false, message: r.failure.message };
     });
   }, [state, userId, apply]);
@@ -89,7 +89,7 @@ export function useNotificationSettings() {
       const permission = current === 'granted' ? 'granted' : await requestPermission();   // from a deliberate tap only; already granted (older Android, a previous account) needs no prompt
       let optedIn = false;
       if (permission === 'granted') {
-        optedIn = (await setPushOptIn(userId, true)).ok;                                   // the in-app opt-in: the server delivers nothing without it
+        optedIn = (await setPushOptIn(true)).ok;                                   // the in-app opt-in: the server delivers nothing without it
         if (optedIn) await syncPushRegistration(userId);
       }
       setState((cur) => (cur && cur.userId === userId && cur.value.status === 'ready' ? { userId, value: { ...cur.value, permission, prefs: { ...cur.value.prefs, optedIn: optedIn || cur.value.prefs.optedIn } } } : cur));
@@ -104,7 +104,7 @@ export function useNotificationSettings() {
     busyRef.current = true;
     setBusy(true);
     try {
-      const r = await setPushOptIn(userId, false);
+      const r = await setPushOptIn(false);
       if (!r.ok) setMessage(r.failure.message);
       await load();
     } finally {

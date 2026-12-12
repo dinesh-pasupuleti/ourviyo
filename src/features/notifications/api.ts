@@ -47,25 +47,21 @@ export async function fetchNotificationPrefs(userId: string): Promise<Result<Not
   }
 }
 
-export async function setNotificationToggles(userId: string, change: { captureReminders?: boolean; highlightReady?: boolean }): Promise<Result> {
+export async function setNotificationToggles(change: { captureReminders?: boolean; highlightReady?: boolean }): Promise<Result> {
   try {
-    const patch: { capture_reminders_enabled?: boolean; highlight_ready_enabled?: boolean } = {};
-    if (change.captureReminders !== undefined) patch.capture_reminders_enabled = change.captureReminders;
-    if (change.highlightReady !== undefined) patch.highlight_ready_enabled = change.highlightReady;
-    const { data, error } = await getSupabase().from('notification_prefs').update(patch).eq('user_id', userId).select('user_id');
-    if (error) return { ok: false, failure: mapAuthError(error) };
-    return data && data.length === 1 ? { ok: true, value: undefined } : { ok: false, failure: { kind: 'unknown', message: "That didn't save. Please try again." } };   // 0 rows is a failure, not a success
+    // written only through the session-checked RPC (no client may update the table directly): a revoked session changes nothing
+    const { error } = await getSupabase().rpc('set_notification_toggles', { p_capture: change.captureReminders ?? null, p_highlight: change.highlightReady ?? null });
+    return error ? { ok: false, failure: mapAuthError(error) } : { ok: true, value: undefined };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };
   }
 }
 
-/** The in-app opt-in (the server delivers nothing to an account without it). `false` turns notifications off for this account. */
-export async function setPushOptIn(userId: string, on: boolean): Promise<Result> {
+/** The in-app opt-in (the server delivers nothing to an account without it; the time is the server's). `false` turns notifications off for this account. */
+export async function setPushOptIn(on: boolean): Promise<Result> {
   try {
-    const { data, error } = await getSupabase().from('notification_prefs').update({ push_opt_in_at: on ? new Date().toISOString() : null }).eq('user_id', userId).select('user_id');
-    if (error) return { ok: false, failure: mapAuthError(error) };
-    return data && data.length === 1 ? { ok: true, value: undefined } : { ok: false, failure: { kind: 'unknown', message: "That didn't save. Please try again." } };
+    const { error } = await getSupabase().rpc('set_push_opt_in', { p_on: on });
+    return error ? { ok: false, failure: mapAuthError(error) } : { ok: true, value: undefined };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };
   }

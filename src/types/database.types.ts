@@ -1295,6 +1295,8 @@ export type Database = {
       // TODO(phase6): hand-added until `supabase gen types` is rerun after migrations 26 and 27 are deployed; regeneration replaces these.
       get_notification_tag: { Args: Record<PropertyKey, never>; Returns: string }
       register_push_token: { Args: { p_platform: string; p_token: string }; Returns: undefined }
+      set_notification_toggles: { Args: { p_capture: boolean | null; p_highlight: boolean | null }; Returns: undefined }
+      set_push_opt_in: { Args: { p_on: boolean }; Returns: undefined }
       set_quiet_hours: { Args: { p_end: string | null; p_start: string | null }; Returns: undefined }
       unregister_push_token: { Args: { p_token: string }; Returns: undefined }
       set_timezone: { Args: { p_time_zone: string }; Returns: string }

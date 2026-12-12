@@ -95,6 +95,52 @@ begin
   return v_n;
 end $$;
 
+-- NOTE: `capture_reminder_candidates` (Phase 4, a read-only analysis function with no production caller) is deliberately NOT given this condition; delivery uses only this claim.
+-- The Phase 4 reminder claim, with ONE added condition: the account must have opted in inside the app. Rows of accounts that have not are therefore never
+-- claimed at all (no claim-and-hand-back churn); they stay pending and become claimable the moment the account opts in, while the section is still open.
+create or replace function private.claim_section_reminders(p_as_of timestamptz, p_limit integer default 100)
+returns table (reminder_key text, user_id uuid, circle_id uuid, story_id uuid, section smallint, send_at timestamptz, bucket_start timestamptz)
+language plpgsql security definer set search_path = '' set lock_timeout = '5s' set statement_timeout = '15s'
+as $$
+#variable_conflict use_column
+begin
+  if p_as_of is null or p_limit is null or p_limit not between 1 and 1000 then
+    raise exception 'invalid_request' using errcode = '22023';
+  end if;
+  return query
+    with due as materialized (
+      select r.story_id, r.user_id, r.k, s.circle_id
+        from public.capture_reminders r
+        join public.daily_stories s on s.id = r.story_id and s.status = 'open'
+        join public.member_day_windows w on w.story_id = r.story_id and w.user_id = r.user_id and w.has_window and w.active_opens_at is not null
+        join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer) e on e.k = r.k
+        join public.circles c on c.id = s.circle_id and c.deleted_at is null
+        join public.profiles p on p.id = r.user_id and p.deletion_requested_at is null
+        left join public.notification_prefs np on np.user_id = r.user_id
+       where r.status = 'pending' and r.send_at <= p_as_of and p_as_of < e.ends_at
+         and exists (select 1 from public.circle_memberships m where m.circle_id = s.circle_id and m.user_id = r.user_id
+                        and m.left_at is null and m.first_eligible_date <= s.local_date)
+         and coalesce(np.capture_reminders_enabled, true)
+         and exists (select 1 from public.push_tokens t where t.user_id = r.user_id)
+         and np.push_opt_in_at is not null                                             -- never claim for an account that has not opted in inside the app (it stays pending, untouched, eligible if it opts in before the section ends)
+         and not exists (select 1 from public.daily_posts d where d.circle_id = s.circle_id and d.user_id = r.user_id
+                            and d.local_date = s.local_date and d.section = r.k and d.status = 'ready')
+         and not private.in_quiet_hours(np.quiet_hours_start, np.quiet_hours_end, w.tz, p_as_of)
+       order by r.send_at, r.story_id, r.user_id, r.k
+       limit p_limit
+         for update of r skip locked
+    ), claimed as (
+      update public.capture_reminders r set status = 'claimed', claimed_at = p_as_of
+        from due
+       where r.story_id = due.story_id and r.user_id = due.user_id and r.k = due.k and r.status = 'pending'
+      returning r.story_id, r.user_id, r.k, r.send_at, due.circle_id
+    )
+    select 'capture:' || x.story_id::text || ':' || x.user_id::text || ':' || x.k::text, x.user_id, x.circle_id, x.story_id, x.k, x.send_at,
+           pg_catalog.to_timestamp(pg_catalog.floor(extract(epoch from x.send_at) / 900) * 900)
+      from claimed x
+     order by x.send_at, x.story_id, x.user_id, x.k;
+end $$;
+
 -- A token is DELIVERABLE only for an account that opted in inside the app AND whose registering session is alive and recent (see has_live_push_token).
 create function private.can_receive_push(p_uid uuid, p_as_of timestamptz) returns boolean
 language sql stable security definer set search_path = ''
@@ -630,7 +676,7 @@ revoke all on function
   private.notify_settle_receipts_core(jsonb), private.api_notify_settle_receipts(jsonb), public.notify_settle_receipts(jsonb),
   private.notify_status_core(timestamptz), private.api_notify_status(), public.notify_status(),
   private.notify_note_credential_error(timestamptz), private.api_notify_note_credential_error(), public.notify_note_credential_error(),
-  private.sweep_notification_claims(timestamptz), private.can_receive_push(uuid, timestamptz), private.drop_unsendable_reminders(timestamptz), private.notify_work_due(timestamptz), private.invoke_notifications(timestamptz), private.scheduler_tick(timestamptz)
+  private.claim_section_reminders(timestamptz, integer), private.sweep_notification_claims(timestamptz), private.can_receive_push(uuid, timestamptz), private.drop_unsendable_reminders(timestamptz), private.notify_work_due(timestamptz), private.invoke_notifications(timestamptz), private.scheduler_tick(timestamptz)
   from public, anon, authenticated, service_role;
 grant usage on schema private to service_role;
 grant execute on function

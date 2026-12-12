@@ -86,7 +86,7 @@ select is((select (select count(*) from auth.users where id = pg_temp.zd_u(2)) +
            + (select count(*) from public.daily_contributions where user_id = pg_temp.zd_u(2))
            + (select count(*) from public.daily_posts where user_id = pg_temp.zd_u(2))
            + (select count(*) from public.circle_memberships where user_id = pg_temp.zd_u(2))), 0::bigint, '14 the auth user, profile, contributions, posts and memberships are gone');
-select is((select count(*) from public.storage_cleanup_queue where path like '%b004%' or path like '%b005%'), 4::bigint, '15 their objects were queued for removal first');
+select is((select count(*) from public.storage_cleanup_queue where path like '%/00000000-0000-4000-8000-00000010b004/%' or path like '%/00000000-0000-4000-8000-00000010b005/%'), 4::bigint, '15 their objects were queued for removal first (matched by the two fixed post ids, never by a short substring that a random UUID in the same request could also contain)');
 select is((select manifest_stale_at is not null from public.daily_stories where circle_id = pg_temp.zd_k()), true, '16 the story manifest is flagged stale (regeneration pending)');
 select is((select count(*) from public.daily_posts where user_id = pg_temp.zd_u(1) and status in ('pending', 'deleted', 'expired')), 3::bigint, '17 other members'' posts are untouched');
 select is(private.process_deletion_jobs(5, '2027-01-01 00:00:01+00'), 0, '18 re-running is idempotent');
@@ -101,7 +101,7 @@ select is(pg_temp.zd_try(format($$select private.delete_circle_core(%L, null, %L
 select is(private.process_deletion_jobs(5, '2027-01-02 00:00:00+00'), 1, '25 the worker removes the circle');
 select is((select (select count(*) from public.circles where id = pg_temp.zd_k()) + (select count(*) from public.daily_stories where circle_id = pg_temp.zd_k())
            + (select count(*) from public.daily_posts where circle_id = pg_temp.zd_k()) + (select count(*) from public.circle_memberships where circle_id = pg_temp.zd_k())), 0::bigint, '26 circle, stories, posts and memberships are gone');
-select is((select count(*) from public.storage_cleanup_queue where path like '%b003%'), 2::bigint, '27 every object of the circle was queued, including a still-pending upload');
+select is((select count(*) from public.storage_cleanup_queue where path like '%/00000000-0000-4000-8000-00000010b003/%'), 2::bigint, '27 every object of the circle was queued, including a still-pending upload');
 
 -- ===== retries, backoff ==========================================================================================================
 insert into public.circles (id, name, owner_id, current_photo_limit, frozen_through_date) values ('00000000-0000-4000-8000-00000010a002', 'Own', pg_temp.zd_u(3), 4, date '2026-06-14');

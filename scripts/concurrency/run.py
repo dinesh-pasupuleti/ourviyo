@@ -522,6 +522,7 @@ def _candidate_setup():
     setup_users(2)
     circle = new_circle(1)
     must(f"insert into public.push_tokens (token, user_id, platform) values ('zz-conc-token-' || '{uid(1)}', '{uid(1)}', 'ios');")
+    must(f"update public.notification_prefs set push_opt_in_at = now() where user_id = '{uid(1)}';")      # the reminder claim requires the in-app opt-in (migration 27)
     end = section1_end(circle)
     # new_circle moved the window AFTER the freeze, so the reminders still follow the original window: rebuild them from the moved one
     must(f"delete from public.capture_reminders r using public.daily_stories s where s.id = r.story_id and s.circle_id = '{circle}';")

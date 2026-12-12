@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(93);
+select plan(107);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00', reminder_lead_minutes = 30;
 
@@ -150,10 +150,11 @@ begin
 end $f$;
 select pg_temp.zn_circle(1, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[6]);
 insert into public.push_tokens (token, user_id, platform) values (pg_temp.zn_tok(400), pg_temp.zn_u(6), 'ios');
+update public.notification_prefs set push_opt_in_at = timestamptz '2026-06-01 00:00+00' where user_id = pg_temp.zn_u(6);   -- opted in: what remains is the quiet-hours rule itself
 select is((select count(*) from private.capture_reminder_candidates(timestamptz '2026-06-15 10:01:00+00') where user_id = pg_temp.zn_u(6)), 1::bigint, '62 control: without quiet hours the first reminder (10:00, 30 minutes before 10:30) is a candidate');
 update public.notification_prefs set quiet_hours_start = '09:00', quiet_hours_end = '11:00' where user_id = pg_temp.zn_u(6);
 select is((select count(*) from private.capture_reminder_candidates(timestamptz '2026-06-15 10:01:00+00') where user_id = pg_temp.zn_u(6)), 0::bigint, '63 inside quiet hours the reminder is not a candidate');
-select is((select count(*) from private.claim_section_reminders(timestamptz '2026-06-15 10:01:00+00', 100) where user_id = pg_temp.zn_u(6)), 0::bigint, '64 nor claimed (the claim applies the same rule)');
+select is((select count(*) from private.claim_section_reminders(timestamptz '2026-06-15 10:01:00+00', 100) where user_id = pg_temp.zn_u(6)), 0::bigint, '64 nor claimed (the claim applies the same rule; the account is opted in, so this is the quiet-hours rule itself)');
 select is((select r.status from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.zn_k(1) and r.user_id = pg_temp.zn_u(6) and r.k = 1), 'pending', '65 and it stays pending: it can still be sent once quiet hours end while the section is open');
 update public.notification_prefs set quiet_hours_start = '10:00', quiet_hours_end = '10:03' where user_id = pg_temp.zn_u(6);
 select is((select count(*) from private.capture_reminder_candidates(timestamptz '2026-06-15 10:04:00+00') where user_id = pg_temp.zn_u(6)), 1::bigint, '66 after quiet hours end, still before the section ends (10:30), it is sent');
@@ -192,12 +193,29 @@ select is((select updated_at from public.push_tokens where token = pg_temp.zn_to
 select pg_temp.zn_try(format('select private.register_push_token_core(%L, %L, %L, ''android'', %L)::text', pg_temp.zn_u(2), timestamptz '2027-01-01 10:02:00+00', pg_temp.zn_tok(310), pg_temp.zn_s(2)));
 select is((select updated_at from public.push_tokens where token = pg_temp.zn_tok(310)), timestamptz '2027-01-01 10:02:00+00', '87 a later refresh renews it (so an earlier send''s receipt can never invalidate it)');
 
--- ===== the in-app opt-in ===================================================================================================================
+-- ===== the in-app opt-in and every notification preference: only through session-checked RPCs ==================================================
 select is((select push_opt_in_at is null from public.notification_prefs where user_id = pg_temp.zn_u(2)), true, '88 nobody is opted in by default');
-select is(pg_temp.zn_as(2, $$with u as (update public.notification_prefs set push_opt_in_at = now() where user_id = auth.uid() returning 1) select count(*)::text from u$$), '1', '89 a member can record their own opt-in');
-select is((select push_opt_in_at is not null from public.notification_prefs where user_id = pg_temp.zn_u(2)), true, '90 and it is stored');
-select is(pg_temp.zn_as(2, $$with u as (update public.notification_prefs set push_opt_in_at = now() where user_id <> auth.uid() returning 1) select count(*)::text from u$$) || '/' || (select count(*) from public.notification_prefs where push_opt_in_at is not null and user_id <> pg_temp.zn_u(2) and user_id::text like '00000000-0000-4000-8000-00000300%'), '0/0', '91 never another member''s');
-select is(pg_temp.zn_anon($$with u as (update public.notification_prefs set push_opt_in_at = now() returning 1) select count(*)::text from u$$), 'ERR 42501 permission denied for table notification_prefs', '92 and anon cannot');
+select is(pg_temp.zn_as(2, $$select public.set_push_opt_in(true)::text$$), 'null', '89 a member records their own opt-in through the RPC');
+select is((select push_opt_in_at > clock_timestamp() - interval '1 minute' from public.notification_prefs where user_id = pg_temp.zn_u(2)), true, '90 and the stored time is the server clock');
+select is((select count(*) from public.notification_prefs where push_opt_in_at is not null and user_id not in (pg_temp.zn_u(2), pg_temp.zn_u(6)) and user_id::text like '00000000-0000-4000-8000-00000300%'), 0::bigint, '91 nobody else changed');
+select is(pg_temp.zn_anon($$select public.set_push_opt_in(true)::text$$), 'ERR 42501 permission denied for function set_push_opt_in', '92 anon cannot call it');
+select is(pg_temp.zn_as(2, $$with u as (update public.notification_prefs set push_opt_in_at = null where user_id = auth.uid() returning 1) select count(*)::text from u$$), 'ERR 42501 permission denied for table notification_prefs', '93 a direct update of the opt-in column is refused (no client holds UPDATE on the table)');
+select is(pg_temp.zn_as(2, $$with u as (update public.notification_prefs set capture_reminders_enabled = false where user_id = auth.uid() returning 1) select count(*)::text from u$$), 'ERR 42501 permission denied for table notification_prefs', '94 nor of the toggles');
+select is(pg_temp.zn_as(2, $$select public.set_notification_toggles(false, null)::text$$), 'null', '95 the toggles change through their RPC');
+select is((select capture_reminders_enabled::text || '/' || highlight_ready_enabled::text from public.notification_prefs where user_id = pg_temp.zn_u(2)), 'false/true', '96 a null argument leaves a toggle unchanged');
+select is(pg_temp.zn_as(2, $$select public.set_push_opt_in(null)::text$$), 'ERR 22023 invalid_request', '97 a null opt-in is refused');
+select is(pg_temp.zn_as(2, $$select public.set_push_opt_in(false)::text$$), 'null', '98 notifications can be turned off again');
+select is((select push_opt_in_at is null from public.notification_prefs where user_id = pg_temp.zn_u(2)), true, '99 which clears it');
+-- a revoked or signed-out session (its access token is still valid) can change NOTHING about notifications
+delete from auth.sessions where id = pg_temp.zn_s(8);
+select is(pg_temp.zn_as(8, $$select public.set_push_opt_in(true)::text$$), 'ERR 42501 not_authorized', '100 a revoked session cannot record an opt-in');
+select is(pg_temp.zn_as(8, $$select public.set_notification_toggles(false, false)::text$$), 'ERR 42501 not_authorized', '101 nor change the toggles');
+select is(pg_temp.zn_as(8, $$select public.set_quiet_hours(time '22:00', time '07:00')::text$$), 'ERR 42501 not_authorized', '102 nor quiet hours');
+select is(pg_temp.zn_as(8, format('select public.register_push_token(%L, ''ios'')::text', pg_temp.zn_tok(80))), 'ERR 42501 not_authorized', '103 nor register a device');
+select is((select push_opt_in_at is null and capture_reminders_enabled and highlight_ready_enabled and quiet_hours_start is null from public.notification_prefs where user_id = pg_temp.zn_u(8)), true, '104 and nothing was written');
+select is(pg_temp.zn_as(3, $$select public.set_push_opt_in(true)::text$$), 'ERR 42501 not_authorized', '105 an account whose deletion was requested cannot change them either');
+select set_config('request.jwt.claims', '{}', true);
+select is((select private.session_is_live()), false, '106 control: with no JWT there is no live session');
 
 -- ===== privileges ============================================================================================================================
 select is((select count(*) from unnest(array['public.set_quiet_hours(time,time)', 'public.get_notification_tag()', 'public.register_push_token(text,text)', 'public.unregister_push_token(text)']) f

@@ -51,7 +51,7 @@ export function useNotificationAsk(): { visible: boolean; busy: boolean; turnOn:
       const p = permission === 'granted' ? 'granted' : await requestPermission();         // the system prompt appears only here, from a deliberate tap
       let opted = false;
       if (p === 'granted') {
-        opted = (await setPushOptIn(userId, true)).ok;                                       // the in-app opt-in: without it the server delivers nothing
+        opted = (await setPushOptIn(true)).ok;                                       // the in-app opt-in: without it the server delivers nothing
         if (opted) await syncPushRegistration(userId);
       }
       let next = store;

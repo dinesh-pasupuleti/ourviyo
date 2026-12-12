@@ -208,16 +208,25 @@ try {
   await signIn(A);
 
   console.log('\n=== the in-app opt-in (nothing is delivered without it) ===');
-  const setOpt = (u, id) => u.client.from('notification_prefs').update({ push_opt_in_at: new Date().toISOString() }).eq('user_id', id).select('user_id');
-  const ownOpt = await setOpt(A, A.id);
-  check('A records their own opt-in', !ownOpt.error && ownOpt.data?.length === 1, clean(err(ownOpt)));
+  const optIn = (u) => u.client.rpc('set_push_opt_in', { p_on: true });
+  const ownOpt = await optIn(A);
+  check('A records their own opt-in through the RPC', !ownOpt.error, clean(err(ownOpt)));
   const stored = owner(`select push_opt_in_at > now() - interval '5 minutes' as fresh from public.notification_prefs where user_id = '${A.id}'`)[0];
-  check('the stored opt-in time is the server clock (a client-chosen value is replaced)', stored?.fresh === true);
-  const otherOpt = await setOpt(B, A.id);
-  check('B cannot record or change A\'s opt-in (no row is touched)', !otherOpt.error ? otherOpt.data?.length === 0 : true, clean(err(otherOpt)));
-  const anonOpt = await http('PATCH', `/rest/v1/notification_prefs?user_id=eq.${A.id}`, { json: { push_opt_in_at: null } });
-  check('no sign-in: the opt-in cannot be changed', anonOpt.status >= 400 && anonOpt.status < 500, `status ${anonOpt.status}`);
+  check('the stored opt-in time is the server clock', stored?.fresh === true);
+  const staleOpt = await http('POST', '/rest/v1/rpc/set_push_opt_in', { token: aToken, json: { p_on: false } });
+  const stalePrefs = await http('POST', '/rest/v1/rpc/set_notification_toggles', { token: aToken, json: { p_capture: false, p_highlight: false } });
+  check('a signed-out session (its access token still valid) can change neither the opt-in nor the toggles', staleOpt.status >= 400 && staleOpt.status < 500 && stalePrefs.status >= 400 && stalePrefs.status < 500
+        && owner(`select (push_opt_in_at is not null) and capture_reminders_enabled and highlight_ready_enabled as same from public.notification_prefs where user_id = '${A.id}'`)[0].same === true, `status ${staleOpt.status}/${stalePrefs.status}`);
+  const direct0 = await B.client.from('notification_prefs').update({ push_opt_in_at: new Date().toISOString() }).eq('user_id', A.id).select('user_id');
+  check('a direct table update of the opt-in is refused (no client holds UPDATE; nobody can write another member\'s row)', !!direct0.error, clean(err(direct0)));
+  const direct1 = await A.client.from('notification_prefs').update({ capture_reminders_enabled: false }).eq('user_id', A.id).select('user_id');
+  check('nor can the toggles be updated directly', !!direct1.error, clean(err(direct1)));
+  const anonOpt = await http('POST', '/rest/v1/rpc/set_push_opt_in', { json: { p_on: true } });
+  check('no sign-in: the opt-in RPC is refused', anonOpt.status >= 400 && anonOpt.status < 500, `status ${anonOpt.status}`);
   check('B (a live token, no opt-in) is not deliverable', owner(`select count(*) as n from public.notification_prefs where user_id = '${B.id}' and push_opt_in_at is not null`)[0].n === 0);
+  const tog = await A.client.rpc('set_notification_toggles', { p_capture: false, p_highlight: null });
+  check('the toggles change through their RPC (null leaves one unchanged)', !tog.error && owner(`select capture_reminders_enabled::text || '/' || highlight_ready_enabled::text as v from public.notification_prefs where user_id = '${A.id}'`)[0].v === 'false/true', clean(err(tog)));
+  await A.client.rpc('set_notification_toggles', { p_capture: true, p_highlight: null });
 
   console.log('\n=== quiet hours and preferences ===');
 
@@ -227,8 +236,6 @@ try {
   check('24:00 is not accepted', !!(await rpc(A, 'set_quiet_hours', { p_start: '00:00', p_end: '24:00' })).error);
   const direct = await A.client.from('notification_prefs').update({ quiet_hours_start: '01:00', quiet_hours_end: '02:00' }).eq('user_id', A.id);
   check('quiet-hours columns cannot be written directly (only through the RPC)', !!direct.error, clean(err(direct)));
-  const tog = await A.client.from('notification_prefs').update({ capture_reminders_enabled: false }).eq('user_id', A.id);
-  check('the two toggles can be changed directly', !tog.error, clean(err(tog)));
   check('A turns quiet hours off', !(await rpc(A, 'set_quiet_hours', { p_start: null, p_end: null })).error);
 
   if (!CHAIN) note('API part done; pass --chain to run the full dispatch chain (needs the deployed function, Vault URL and Expo access token)');
@@ -259,7 +266,7 @@ try {
     sql(`update public.daily_stories set finalize_after = now() - interval '1 minute' where id = '${story.id}'`);
     const fin = sql(`select private.finalize_story_core('${story.id}'::uuid, '2099-01-01 00:00:00+00'::timestamptz) as r`)[0]?.r;
     if (!['finalized', 'not_due'].includes(fin)) throw new Error(`finalization returned ${clean(fin)}`);
-    for (const u of [A, B]) { const o = await setOpt(u, u.id); if (o.error || o.data?.length !== 1) throw new Error('opt-in failed'); }   // both opt in inside the app first
+    for (const u of [A, B]) { const o = await optIn(u); if (o.error) throw new Error('opt-in failed'); }   // both opt in inside the app first
     for (const [u, k] of [[A, 11], [B, 12]]) {
       const r = await rpc(u, 'register_push_token', { p_token: tokenFor(u === A ? 1 : 2, k), p_platform: 'android' });
       if (r.error) throw new Error(`register failed: ${clean(err(r))}`);

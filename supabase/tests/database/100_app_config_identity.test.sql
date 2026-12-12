@@ -77,8 +77,8 @@ select is((select coalesce(string_agg(x, ',' order by x), '') from (
                     lateral aclexplode(t.attacl) a join pg_roles r on r.oid = a.grantee
               where n.nspname = 'public' and r.rolname = 'authenticated'
                 and c.relname in ('app_config', 'profiles', 'timezone_changes', 'notification_prefs', 'push_tokens')) s),
-          'app_config:SELECT,notification_prefs.capture_reminders_enabled:UPDATE,notification_prefs.highlight_ready_enabled:UPDATE,notification_prefs.push_opt_in_at:UPDATE,notification_prefs:SELECT,profiles.display_name:UPDATE,profiles:SELECT',
-          '30 authenticated holds exactly the reviewed privileges on this migration''s tables (plus the in-app opt-in column added by migration 26)');
+          'app_config:SELECT,notification_prefs:SELECT,profiles.display_name:UPDATE,profiles:SELECT',
+          '30 authenticated holds exactly the reviewed privileges on this migration''s tables (migration 26 revoked every client UPDATE on notification_prefs)');
 select is((select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace,
                   lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
             where n.nspname = 'public' and c.relkind in ('r','S') and coalesce(r.rolname, 'PUBLIC') in ('anon', 'service_role', 'PUBLIC')
@@ -111,10 +111,11 @@ begin
   get diagnostics n = row_count; insert into zz_out values ('own_name_update', n::text);
   update public.profiles set display_name = 'Hacked' where id = '00000000-0000-4000-8000-0000000000b2';
   get diagnostics n = row_count; insert into zz_out values ('other_name_update', n::text);
-  update public.notification_prefs set capture_reminders_enabled = false where user_id = '00000000-0000-4000-8000-0000000000a1';
-  get diagnostics n = row_count; insert into zz_out values ('own_prefs_update', n::text);
-  update public.notification_prefs set capture_reminders_enabled = false where user_id = '00000000-0000-4000-8000-0000000000b2';
-  get diagnostics n = row_count; insert into zz_out values ('other_prefs_update', n::text);
+  -- since migration 26 preferences are written only through the session-checked RPCs: a direct update is refused outright (own row and other rows alike)
+  begin update public.notification_prefs set capture_reminders_enabled = false where user_id = '00000000-0000-4000-8000-0000000000a1'; insert into zz_out values ('own_prefs_update', 'allowed');
+  exception when others then insert into zz_out values ('own_prefs_update', sqlstate); end;
+  begin update public.notification_prefs set capture_reminders_enabled = false where user_id = '00000000-0000-4000-8000-0000000000b2'; insert into zz_out values ('other_prefs_update', 'allowed');
+  exception when others then insert into zz_out values ('other_prefs_update', sqlstate); end;
   begin update public.profiles set timezone = 'UTC' where id = '00000000-0000-4000-8000-0000000000a1'; insert into zz_out values ('tz_update', 'allowed');
   exception when others then insert into zz_out values ('tz_update', sqlstate); end;
   begin update public.profiles set avatar_path = 'x' where id = '00000000-0000-4000-8000-0000000000a1'; insert into zz_out values ('avatar_update', 'allowed');
@@ -155,7 +156,7 @@ select is((select string_agg(k || '=' || v, ' ' order by k) from zz_out where k 
           '35 a user sees only their own profile and prefs, the config, and nothing without a subject');
 select is((select string_agg(k || '=' || v, ' ' order by k) from zz_out where k in
            ('own_name_update','other_name_update','own_prefs_update','other_prefs_update')),
-          'other_name_update=0 other_prefs_update=0 own_name_update=1 own_prefs_update=1',
+          'other_name_update=0 other_prefs_update=42501 own_name_update=1 own_prefs_update=42501',
           '36 a user updates only their own display name and prefs');
 select is((select string_agg(k || '=' || v, ' ' order by k) from zz_out where k in
            ('tz_update','avatar_update','deletion_flag','profile_insert','profile_delete','quiet_update')),

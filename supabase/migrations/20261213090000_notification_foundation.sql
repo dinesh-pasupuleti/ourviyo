@@ -38,6 +38,14 @@ as $$
             from (select (p_at at time zone coalesce(p_tz, 'UTC'))::time as t) x)
   end $$;
 
+-- a request from a signed-out or revoked session (its access token can stay valid for up to an hour) must not change anything about notifications:
+-- the session row named by the token must still exist and belong to the caller
+create function private.session_is_live() returns boolean
+language sql volatile security definer set search_path = ''
+as $$ select (select auth.uid()) is not null
+          and exists (select 1 from auth.sessions s where s.id::text = (select auth.jwt() ->> 'session_id') and s.user_id = (select auth.uid())
+                         and (s.not_after is null or s.not_after > pg_catalog.clock_timestamp())) $$;
+
 create function private.set_quiet_hours_core(p_uid uuid, p_start time, p_end time) returns void
 language plpgsql security definer set search_path = '' set lock_timeout = '5s' set statement_timeout = '8s'
 as $$
@@ -54,8 +62,12 @@ begin
   if not found then raise exception 'not_found' using errcode = 'P0002'; end if;
 end $$;
 create function private.api_set_quiet_hours(p_start time, p_end time) returns void
-language sql security definer set search_path = ''
-as $$ select private.set_quiet_hours_core((select auth.uid()), p_start, p_end) $$;
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not private.session_is_live() then raise exception 'not_authorized' using errcode = '42501'; end if;
+  perform private.set_quiet_hours_core((select auth.uid()), p_start, p_end);
+end $$;
 create function public.set_quiet_hours(p_start time, p_end time) returns void
 language sql volatile security invoker set search_path = ''
 as $$ select private.api_set_quiet_hours(p_start, p_end) $$;
@@ -89,18 +101,51 @@ as $$ select exists (select 1 from public.push_tokens t join auth.sessions s on 
 -- matters where the operating system grants permission by itself (Android 12 and older) or already granted it to a previous account on the device.
 -- A token may still be registered without it (so a device that changes hands moves away from the previous account), but it is never delivered to.
 alter table public.notification_prefs add column push_opt_in_at timestamptz;
-grant update (push_opt_in_at) on table public.notification_prefs to authenticated;
--- the consent time is the SERVER's: whatever a client sends, a new non-null value becomes the transaction time
-create function private.notification_prefs_stamp_opt_in() returns trigger
-language plpgsql set search_path = ''
+-- Every notification preference is written ONLY through the session-checked RPCs below: no client holds an UPDATE privilege on this table any more
+-- (the two toggle columns granted in migration 1 are revoked here), so a revoked or signed-out session can change nothing.
+revoke update (capture_reminders_enabled, highlight_ready_enabled) on table public.notification_prefs from authenticated;
+create function private.set_push_opt_in_core(p_uid uuid, p_on boolean, p_as_of timestamptz) returns void
+language plpgsql security definer set search_path = '' set lock_timeout = '5s' set statement_timeout = '8s'
 as $$
 begin
-  if new.push_opt_in_at is not null and new.push_opt_in_at is distinct from old.push_opt_in_at then new.push_opt_in_at := pg_catalog.clock_timestamp(); end if;
-  return new;
+  if p_uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  if p_on is null then raise exception 'invalid_request' using errcode = '22023'; end if;
+  perform private.lock_active_user(p_uid);                                               -- refuses an account being deleted
+  update public.notification_prefs n set push_opt_in_at = case when p_on then coalesce(n.push_opt_in_at, p_as_of, pg_catalog.clock_timestamp()) else null end where n.user_id = p_uid;
+  if not found then raise exception 'not_found' using errcode = 'P0002'; end if;
 end $$;
-revoke all on function private.notification_prefs_stamp_opt_in() from public, anon, authenticated, service_role;
-create trigger notification_prefs_stamp_opt_in before update of push_opt_in_at on public.notification_prefs
-  for each row execute function private.notification_prefs_stamp_opt_in();
+create function private.api_set_push_opt_in(p_on boolean) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not private.session_is_live() then raise exception 'not_authorized' using errcode = '42501'; end if;
+  perform private.set_push_opt_in_core((select auth.uid()), p_on, null);                  -- the consent time is the SERVER's
+end $$;
+create function public.set_push_opt_in(p_on boolean) returns void
+language sql volatile security invoker set search_path = ''
+as $$ select private.api_set_push_opt_in(p_on) $$;
+
+-- null leaves a toggle unchanged
+create function private.set_notification_toggles_core(p_uid uuid, p_capture boolean, p_highlight boolean) returns void
+language plpgsql security definer set search_path = '' set lock_timeout = '5s' set statement_timeout = '8s'
+as $$
+begin
+  if p_uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  perform private.lock_active_user(p_uid);
+  update public.notification_prefs n set capture_reminders_enabled = coalesce(p_capture, n.capture_reminders_enabled), highlight_ready_enabled = coalesce(p_highlight, n.highlight_ready_enabled)
+   where n.user_id = p_uid;
+  if not found then raise exception 'not_found' using errcode = 'P0002'; end if;
+end $$;
+create function private.api_set_notification_toggles(p_capture boolean, p_highlight boolean) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not private.session_is_live() then raise exception 'not_authorized' using errcode = '42501'; end if;
+  perform private.set_notification_toggles_core((select auth.uid()), p_capture, p_highlight);
+end $$;
+create function public.set_notification_toggles(p_capture boolean, p_highlight boolean) returns void
+language sql volatile security invoker set search_path = ''
+as $$ select private.api_set_notification_toggles(p_capture, p_highlight) $$;
 
 -- ===== push tokens =====================================================================================================================
 create table public.push_token_rate (
@@ -147,9 +192,7 @@ language plpgsql security definer set search_path = ''
 as $$
 begin
   -- a signed-out session's still-valid access token must not be able to take a device token back: the session row must still exist
-  if (select auth.uid()) is null or not exists (select 1 from auth.sessions s where s.id::text = (select auth.jwt() ->> 'session_id') and s.user_id = (select auth.uid()) and (s.not_after is null or s.not_after > pg_catalog.clock_timestamp())) then
-    raise exception 'not_authorized' using errcode = '42501';
-  end if;
+  if not private.session_is_live() then raise exception 'not_authorized' using errcode = '42501'; end if;
   perform private.register_push_token_core((select auth.uid()), null, p_token, p_platform, ((select auth.jwt() ->> 'session_id'))::uuid);
 end $$;
 create function public.register_push_token(p_token text, p_platform text) returns void
@@ -239,6 +282,7 @@ begin
   delete from public.notification_daily_counts c where c.local_date < (p_as_of - interval '3 days')::date;
   get diagnostics v_m = row_count; v_n := v_n + v_m;
   delete from public.push_tokens t where t.updated_at < p_as_of - interval '90 days';   -- a device that never came back
+  get diagnostics v_m = row_count; v_n := v_n + v_m;
   delete from public.push_tokens t where not exists (select 1 from auth.sessions s where s.id = t.session_id and s.user_id = t.user_id);   -- session ended (sign-out, revocation, account switch) or never recorded
   get diagnostics v_m = row_count; v_n := v_n + v_m;
   return v_n;
@@ -247,6 +291,8 @@ end $$;
 -- ===== grants (re-applied after every create: the default-deny event trigger resets them) ==========================================
 revoke all on function
   private.in_quiet_hours(time, time, text, timestamptz),
+  private.session_is_live(), private.set_push_opt_in_core(uuid, boolean, timestamptz), private.api_set_push_opt_in(boolean), public.set_push_opt_in(boolean),
+  private.set_notification_toggles_core(uuid, boolean, boolean), private.api_set_notification_toggles(boolean, boolean), public.set_notification_toggles(boolean, boolean),
   private.set_quiet_hours_core(uuid, time, time), private.api_set_quiet_hours(time, time), public.set_quiet_hours(time, time),
   private.notification_tag(uuid), private.api_get_notification_tag(), public.get_notification_tag(),
   private.register_push_token_core(uuid, timestamptz, text, text, uuid), private.api_register_push_token(text, text), public.register_push_token(text, text),
@@ -254,6 +300,8 @@ revoke all on function
   private.profiles_drop_push_tokens(), private.cleanup_job_history(timestamptz), private.has_live_push_token(uuid, timestamptz)
   from public, anon, authenticated, service_role;
 grant execute on function
+  private.api_set_push_opt_in(boolean), public.set_push_opt_in(boolean),
+  private.api_set_notification_toggles(boolean, boolean), public.set_notification_toggles(boolean, boolean),
   private.api_set_quiet_hours(time, time), public.set_quiet_hours(time, time),
   private.api_get_notification_tag(), public.get_notification_tag(),
   private.api_register_push_token(text, text), public.register_push_token(text, text),

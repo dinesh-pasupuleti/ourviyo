@@ -74,6 +74,10 @@ insert into zz_allowed_execute values ('private.api_get_highlight_status()'::reg
 insert into zz_allowed_execute values ('private.is_author_active(uuid)'::regprocedure, 'authenticated');
 
 -- Migration 26 (notification_foundation, Phase 6): token registration, quiet hours, account tag
+insert into zz_allowed_execute values ('public.set_push_opt_in(boolean)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_push_opt_in(boolean)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.set_notification_toggles(boolean,boolean)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_notification_toggles(boolean,boolean)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.set_quiet_hours(time,time)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_set_quiet_hours(time,time)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_notification_tag()'::regprocedure, 'authenticated');
