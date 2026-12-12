@@ -70,6 +70,23 @@ export function chapterProgress(tl: Timeline, ms: number): number[] {
   return tl.chapters.map((c) => (ms <= c.startMs ? 0 : ms >= c.endMs ? 1 : (ms - c.startMs) / Math.max(1, c.endMs - c.startMs)));
 }
 
+/** Offset into a step at which it is fully visible and at rest (manual stepping, paused, first frame in manual mode). */
+export function restOffset(step: Step): number {
+  return Math.min(900, step.ms - 1);
+}
+
+/**
+ * Where "previous" goes. When the clock is parked at rest on a step (manual stepping or paused) the elapsed time is always past the
+ * grace period, so the previous step is chosen from the step INDEX; while playing it is chosen from the clock (restart the current
+ * step when more than a moment has played, else go back one).
+ */
+export function previousTarget(tl: Timeline, index: number, resting: boolean, elapsedMs: number, ended: boolean): number {
+  if (tl.steps.length === 0) return 0;
+  if (ended) return tl.steps[tl.steps.length - 1].startMs;
+  if (resting) return tl.steps[Math.max(0, index - 1)].startMs;
+  return previousStart(tl, elapsedMs);
+}
+
 /** Screen-reader summary of a step ("Morning: photos by Asha and Ben"). */
 export function stepSummary(step: Step, nameOf: (postId: string) => string, chapterLabel: (c: ChapterKey) => string): string {
   if (step.kind === 'title') return chapterLabel(step.chapter);

@@ -16,12 +16,12 @@ import { usePhotos } from '../../photos/provider';
 import { SceneView, type ImageSource } from '../components/scene-view';
 import { CHAPTER_LABEL, PrivacyCover, ProgressSegments, StoryText, TitleCard } from '../components/story-parts';
 import { namesLine, storyDateLabel } from '../format.ts';
-import { usePrivacyCovered, useScreenReader, useStory } from '../hooks.ts';
+import { useManualMode, usePrivacyCovered, useStory } from '../hooks.ts';
 import { pickTemplate } from '../layouts.ts';
 import type { StoryPost, StoryView } from '../manifest.ts';
 import { entryTransition, sceneMoves, type Transition } from '../motion.ts';
-import { planPreload } from '../preload.ts';
-import { buildTimeline, nextStart, previousStart, resumeIndex, stepSummary, type Step, type Timeline } from '../timeline.ts';
+import { planPreload, signingNeeded } from '../preload.ts';
+import { buildTimeline, nextStart, previousStart, previousTarget, restOffset, resumeIndex, stepSummary, type Step, type Timeline } from '../timeline.ts';
 
 const KEEP_AWAKE_TAG = 'ourviyo-story';
 const BOX_ASPECT = 0.5;
@@ -31,7 +31,8 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
   const router = useRouter();
   const { state, reload } = useStory(storyId);
   const covered = usePrivacyCovered();
-  const screenReader = useScreenReader();       // null until the platform answered: the player waits, so manual mode is right from the first frame
+  const reducedSync = useReanimatedReducedMotion();
+  const manualMode = useManualMode(reducedSync);   // null until the platform answered: the player waits, so manual mode is right from the first frame
   const [resumePost, setResumePost] = useState<string | null>(null);   // the photo on screen, to resume after a revision
 
   const toCollage = useCallback(() => router.replace({ pathname: '/story/[storyId]/collage', params: { storyId } }), [router, storyId]);
@@ -42,15 +43,15 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
 
   return (
     <View style={styles.fill}>
-      {state.status === 'ready' && state.story.manifest && screenReader !== null ? (
-        <Player key={state.story.manifest.contentHash} story={state.story} screenReader={screenReader} resumePost={resumePost} onShow={setResumePost} covered={covered} onBrowse={toCollage} onClose={() => router.back()} onRetry={() => void reload()} />
+      {state.status === 'ready' && state.story.manifest && manualMode !== null ? (
+        <Player key={state.story.manifest.contentHash} story={state.story} manual={manualMode} resumePost={resumePost} onShow={setResumePost} covered={covered} onBrowse={toCollage} onClose={() => router.back()} onRetry={() => void reload()} />
       ) : (
         <SafeAreaView style={[styles.fill, styles.center]}>
           <LogoMark size={48} scheme="dark" />
           <StoryText type="caption" secondary>
             {state.status === 'not_available' ? 'This highlight is not available.' : state.status === 'error' ? state.failure.message : 'Loading highlight'}
           </StoryText>
-          {state.status === 'not_available' || state.status === 'error' ? (
+          {state.status !== 'ready' || manualMode === null || !state.story.manifest ? (
             <View style={styles.endButtons}>
               {state.status === 'error' ? <Button label="Try again" onPress={() => void reload()} /> : null}
               <Button label="Close" variant="ghost" onPress={() => router.back()} />
@@ -63,15 +64,13 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
   );
 }
 
-type PlayerProps = { story: StoryView; screenReader: boolean; resumePost: string | null; onShow: (postId: string | null) => void; covered: boolean; onBrowse: () => void; onClose: () => void; onRetry: () => void };
+type PlayerProps = { story: StoryView; manual: boolean; resumePost: string | null; onShow: (postId: string | null) => void; covered: boolean; onBrowse: () => void; onClose: () => void; onRetry: () => void };
 
-function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, onClose, onRetry }: PlayerProps) {
+function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose, onRetry }: PlayerProps) {
   const manifest = story.manifest!;
   const reducedNow = useReanimatedReducedMotion();   // synchronous
   const reducedLive = useReducedMotion();             // follows live changes
-  const reducedMotion = reducedNow || reducedLive;
-  const [manual] = useState(() => reducedMotion || screenReader);          // decided at open (P5-D6); Play still available
-  const reduced = reducedMotion || manual;
+  const reduced = reducedNow || reducedLive || manual;   // `manual` was decided before the first frame (P5-D6); Play still available
   const tl: Timeline = useMemo(() => buildTimeline(manifest), [manifest]);
   const posts = useMemo(() => new Map<string, StoryPost>(story.posts.map((p) => [p.id, p])), [story.posts]);
   const names = useMemo(() => new Map(story.contributors.map((c) => [c.userId, c.displayName])), [story.contributors]);
@@ -114,8 +113,9 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
     void urls.ensure(allIds, 'thumb');
   }, [urls, allIds]);
   useEffect(() => {
-    void urls.ensure(preload.sign, 'display');
-  }, [urls, preload.sign]);
+    const need = signingNeeded(preload, (id) => urls.get(id, 'display') !== null);
+    if (need.length > 0) void urls.ensure(need, 'display');
+  }, [urls, preload, urlVersion]);
   // signed URLs live 300 s: refresh what is about to expire (the cache fetches only stale or missing ones), through the server's current authorization
   const signRef = useRef<string[]>([]);
   useEffect(() => {
@@ -126,7 +126,7 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
     const t = setInterval(() => {
       void urls.ensure(allIds, 'thumb');
       void urls.ensure(signRef.current, 'display');
-    }, 30_000);
+    }, 15_000);
     return () => clearInterval(t);
   }, [urls, allIds]);
   useEffect(() => {
@@ -152,7 +152,8 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
   const onImageError = useCallback((id: string) => setFailed((s) => new Set(s).add(id)), []);
 
   // ----- the ONE clock -----
-  const elapsed = useSharedValue(tl.steps[index]?.startMs ?? 0);
+  // in manual mode the first step is shown at rest (entry already complete), never as a blank first frame
+  const elapsed = useSharedValue((tl.steps[index]?.startMs ?? 0) + (manual && tl.steps[index] ? restOffset(tl.steps[index]) : 0));
   const [playing, setPlaying] = useState(!manual);
   const [held, setHeld] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -228,7 +229,7 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
     }
     setEnded(false);
     const i = starts.findIndex((s, k) => s <= target && (k + 1 >= starts.length || starts[k + 1] > target));
-    const at = manual || !playing ? target + Math.min(900, (tl.steps[i]?.ms ?? 1000) - 1) : target;
+    const at = manual || !playing ? target + (tl.steps[i] ? restOffset(tl.steps[i]) : 0) : target;
     elapsed.set(at);
     pendingFrom.current = at;
     setIndex(Math.max(0, i));
@@ -271,7 +272,7 @@ function Player({ story, screenReader, resumePost, onShow, covered, onBrowse, on
     return t;
   };
   const next = () => seek(skipTitles(nextStart(tl, elapsed.get()), 1));
-  const previous = () => seek(skipTitles(previousStart(tl, ended ? total : elapsed.get()), -1));
+  const previous = () => seek(skipTitles(previousTarget(tl, index, manual || !playing, elapsed.get(), ended), -1));
   const replay = () => {
     seek(0, false);
     setPlaying(!manual);

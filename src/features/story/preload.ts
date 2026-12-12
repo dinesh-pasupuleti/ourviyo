@@ -39,6 +39,19 @@ export function planPreload(tl: Timeline, stepIndex: number): PreloadPlan {
   return { sign, load, release };
 }
 
+export const SIGN_AHEAD_LOW_WATER = 25;
+
+/**
+ * Which display ids to sign NOW. Signing one call per scene step wastes the 60-calls-per-minute allowance, so the next batch of up
+ * to 50 is requested only when something about to load has no fresh URL, or fewer than SIGN_AHEAD_LOW_WATER of the upcoming ids
+ * are fresh. Otherwise nothing (the 15 s refresh timer renews expiring URLs).
+ */
+export function signingNeeded(plan: PreloadPlan, isFresh: (id: string) => boolean): string[] {
+  if (plan.load.some((id) => !isFresh(id))) return plan.sign;
+  const fresh = plan.sign.filter(isFresh).length;
+  return plan.sign.length - fresh > 0 && fresh < SIGN_AHEAD_LOW_WATER ? plan.sign : [];
+}
+
 /** Splits ids into signing batches of at most SIGN_BATCH (the backend refuses more than 50 per call). */
 export function batches<T>(ids: readonly T[], size = SIGN_BATCH): T[][] {
   const out: T[][] = [];

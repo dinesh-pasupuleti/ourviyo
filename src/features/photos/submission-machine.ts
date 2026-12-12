@@ -54,6 +54,8 @@ export type CircleSubmission = {
   rebegun?: boolean;
   /** Automatic resumes after a checked-and-still-pending request; bounded so an endless 5xx can never loop (review M1). Reset by a user retry. */
   resumes?: number;
+  /** Automatic restarts under a NEW request id after a dead (expired) one; bounded (review A5). Reset by a user retry. */
+  fresh?: number;
   circleId: string;
   circleName: string;
   canReplace: boolean;
@@ -105,6 +107,7 @@ export type Step = { state: SubmissionState; effects: Effect[] };
 
 export const MAX_RECONCILE_ATTEMPTS = 3;
 export const MAX_RESUMES = 3;
+export const MAX_FRESH = 2;
 
 export function createSubmission(destinations: readonly Destination[], caption: string | null): SubmissionState {
   const circles: Record<string, CircleSubmission> = {};
@@ -249,6 +252,8 @@ export function reduce(s: SubmissionState, e: Event): Step {
       const r = e.result;
       if (!r.ok) {
         if (r.kind === 'ambiguous') return reconcileStep(s, c, 'commit', 0);
+        // a resumed commit can find the first one already landed: check before saying anything (review A5)
+        if (r.kind === 'server' && r.code === 'not_pending' && (c.resumes ?? 0) > 0) return reconcileStep(s, c, 'commit', 0);
         return failed(s, c, makeFailure(r.code, 'commit', c));
       }
       if (r.status !== 'ready') return failed(s, c, local('server', FAILURE_TEXT.bad_response, 'reconcile'));
@@ -288,13 +293,14 @@ export function reduce(s: SubmissionState, e: Event): Step {
         return failed(s, c, local('network', FAILURE_TEXT.network, 'begin'));
       }
       // expired (or the committed post no longer exists): the old request is dead, only now a fresh attempt with a NEW id
-      return startFresh(s, c, e.freshRequestId);
+      if ((c.fresh ?? 0) >= MAX_FRESH) return failed(s, c, local('unknown_outcome', FAILURE_TEXT.unknown_outcome, 'reconcile'));
+      return startFresh(s, { ...c, fresh: (c.fresh ?? 0) + 1 }, e.freshRequestId);
     }
 
     case 'retry': {
       const f = c.failure;
       if (c.phase !== 'failed' || !f || !f.retryable) return unchanged(s);
-      if (f.restart) return startFresh(s, c, e.freshRequestId);
+      if (f.restart) return startFresh(s, { ...c, fresh: 0 }, e.freshRequestId);
       const r0: CircleSubmission = { ...c, resumes: 0, rebegun: false };   // a user retry starts a fresh, bounded series (reviews M1, L8)
       if (f.resume === 'begin') return withCircle(s, { ...r0, phase: 'begun', failure: null }, [beginEffect(r0)]);
       if (f.resume === 'reconcile') return reconcileStep(s, r0, r0.post ? 'commit' : 'begin', 0);

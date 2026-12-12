@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { compareRevisions, parseHighlightRows, parseLayout, parseManifest, parseMemoryRows, parseMonthRows, parseStory, type StoryPost } from '../src/features/story/manifest.ts';
-import { batches, planPreload, signingCallsBound } from '../src/features/story/preload.ts';
-import { buildTimeline, chapterProgress, nextStart, previousStart, resumeIndex, stepIndexAt, stepSummary } from '../src/features/story/timeline.ts';
+import { batches, planPreload, signingCallsBound, signingNeeded } from '../src/features/story/preload.ts';
+import { buildTimeline, chapterProgress, nextStart, previousStart, previousTarget, restOffset, resumeIndex, stepIndexAt, stepSummary } from '../src/features/story/timeline.ts';
+import { decideManual } from '../src/features/story/manual-mode.ts';
+import { sceneOpacity } from '../src/features/story/motion.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const STORY = id(9000);
@@ -218,4 +220,61 @@ test('a deletion that also marks the story stale is classified as removed photos
 test('repeated post rows are dropped (review L10)', () => {
   const s = parseStory(storyJson({ posts: [post(1), post(1), post(2), post(3, 'morning', 3, 1440, 1080), post(4, 'evening'), post(5, 'evening')] }));
   assert.equal(s?.posts.length, 5);
+});
+
+test('manual mode: waits for the platform, any yes decides at once, silence falls back to manual (review A1)', () => {
+  const base = { screenReader: null, reduceMotion: null, reducedSync: false, timedOut: false };
+  assert.equal(decideManual(base), null, 'wait: never autoplay before the answers');
+  assert.equal(decideManual({ ...base, screenReader: true }), true);
+  assert.equal(decideManual({ ...base, reduceMotion: true }), true);
+  assert.equal(decideManual({ ...base, reducedSync: true }), true);
+  assert.equal(decideManual({ ...base, screenReader: false }), null, 'one answer is not enough');
+  assert.equal(decideManual({ ...base, screenReader: false, reduceMotion: false }), false);
+  assert.equal(decideManual({ ...base, timedOut: true }), true, 'no answer in time: the safe choice');
+  assert.equal(decideManual({ ...base, screenReader: false, timedOut: true }), true);
+});
+
+test('manual and paused stepping: previous goes back one step; the first manual frame is visible (review A4)', () => {
+  const m = parseStory(storyJson())?.manifest;
+  assert.ok(m);
+  const tl = buildTimeline(m);
+  // parked at rest on step 2 (elapsed is past the grace period)
+  const atRest = tl.steps[2].startMs + restOffset(tl.steps[2]);
+  assert.equal(previousStart(tl, atRest), tl.steps[2].startMs, 'the clock-based rule alone would only restart the step (the defect)');
+  assert.equal(previousTarget(tl, 2, true, atRest, false), tl.steps[1].startMs, 'resting: one step back');
+  assert.equal(previousTarget(tl, 0, true, 0, false), tl.steps[0].startMs, 'at the first step: stay');
+  assert.equal(previousTarget(tl, 2, false, tl.steps[2].startMs + 3000, false), tl.steps[2].startMs, 'playing, well into a step: restart it');
+  assert.equal(previousTarget(tl, 2, false, tl.steps[2].startMs + 100, false), tl.steps[1].startMs, 'playing, just started: go back one');
+  assert.equal(previousTarget(tl, 4, false, tl.totalMs, true), tl.steps[4].startMs, 'from the end card: the last step');
+  for (const step of tl.steps) {
+    const at = restOffset(step);
+    assert.ok(at >= 0 && at < step.ms);
+    if (step.kind === 'scene') assert.equal(sceneOpacity(at, step.ms, 'cut', false, true), 1, 'a scene shown at rest is fully visible in manual mode');
+  }
+});
+
+test('a story with an unchanged "updating" state is not a new change (no repeated cache clearing; review A3)', () => {
+  const u1 = parseStory(storyJson({ updating: true, manifest: null }));
+  const u2 = parseStory(storyJson({ updating: true, manifest: null }));
+  assert.ok(u1 && u2);
+  assert.equal(compareRevisions(u1, u2), 'same');
+});
+
+test('signing is requested in a few batches, not once per scene step (review A2)', () => {
+  const chapters = [{ key: 'morning', title_ms: 1500, scenes: Array.from({ length: 20 }, (_, i) => ({ layout: 'g6l0', variant: i % 4, ms: 4000, posts: Array.from({ length: 6 }, (__, j) => id(i * 6 + j + 1)) })) }];
+  const posts = Array.from({ length: 120 }, (_, i) => post(i + 1, 'morning', i));
+  const m = parseStory(storyJson({ posts }, manifest({ photo_count: 120, duration_ms: 81500, chapters, collage: { order: posts.map((p) => p.id) } })))?.manifest;
+  assert.ok(m);
+  const tl = buildTimeline(m);
+  const fresh = new Set<string>();
+  let calls = 0;
+  for (let i = 0; i < tl.steps.length; i++) {                       // play through every step, one after the other
+    const need = signingNeeded(planPreload(tl, i), (id) => fresh.has(id));
+    if (need.length) {
+      calls += Math.ceil(need.filter((id) => !fresh.has(id)).length / 50);
+      need.forEach((id) => fresh.add(id));
+    }
+    assert.ok(planPreload(tl, i).load.every((id) => fresh.has(id)), `step ${i}: everything about to load is signed`);
+  }
+  assert.ok(calls <= 4, `a full 120-photo playback needed ${calls} display signing calls`);
 });

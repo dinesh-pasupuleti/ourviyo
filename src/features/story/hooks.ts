@@ -5,6 +5,7 @@ import { AccessibilityInfo, AppState } from 'react-native';
 
 import type { AuthFailure } from '../auth/errors.ts';
 import { usePhotos } from '../photos/provider';
+import { decideManual, MANUAL_WAIT_MS } from './manual-mode.ts';
 import { getHighlightStatus, getStory, listMemories, listMemoryMonths, type MemoriesCursor } from './api.ts';
 import { compareRevisions, type HighlightStatus, type MemoryRow, type MonthRow, type RevisionChange, type StoryView } from './manifest.ts';
 
@@ -133,7 +134,7 @@ export function useMemories(circleId: string | null) {
 
 export { useAppCovered as usePrivacyCovered } from '@/hooks/use-app-covered';
 
-/** Whether a screen reader is on (the player then starts paused in manual mode). `null` until the platform has answered: the player waits (review H1). */
+/** Whether a screen reader is on. `null` until the platform has answered. */
 export function useScreenReader(): boolean | null {
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
@@ -146,4 +147,26 @@ export function useScreenReader(): boolean | null {
     };
   }, []);
   return on;
+}
+
+/**
+ * Manual mode for the player (P5-D6): `null` until the screen-reader and reduce-motion answers are known (the player waits, so it can
+ * never autoplay for these users), `true` after a short timeout if an answer never arrives (the safe choice).
+ */
+export function useManualMode(reducedSync: boolean): boolean | null {
+  const screenReader = useScreenReader();
+  const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((v) => alive && setReduceMotion(v)).catch(() => alive && setReduceMotion(false));
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (v) => setReduceMotion(v));
+    const t = setTimeout(() => setTimedOut(true), MANUAL_WAIT_MS);
+    return () => {
+      alive = false;
+      sub.remove();
+      clearTimeout(t);
+    };
+  }, []);
+  return decideManual({ screenReader, reduceMotion, reducedSync, timedOut });
 }

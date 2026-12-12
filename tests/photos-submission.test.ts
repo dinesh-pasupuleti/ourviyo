@@ -499,3 +499,24 @@ test('after an ambiguous commit a refused status check is never reported as "not
   assert.equal(summarize(state).outcome, 'partial');
   assert.doesNotMatch(summarize(state).text, /Nothing was shared/);
 });
+
+test('fresh-id restarts after dead requests are bounded (review A5)', () => {
+  let begins = 0;
+  const { state } = run(createSubmission([dest('a')], null), send('a'), {
+    begin: () => { begins++; return { ok: true, post: post('a') }; },
+    commit: () => ({ ok: false, kind: 'ambiguous' }),
+    reconcile: () => ({ ok: true, row: { postId: 'post-a', status: 'expired', expiresAtMs: 1 } }),
+  });
+  assert.equal(state.circles.a.phase, 'failed');
+  assert.equal(state.circles.a.failure?.kind, 'unknown_outcome');
+  assert.ok(begins <= 3, `begins ${begins}`);
+});
+
+test('a resumed commit that finds the first one landed ends as sent, never "no longer waiting" (review A5)', () => {
+  let commits = 0, checks = 0;
+  const { state } = run(createSubmission([dest('a')], null), send('a'), {
+    commit: () => (++commits === 1 ? { ok: false, kind: 'ambiguous' } : { ok: false, kind: 'server', code: 'not_pending' }),
+    reconcile: () => (++checks === 1 ? { ok: true, row: { postId: 'post-a', status: 'pending', expiresAtMs: null, sectionEndsAtMs: null } } : { ok: true, row: { postId: 'post-a', status: 'ready', expiresAtMs: null } }),
+  });
+  assert.equal(state.circles.a.phase, 'done');
+});

@@ -232,7 +232,7 @@ export function compareRevisions(before: StoryView, after: StoryView): RevisionC
   // removed photos first: a deletion marks the story stale in the same transaction, so "updating" would otherwise hide it (review M3)
   const now = new Set(after.posts.map((p) => p.id));
   if (before.posts.some((p) => !now.has(p.id))) return 'photos_removed';
-  if (after.updating || after.manifest === null) return 'updating';
+  if (after.updating || after.manifest === null) return before.updating && after.updating ? 'same' : 'updating';   // still updating: nothing new to react to (review A3)
   if (before.manifest && after.manifest && before.manifest.contentHash === after.manifest.contentHash) return 'same';
   return before.revision === after.revision ? 'same' : 'regenerated';
 }
