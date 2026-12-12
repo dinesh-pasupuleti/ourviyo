@@ -66,7 +66,30 @@ const LOSSY = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAA
 const LOSSLESS = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 
 const serviceKey = await promptHidden('Privileged key (hidden, not stored): ');
+if (!serviceKey) { console.log('preflight: no key was entered. Nothing was created.'); process.exit(2); }
 const admin = newClient(serviceKey);
+
+// PREFLIGHT before anything is created: tells a wrong key from missing table privileges, printing only statuses and classes (never a key, URL or id).
+//   * key shape and project: a legacy key is a JWT whose role must be service_role and whose project claim must be this project;
+//   * Auth admin API (create users, magic links) and Storage API (upload, sign, list, delete) must accept the key;
+//   * the service_role DATABASE role is EXPECTED to be refused on public tables (an intentional restriction this suite never relies on).
+async function preflight() {
+  const say = (s) => console.log(`preflight: ${s}`);
+  if (!serviceKey) { say('no key was entered. Nothing was created.'); process.exit(2); }
+  let role = null, projectOk = null;
+  try { const p = JSON.parse(Buffer.from(serviceKey.split('.')[1], 'base64url').toString('utf8')); role = typeof p.role === 'string' ? p.role : null; projectOk = typeof p.ref === 'string' ? p.ref === ref : null; } catch { /* a non-JWT (new-format) key: judged by the API answers below */ }
+  if (role !== null && role !== 'service_role') { say(`INCORRECT CREDENTIALS: the key is for the role "${clean(role)}", not service_role. Nothing was created.`); process.exit(2); }
+  if (projectOk === false) { say('INCORRECT CREDENTIALS: the key belongs to a different project than the linked one. Nothing was created.'); process.exit(2); }
+  const auth = await http('GET', '/auth/v1/admin/users?page=1&per_page=1', { key: serviceKey, token: serviceKey });
+  const stor = await http('GET', '/storage/v1/bucket', { key: serviceKey, token: serviceKey });
+  if ([401, 403].includes(auth.status) || stor.status === 401) { say(`INCORRECT CREDENTIALS: the Auth admin API answered ${auth.status} and the Storage API ${stor.status}: the key was rejected (wrong key, expired, or revoked). Nothing was created.`); process.exit(2); }
+  if (auth.status !== 200) { say(`the Auth admin API answered ${auth.status} (not a credentials answer): service problem, retry later. Nothing was created.`); process.exit(2); }
+  if (stor.status !== 200) { say(`INSUFFICIENT PRIVILEGE: the Auth admin API accepted the key but the Storage API answered ${stor.status}. Nothing was created.`); process.exit(2); }
+  const tbl = await http('GET', '/rest/v1/profiles?select=id&limit=1', { key: serviceKey, token: serviceKey });
+  const tblClass = tbl.status === 200 ? 'readable (unexpected: the intentional restriction seems changed)' : tbl.status === 401 || tbl.status === 403 ? 'refused, as intended (service_role has no table privileges; this suite does not need any)' : `status ${tbl.status}`;
+  say(`credentials OK: Auth admin API ${auth.status}, Storage API ${stor.status}; the key ${role === 'service_role' ? 'is a service_role JWT for this project' : 'is not a JWT (new-format key), accepted by both APIs'}; database tables with that key: ${tblClass}.`);
+}
+await preflight();
 const stamp = randomBytes(3).toString('hex');
 const touched = new Set();      // every object path this run uploaded
 const circles = new Set();
@@ -100,12 +123,17 @@ function sql(text, { write = true } = {}) {
 }
 
 const mk = (n) => ({ n, email: `zz-int-${n}-${stamp}@example.invalid`, client: newClient(ANON), id: '', token: '' });
+// The service_role database role INTENTIONALLY holds no privilege on public.profiles (docs/ROADMAP.md Phase 1C: it has privileges on only the four
+// worker tables), so this suite never touches a table with the privileged key. Exactly like run.mjs: the sign-up trigger creates the profile from
+// user_metadata, and each user then onboards HIMSELF through the authenticated complete_onboarding RPC (create_circle refuses a user who has not).
 async function createUser(u) {
-  const c = await admin.auth.admin.createUser({ email: u.email, email_confirm: true });
+  const c = await admin.auth.admin.createUser({ email: u.email, email_confirm: true, user_metadata: { timezone: 'UTC' } });
   if (c.error || !c.data?.user) throw new Error(`createUser failed: ${clean(err(c))}`);
   u.id = c.data.user.id;
-  const app = await admin.from('profiles').update({ display_name: `Zz ${u.n}`, onboarded_at: new Date().toISOString(), age_confirmed_at: new Date().toISOString() }).eq('id', u.id);
-  if (app.error) throw new Error(`profile setup failed: ${clean(err(app))}`);
+}
+async function onboard(u) {
+  const r = await u.client.rpc('complete_onboarding', { p_display_name: `Zz ${u.n}`, p_time_zone: 'UTC', p_age_confirmed: true });
+  if (r.error) throw new Error(`onboarding failed: ${clean(err(r))}`);
 }
 async function signIn(u) {
   const link = await admin.auth.admin.generateLink({ type: 'magiclink', email: u.email });
@@ -177,7 +205,7 @@ try {
   console.log('\n=== fixture ===');
   const pre = sql("select count(*) as n from auth.users where email like 'zz-int-%@example.invalid'", { write: false })[0];
   if (!pre || pre.n !== 0) throw new Error(`refusing to start: ${pre ? pre.n : '?'} synthetic users already exist (run the guarded cleanup first)`);
-  for (const u of [A, B, C, D, E]) { await createUser(u); await signIn(u); }
+  for (const u of [A, B, C, D, E]) { await createUser(u); await signIn(u); await onboard(u); }
   const created = await A.client.rpc('create_circle', { p_name: `zz story ${stamp}` });
   if (created.error || typeof created.data !== 'string') throw new Error(`create_circle failed: ${clean(err(created))}`);
   const circle = created.data; circles.add(circle); uuidOk(circle);

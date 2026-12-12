@@ -63,6 +63,7 @@
 - Battery and heat during a long session with the Today screen open (boundary timers) and, in Phase 5, repeated story playback.
 
 ## 3. Non-testing release gates (tracked here so nothing is lost; owned by Phase 7 unless stated)
+**MANDATORY pre-beta task (owner, 2026-12-12): migrate from the legacy API keys to the publishable and secret API keys.** The Supabase dashboard states the legacy `anon` and `service_role` keys will be retired in early 2027. Not done now. When done: the app's `EXPO_PUBLIC_*` variable and `.env.example` naming, the Edge Functions' key usage (`sign-images`, `cleanup-storage`), every owner-run script that prompts for the privileged key (`story-e2e.mjs`, `photos-e2e.mjs`, `storage-probe.mjs`, `run.mjs`: their preflights already accept a non-JWT key), the Auth-hook and webhook settings, the build-time check that no secret key reaches `EXPO_PUBLIC_*`, the key-rotation runbook, and a full regression afterwards (all owner-run suites). Plan it for Phase 7 and finish it before any real tester is invited.
 D13 compliance (privacy policy, terms, report and block, retention including `auth.audit_log_entries` and `flow_state`), captcha and abuse limits, build-time check that no secret key is in `EXPO_PUBLIC_*`, the mandatory `pg_net` exposure review, production project, backups (database and a separate Storage export), distribution accounts, and the outstanding independent review items listed in `docs/PHASE4_PLAN.md` section 0.13.
 
 ## 4. How to record results
