@@ -31,6 +31,7 @@
 4. App-switcher preview: record whether a photo is visible (open item; Phase 5 proposes a privacy cover on photo screens).
 5. Sign-out leaves no photo on screen or in the image caches; the photo-library check that the app saves no copy with location data.
 6. Production deep links (join links; later notification links) in a development or release build.
+6b. **Phase 5 caching check**: after playing stories, inspect the app's cache directories in a development build and confirm no photo bytes were written to disk (memory-only caching, P5-D7); confirm the player pauses and covers on app switch; confirm Android's recents thumbnail does not show a photo.
 7. Release build: the Expo developer-menu gear and the dev-only Photo spike screen are absent.
 
 ### Android (no Android device has been used in any phase; nothing is claimed)
