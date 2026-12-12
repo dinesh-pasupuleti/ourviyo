@@ -482,7 +482,9 @@
     // Image URL signing (docs/PHASE4_PLAN.md section 0): the gateway must verify the caller's JWT.
     "sign-images": { "verify_jwt": true },
     // Storage cleanup: authenticated by a single-use nonce checked in the database (no JWT is sent by the scheduler).
-    "cleanup-storage": { "verify_jwt": false }
+    "cleanup-storage": { "verify_jwt": false },
+    // Push dispatcher: authenticated by a single-use nonce checked in the database (no JWT is sent by the scheduler).
+    "send-notifications": { "verify_jwt": false }
   },
 
   "analytics": {

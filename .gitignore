@@ -63,3 +63,8 @@ coverage/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Firebase client config (never committed)
+google-services.json
+GoogleService-Info.plist
+*.service-account.json

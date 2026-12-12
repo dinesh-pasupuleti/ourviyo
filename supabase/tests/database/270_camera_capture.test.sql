@@ -268,7 +268,7 @@ select pg_temp.zw_circle(12, date '2026-06-15', timestamptz '2026-06-15 00:00:00
 select pg_temp.zw_circle(13, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[28]);
 insert into public.push_tokens (token, user_id, platform) select 'zw-token-00000' || g, pg_temp.zw_u(g), 'ios' from generate_series(20, 29) g where g <> 22;
 update public.notification_prefs set capture_reminders_enabled = false where user_id = pg_temp.zw_u(21);
-update public.notification_prefs set quiet_hours_start = '09:00', quiet_hours_end = '11:00' where user_id = pg_temp.zw_u(20);
+-- (until migration 26 user 20 had quiet hours here that the placeholder ignored; quiet hours now suppress and are tested in 300_notification_foundation)
 update public.profiles set deletion_requested_at = now() where id = pg_temp.zw_u(23);
 update public.circle_memberships set left_at = now(), left_reason = 'left' where circle_id = pg_temp.zw_k(10) and user_id = pg_temp.zw_u(24);
 update public.circles set deleted_at = now() where id = pg_temp.zw_k(12);

@@ -73,6 +73,32 @@ insert into zz_allowed_execute values ('public.get_highlight_status()'::regproce
 insert into zz_allowed_execute values ('private.api_get_highlight_status()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.is_author_active(uuid)'::regprocedure, 'authenticated');
 
+-- Migration 26 (notification_foundation, Phase 6): token registration, quiet hours, account tag
+insert into zz_allowed_execute values ('public.set_quiet_hours(time,time)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_quiet_hours(time,time)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_notification_tag()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_notification_tag()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.register_push_token(text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_register_push_token(text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.unregister_push_token(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_unregister_push_token(text)'::regprocedure, 'authenticated');
+
+-- Migration 27 (notification_dispatch, Phase 6): dispatcher entry points, service_role only (Edge Function send-notifications)
+insert into zz_allowed_execute values ('public.notify_claim(text)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_claim(text)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_recheck(uuid[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_recheck(uuid[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_complete(uuid,jsonb,boolean)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_complete(uuid,jsonb,boolean)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_release(uuid)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_release(uuid)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_receipts_due(integer)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_receipts_due(integer)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_settle_receipts(jsonb)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_settle_receipts(jsonb)'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_status()'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_status()'::regprocedure, 'service_role');
+
 -- Migration 17 (cleanup consumer): service-role-only RPCs (public invoker wrappers over private definers)
 insert into zz_allowed_execute values ('public.claim_cleanup(text)'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('public.complete_cleanup(uuid,bigint[])'::regprocedure, 'service_role');

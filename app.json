@@ -58,6 +58,15 @@
           "cameraPermission": "Ourviyo uses the camera so you can take photos to share with your circles.",
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#B4492B",
+          "defaultChannel": "reminders",
+          "enableBackgroundRemoteNotifications": false
+        }
       ]
     ],
     "experiments": {

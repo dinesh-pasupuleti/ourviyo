@@ -129,8 +129,11 @@ def cleanup(saved_cfg, only_created=True):
         (select c.id::text from public.circles c where c.owner_id in (select id from auth.users where email like '{EMAIL_LIKE}'));
       delete from public.circles where owner_id in (select id from auth.users where email like '{EMAIL_LIKE}');
       delete from auth.users where email like '{EMAIL_LIKE}';
+      delete from public.push_deliveries where user_id in (select id from auth.users where email like '{EMAIL_LIKE}');
       update public.app_config set max_circle_members = {saved_cfg['max_circle_members']},
-                                   max_circles_per_user = {saved_cfg['max_circles_per_user']};
+                                   max_circles_per_user = {saved_cfg['max_circles_per_user']},
+                                   notifications_enabled = {saved_cfg.get('notifications_enabled', False)},
+                                   daily_notification_cap = {saved_cfg.get('daily_notification_cap', 10)};
     end $c$;""")
 
 
@@ -1020,6 +1023,129 @@ def s_finalize_after_commit_in_flight():
     return ok, f"commit={commit} finalize={fin[:34]} then={then} manifest_has_photo={post in (m['man'] or '')}"
 
 
+# ----- Phase 6 scenarios (migrations 26 and 27: notification dispatch) ------------------------------------------------------------------
+# Synthetic users get a session and a token; the kill switch is turned on only for the scenario and cleanup() restores it (off, cap 10).
+# Cores are called with an explicit as-of just after the story's reveal instant, so nothing here depends on the clock and the live
+# tick (which sends nothing: the dispatcher function is not triggered while the kill switch is off) never meets these rows.
+def sess(n):
+    return f"00000000-0000-4000-8000-0000000d{n:04x}"
+
+
+def give_tokens(users):
+    for n in users:
+        must(f"insert into auth.sessions (id, user_id) values ('{sess(n)}', '{uid(n)}');")
+        must(f"insert into public.push_tokens (token, user_id, platform, session_id) values ('ExponentPushToken[zzconc{n:06d}abcdefghij]', '{uid(n)}', 'ios', '{sess(n)}');")
+
+
+def notify_story(users):
+    circle, story, posts = finalized_story_with(users)
+    give_tokens(users)
+    must("update public.app_config set notifications_enabled = true;")
+    as_of = must(f"select (max(reveal_at) + interval '1 minute')::text as t from public.story_member_reveals where story_id = '{story}'", readonly=True)[0]["t"]
+    return circle, story, f"'{as_of}'::timestamptz"
+
+
+def s_notify_two_claimers():
+    """Two dispatchers claim at the same instant: every user is claimed exactly once in total (SKIP LOCKED), one budget slot each."""
+    circle, story, as_of = notify_story([1, 2, 3])
+    res = race_raw([f"select count(*)::text from private.notify_claim_work({as_of}, 100)"] * 2)
+    total = sum(int(x) for x in res if x.isdigit())
+    claims = must("select count(*) as n, count(distinct user_id) as u from public.notification_claims", readonly=True)[0]
+    budget = must("select coalesce(sum(n), 0) as n, count(*) as r from public.notification_daily_counts", readonly=True)[0]
+    return total == 3 and claims["n"] == 3 and claims["u"] == 3 and budget["n"] == 3 and budget["r"] == 3, f"claimed per racer={res} claim rows={claims['n']} budget slots={budget['n']}"
+
+
+def s_notify_budget_cap():
+    """Concurrent budget takes never exceed the cap and a reminder can never use the slot reserved for a highlight."""
+    setup_users(1)
+    must("update public.app_config set daily_notification_cap = 3;")
+    take = lambda kind: f"select (private.notification_budget_take('{uid(1)}'::uuid, '2099-03-01 12:00:00+00'::timestamptz, '{kind}') is not null)::text"
+    res = race_raw([take("capture")] * 6)
+    caps = res.count("true")
+    hl = race_raw([take("highlight")] * 3)
+    total = must(f"select coalesce(sum(n), 0) as n from public.notification_daily_counts where user_id = '{uid(1)}'", readonly=True)[0]["n"]
+    return caps == 2 and hl.count("true") == 1 and total == 3, f"reminders granted={caps} (limit 2) highlights granted={hl.count('true')} (1 slot left) total={total} (cap 3)"
+
+
+def s_notify_recheck_once():
+    """Two dispatchers recheck the same claim: the tokens are handed out exactly once (no duplicate send), the claim is dispatching."""
+    circle, story, as_of = notify_story([1])
+    must(f"select count(*) from private.notify_claim_work({as_of}, 100)")
+    cid = must("select claim_id::text as c from public.notification_claims", readonly=True)[0]["c"]
+    res = race_raw([f"select count(*)::text from private.notify_recheck_core({as_of}, array['{cid}'::uuid])"] * 2)
+    state = must("select state from public.notification_claims", readonly=True)[0]["state"]
+    return sorted(res) == ["0", "1"] and state == "dispatching", f"rows handed out per racer={res} state={state}"
+
+
+def s_notify_complete_vs_release():
+    """A completion and a release race for one dispatching claim: exactly one wins; the budget matches the outcome (sent keeps its slot,
+    released gives it back); never both."""
+    circle, story, as_of = notify_story([1])
+    must(f"select count(*) from private.notify_claim_work({as_of}, 100)")
+    cid = must("select claim_id::text as c from public.notification_claims", readonly=True)[0]["c"]
+    must(f"select count(*) from private.notify_recheck_core({as_of}, array['{cid}'::uuid])")
+    tok = f"ExponentPushToken[zzconc{1:06d}abcdefghij]"
+    results = f"jsonb_build_array(jsonb_build_object('token', '{tok}', 'status', 'ok', 'ticket_id', 'ticket-conc-000001'))"
+    res = race_raw([f"select private.notify_complete_core({as_of}, '{cid}'::uuid, {results}, false)",
+                    f"select private.notify_release_core({as_of}, '{cid}'::uuid)"])
+    st = must("select c.state, (select coalesce(sum(n), 0) from public.notification_daily_counts) as slots, "
+              "(select count(*) from public.push_deliveries) as deliveries, "
+              "(select notify_status from public.story_member_reveals limit 1) as reveal from public.notification_claims c", readonly=True)[0]
+    sent = st["state"] == "sent" and st["slots"] == 1 and st["deliveries"] == 1 and st["reveal"] == "sent"
+    released = st["state"] in ("released", "skipped") and st["slots"] == 0 and st["deliveries"] == 0 and st["reveal"] in ("pending", "skipped")
+    return (sent or released) and not (sent and released), f"results={[x[:30] for x in res]} final={st}"
+
+
+def s_notify_receipt_lease():
+    """Two receipt workers ask for the same due receipts at once: each delivery is handed to exactly one of them."""
+    setup_users(1)
+    must(f"insert into public.push_deliveries (user_id, token_hash, kind, ticket_id, created_at) select '{uid(1)}', repeat('a', 64), 'highlight', 'ticket-conc-' || g, '2099-03-01 10:00:00+00' from generate_series(1, 5) g;")
+    res = race_raw(["select count(*)::text from private.notify_receipts_due_core('2099-03-01 10:20:00+00', 100)"] * 2)
+    again = must("select count(*) as n from private.notify_receipts_due_core('2099-03-01 10:25:00+00', 100)")[0]["n"]
+    later = must("select count(*) as n from private.notify_receipts_due_core('2099-03-01 10:40:00+00', 100)")[0]["n"]
+    return sum(int(x) for x in res if x.isdigit()) == 5 and again == 0 and later == 5, f"handed out={res} within lease={again} after lease={later}"
+
+
+def s_notify_token_move_race():
+    """Two accounts register the same device token at once: exactly one row, owned by one of them, never both; the loser's own list stays consistent."""
+    setup_users(2)
+    for n in (1, 2):
+        must(f"insert into auth.sessions (id, user_id) values ('{sess(n)}', '{uid(n)}');")
+    tok = "ExponentPushToken[zzconcmoveabcdefghij]"
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    def racer(n):
+        return (f"select pg_sleep_until(to_timestamp({start}));\nset local role authenticated;\n"
+                f"select set_config('request.jwt.claims', '{{\"sub\":\"{uid(n)}\",\"role\":\"authenticated\",\"session_id\":\"{sess(n)}\"}}', true);\n"
+                f"select (public.register_push_token('{tok}', 'ios'))::text as res, pg_sleep({HOLD});")
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        out = [f.result() for f in [ex.submit(query, racer(n)) for n in (1, 2)]]
+    rows = must(f"select user_id::text as u from public.push_tokens where token = '{tok}'", readonly=True)
+    errs = [e for _, e in out if e]
+    return len(rows) == 1 and rows[0]["u"] in (uid(1), uid(2)) and not errs, f"owners={[r['u'][-4:] for r in rows]} errors={errs}"
+
+
+def s_notify_register_vs_signout():
+    """A registration races the sign-out (the session row disappears): whatever the order, a token bound to the dead session is never live."""
+    setup_users(1)
+    must(f"insert into auth.sessions (id, user_id) values ('{sess(1)}', '{uid(1)}');")
+    tok = "ExponentPushToken[zzconcsignoabcdefghij]"
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    reg = (f"select pg_sleep_until(to_timestamp({start}));\nset local role authenticated;\n"
+           f"select set_config('request.jwt.claims', '{{\"sub\":\"{uid(1)}\",\"role\":\"authenticated\",\"session_id\":\"{sess(1)}\"}}', true);\n"
+           f"select (public.register_push_token('{tok}', 'ios'))::text as res, pg_sleep({HOLD});")
+    out = race_raw_queries([reg, f"select pg_sleep_until(to_timestamp({start}));\ndelete from auth.sessions where id = '{sess(1)}';\nselect 'deleted' as res, pg_sleep({HOLD});"])
+    live = must(f"select private.has_live_push_token('{uid(1)}'::uuid, clock_timestamp()) as l", readonly=True)[0]["l"]
+    return live is False, f"results={[x[:40] for x in out]} token live after sign-out={live}"
+
+
+def race_raw_queries(sqls):
+    with cf.ThreadPoolExecutor(max_workers=len(sqls)) as ex:
+        res = [f.result() for f in [ex.submit(query, q) for q in sqls]]
+    return [("ERR " + e) if e else str(r[0]["res"]) for r, e in res]
+
+
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
                                          s_single_use_two_users, s_redeem_vs_create_at_cap, s_submit_capacity,
                                          s_replace_race, s_double_commit, s_commit_vs_delete, s_limit_vs_freeze, s_lock_order, s_transfer_race,
@@ -1028,7 +1154,9 @@ SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double
                                          s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls, s_claim_race,
                                          s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue,
                                          s_commit_vs_finalize, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
-                                         s_delete_vs_regenerate, s_account_deletion_vs_finalize, s_finalize_after_commit_in_flight)}
+                                         s_delete_vs_regenerate, s_account_deletion_vs_finalize, s_finalize_after_commit_in_flight,
+                                         s_notify_two_claimers, s_notify_budget_cap, s_notify_recheck_once, s_notify_complete_vs_release, s_notify_receipt_lease,
+                                         s_notify_token_move_race, s_notify_register_vs_signout)}
 
 
 def main():
@@ -1042,7 +1170,7 @@ def main():
     clk = must("select extract(hour from clock_timestamp() at time zone 'UTC')::int as h, extract(minute from clock_timestamp() at time zone 'UTC')::int as m", readonly=True)[0]
     if clk["h"] == 23 and clk["m"] >= 5 and not a.allow_late and not a.cleanup_only:
         print("refusing to start between 23:05 and 24:00 UTC (the strict-section scenarios use the real clock); rerun later or pass --allow-late"); return 2
-    saved = must("select max_circle_members, max_circles_per_user from public.app_config", readonly=True)[0]
+    saved = must("select max_circle_members, max_circles_per_user, notifications_enabled, daily_notification_cap from public.app_config", readonly=True)[0]
     u0, c0 = leftovers()
     if a.cleanup_only:
         cleanup(saved, only_created=False)

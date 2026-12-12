@@ -1,0 +1,177 @@
+// Pure logic of the notification dispatcher (no Deno or network APIs, so node:test covers it). docs/PHASE6_PLAN.md sections 5, 8, 9.
+// Guarantees kept here: content is neutral and from a fixed allow-list (no names, counts, captions or circle names); the data payload is
+// {v, k, s?, t} only (never a URL); a claim is released ONLY when Expo provably accepted nothing; an ambiguous outcome is never retried.
+
+export type Kind = 'capture' | 'highlight';
+export type Platform = 'ios' | 'android';
+
+export type Recheck = {
+  claim_id: string;
+  kind: Kind;
+  story_id: string | null;
+  tag: string;
+  tokens: string[];
+  platforms: string[];
+  ttl_seconds: number;
+};
+
+export type ExpoMessage = {
+  to: string;
+  title: string;
+  body: string;
+  data: { v: 1; k: Kind; s?: string; t: string };
+  ttl: number;
+  priority: 'high';
+  sound: 'default';
+  channelId: 'reminders' | 'highlights';
+  collapseId?: string;
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TAG = /^[0-9a-f]{16}$/;
+const TOKEN = /^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,200}\]$/;
+export const MAX_PER_REQUEST = 100;
+export const MAX_RECEIPTS_PER_REQUEST = 1000;
+export const MAX_PAYLOAD_BYTES = 4096;
+
+// fixed neutral text (First Light voice); nothing here depends on who or what the content is
+const TEXT: Record<Kind, { title: string; body: string }> = {
+  capture: { title: 'Time for a moment', body: 'Your photo window is open.' },
+  highlight: { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.' },
+};
+
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+export function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+export function parseClaims(data: unknown): { claim_id: string }[] | null {
+  if (!Array.isArray(data)) return null;
+  const out: { claim_id: string }[] = [];
+  for (const r of data) {
+    if (!isRecord(r) || typeof r.claim_id !== 'string' || !UUID.test(r.claim_id)) return null;
+    out.push({ claim_id: r.claim_id });
+  }
+  return out;
+}
+
+export function parseRecheck(data: unknown): Recheck[] | null {
+  if (!Array.isArray(data)) return null;
+  const out: Recheck[] = [];
+  for (const r of data) {
+    if (!isRecord(r)) return null;
+    const { claim_id, kind, story_id, tag, tokens, platforms, ttl_seconds } = r;
+    if (typeof claim_id !== 'string' || !UUID.test(claim_id)) return null;
+    if (kind !== 'capture' && kind !== 'highlight') return null;
+    if (story_id !== null && (typeof story_id !== 'string' || !UUID.test(story_id))) return null;
+    if (typeof tag !== 'string' || !TAG.test(tag)) return null;
+    if (!Array.isArray(tokens) || !Array.isArray(platforms) || tokens.length !== platforms.length || tokens.length === 0 || tokens.length > 5) return null;
+    if (!tokens.every((t) => typeof t === 'string' && TOKEN.test(t))) return null;
+    if (!platforms.every((p) => p === 'ios' || p === 'android')) return null;
+    if (typeof ttl_seconds !== 'number' || !Number.isInteger(ttl_seconds) || ttl_seconds < 60 || ttl_seconds > 86_400) return null;
+    out.push({ claim_id, kind, story_id: story_id ?? null, tag, tokens: tokens as string[], platforms: platforms as string[], ttl_seconds });
+  }
+  return out;
+}
+
+export function buildMessages(r: Recheck): ExpoMessage[] {
+  const text = TEXT[r.kind];
+  const data: ExpoMessage['data'] = { v: 1, k: r.kind, t: r.tag };
+  if (r.kind === 'highlight' && r.story_id) data.s = r.story_id;              // a single story deep-links; several go to Home (no s)
+  return r.tokens.map((to) => ({
+    to,
+    title: text.title,
+    body: text.body,
+    data,
+    ttl: r.ttl_seconds,
+    priority: 'high' as const,
+    sound: 'default' as const,
+    channelId: r.kind === 'capture' ? ('reminders' as const) : ('highlights' as const),
+    collapseId: r.kind === 'capture' ? 'capture' : 'highlight',                // a rare duplicate replaces instead of stacking
+  }));
+}
+
+export function payloadBytes(messages: readonly ExpoMessage[]): number {
+  return new TextEncoder().encode(JSON.stringify(messages)).length;
+}
+
+export type SendOutcome =
+  | { kind: 'accepted'; tickets: TicketResult[] }      // Expo answered with one ticket per message (ok or error each)
+  | { kind: 'not_accepted' }                           // PROVABLY nothing was accepted and a retry is safe (HTTP 429 or 5xx with an errors body and no tickets)
+  | { kind: 'rejected' }                               // a definitive refusal (400, 401, 403...): never retried
+  | { kind: 'ambiguous' };                             // anything else (timeout, connection loss, unreadable answer): NEVER retried
+
+export type TicketResult = { status: 'ok'; ticketId: string } | { status: 'error'; error: string };
+
+export function classifySend(httpStatus: number | null, body: unknown, messageCount: number): SendOutcome {
+  if (httpStatus === null) return { kind: 'ambiguous' };                           // no response: the request may have been processed
+  const hasData = isRecord(body) && Array.isArray(body.data);
+  const hasErrors = isRecord(body) && Array.isArray(body.errors);
+  if (httpStatus === 200 && hasData) {
+    const arr = (body as { data: unknown[] }).data;
+    if (arr.length !== messageCount) return { kind: 'ambiguous' };
+    const tickets: TicketResult[] = [];
+    for (const t of arr) {
+      if (!isRecord(t)) return { kind: 'ambiguous' };
+      if (t.status === 'ok' && typeof t.id === 'string' && t.id.length >= 8 && t.id.length <= 80) tickets.push({ status: 'ok', ticketId: t.id });
+      else if (t.status === 'error') {
+        const d = isRecord(t.details) ? t.details.error : undefined;
+        tickets.push({ status: 'error', error: typeof d === 'string' && /^[A-Za-z]{1,40}$/.test(d) ? d : 'Error' });
+      } else return { kind: 'ambiguous' };
+    }
+    return { kind: 'accepted', tickets };
+  }
+  if ((httpStatus === 429 || (httpStatus >= 500 && httpStatus <= 599)) && hasErrors && !hasData) return { kind: 'not_accepted' };
+  if (httpStatus === 400 || httpStatus === 401 || httpStatus === 403 || httpStatus === 413) return { kind: 'rejected' };
+  return { kind: 'ambiguous' };
+}
+
+export type ClaimTotals = { accepted: { token: string; ticketId: string }[]; errors: { token: string; error: string }[]; notAccepted: number; rejected: number; ambiguous: number };
+
+export function newTotals(): ClaimTotals {
+  return { accepted: [], errors: [], notAccepted: 0, rejected: 0, ambiguous: 0 };
+}
+
+export function addOutcome(t: ClaimTotals, tokens: readonly string[], o: SendOutcome): void {
+  if (o.kind === 'accepted') {
+    o.tickets.forEach((r, i) => {
+      if (r.status === 'ok') t.accepted.push({ token: tokens[i], ticketId: r.ticketId });
+      else t.errors.push({ token: tokens[i], error: r.error });
+    });
+  } else if (o.kind === 'not_accepted') t.notAccepted += tokens.length;
+  else if (o.kind === 'rejected') t.rejected += tokens.length;
+  else t.ambiguous += tokens.length;
+}
+
+export type Decision = { action: 'release' } | { action: 'complete'; results: { token: string; status: 'ok' | 'error'; ticket_id?: string; error?: string }[]; unconfirmed: boolean };
+
+// RELEASE only when nothing was accepted, nothing is ambiguous and nothing was definitively rejected for a real reason
+export function decide(t: ClaimTotals): Decision {
+  const anySent = t.accepted.length > 0 || t.ambiguous > 0;
+  if (!anySent && t.notAccepted > 0 && t.rejected === 0 && t.errors.length === 0) return { action: 'release' };
+  const results: { token: string; status: 'ok' | 'error'; ticket_id?: string; error?: string }[] = [];
+  for (const a of t.accepted) results.push({ token: a.token, status: 'ok', ticket_id: a.ticketId });
+  for (const e of t.errors) results.push({ token: e.token, status: 'error', error: e.error });
+  return { action: 'complete', results, unconfirmed: t.ambiguous > 0 };
+}
+
+export type ReceiptResult = { id: string; status: 'ok' | 'error'; error?: string };
+
+export function parseReceipts(body: unknown, ids: readonly string[]): ReceiptResult[] | null {
+  if (!isRecord(body) || !isRecord(body.data)) return null;
+  const out: ReceiptResult[] = [];
+  for (const [ticketId, rec] of Object.entries(body.data)) {
+    if (!ids.includes(ticketId) || !isRecord(rec)) continue;
+    if (rec.status === 'ok') out.push({ id: ticketId, status: 'ok' });
+    else if (rec.status === 'error') {
+      const d = isRecord(rec.details) ? rec.details.error : undefined;
+      out.push({ id: ticketId, status: 'error', error: typeof d === 'string' && /^[A-Za-z]{1,40}$/.test(d) ? d : 'Error' });
+    }
+  }
+  return out;
+}

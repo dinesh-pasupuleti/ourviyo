@@ -416,7 +416,7 @@ select is((select string_agg(section::text || ':' || state, ',' order by section
 insert into public.push_tokens (token, user_id, platform) values ('zk-token-0000001', pg_temp.zk_u(1), 'ios'), ('zk-token-0000003', pg_temp.zk_u(3), 'ios'), ('zk-token-0000004', pg_temp.zk_u(4), 'ios'),
   ('zk-token-0000005', pg_temp.zk_u(5), 'ios'), ('zk-token-0000006', pg_temp.zk_u(6), 'ios'), ('zk-token-0000009', pg_temp.zk_u(9), 'ios');
 update public.notification_prefs set capture_reminders_enabled = false where user_id = pg_temp.zk_u(3);
-update public.notification_prefs set quiet_hours_start = '09:00', quiet_hours_end = '11:00' where user_id = pg_temp.zk_u(1);   -- covers the evaluated instant 10:05
+-- (until migration 26 this set quiet hours that the placeholder ignored; quiet hours now suppress, and are tested in 300_notification_foundation)
 update public.profiles set deletion_requested_at = now() where id = pg_temp.zk_u(6);
 select pg_temp.zk_clear(1); select pg_temp.zk_clear(4);
 update public.member_day_windows set active_opens_at = (select w2.active_opens_at from public.member_day_windows w2 join public.daily_stories s2 on s2.id = w2.story_id where s2.circle_id = pg_temp.zk_k(1) and w2.user_id = pg_temp.zk_u(2))
@@ -432,7 +432,7 @@ update public.circle_memberships set left_at = now(), left_reason = 'left' where
 select is((select string_agg(state || ':' || coalesce(post_id::text, '-'), ',') from private.get_today_sections_core(pg_temp.zk_u(2), timestamptz '2026-06-15 10:05:00+00') where circle_id = pg_temp.zk_k(1) and section = 1), 'open:-', 'S1 get_today_sections never reveals another member''s post: section 1 is open and empty for a member although a different member has a ready post in it');
 select is((select count(*) from private.get_today_sections_core(pg_temp.zk_u(2), timestamptz '2026-06-15 10:05:00+00') where post_id in (select id from public.daily_posts where user_id <> pg_temp.zk_u(2))), 0::bigint, 'S2 and no returned row carries a post of another user');
 create temp table zk_rc as select * from private.capture_reminder_candidates(timestamptz '2026-06-15 10:05:00+00');
-select is((select string_agg(right(user_id::text, 2), ',' order by user_id) from zk_rc where pg_temp.zk_own(user_id)), '01,09', '101 candidates: only members with a token, enabled reminders, an active account, current membership and no ready post for the section (quiet hours covering the evaluated instant suppress nothing: the hook is a documented placeholder)');
+select is((select string_agg(right(user_id::text, 2), ',' order by user_id) from zk_rc where pg_temp.zk_own(user_id)), '01,09', '101 candidates: only members with a token, enabled reminders, an active account, current membership and no ready post for the section');
 select is((select cardinality(keys)::text || ',' || cardinality(circle_ids)::text from zk_rc where user_id = pg_temp.zk_u(1)), '2,2', '102 one consolidated row per user and 15-minute bucket carries the keys of both circles');
 select is((select (count(*) = count(distinct k))::text from zk_rc, unnest(keys) k), 'true', '103 every key is unique per story, user and section');
 select is((select bool_and(k ~ '^capture:[0-9a-f-]{36}:[0-9a-f-]{36}:[1-6]$')::text from zk_rc, unnest(keys) k), 'true', '104 the key has the form capture:story:user:k');
