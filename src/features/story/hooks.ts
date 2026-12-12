@@ -1,7 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, type AppStateStatus } from 'react-native';
+import { AccessibilityInfo, AppState } from 'react-native';
 
 import type { AuthFailure } from '../auth/errors.ts';
 import { usePhotos } from '../photos/provider';
@@ -129,15 +129,7 @@ export function useMemories(circleId: string | null) {
   return { state, reload, loadMore };
 }
 
-/** True while the app is not in the foreground: photo screens render an opaque cover (P5-D12) and the player pauses. */
-export function usePrivacyCovered(): boolean {
-  const [covered, setCovered] = useState(AppState.currentState !== 'active');
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s: AppStateStatus) => setCovered(s !== 'active'));
-    return () => sub.remove();
-  }, []);
-  return covered;
-}
+export { useAppCovered as usePrivacyCovered } from '@/hooks/use-app-covered';
 
 /** Whether a screen reader is on (the player then starts paused in manual mode). `null` until the platform has answered: the player waits (review H1). */
 export function useScreenReader(): boolean | null {

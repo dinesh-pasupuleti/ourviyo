@@ -28,7 +28,7 @@
 1. **Release gate.** `docs/PHASE4_IPHONE_TEST_PLAN.md` in full (section S first). It must be re-read against the then-current build, because later phases change Home and navigation.
 2. Spike cases B to F (`docs/PHASE4_IPHONE_SPIKE.md`), including the 48 MP case without a crash.
 3. VoiceOver pass over every screen built so far (labels, order, announcements of send results and errors); Large Text (largest accessibility size) with nothing clipped; dark and light mode switching while screens are open; Reduce Motion on.
-4. App-switcher preview: record whether a photo is visible (open item; Phase 5 proposes a privacy cover on photo screens).
+4. App-switcher preview: with the privacy cover built (player, collage, viewer, Home, Memories, My photos, add-photo), open the app switcher on each of those screens and record whether any photo is visible in the snapshot, on iPhone and on Android (the Android recents thumbnail is the likely weak spot).
 5. Sign-out leaves no photo on screen or in the image caches; the photo-library check that the app saves no copy with location data.
 6. Production deep links (join links; later notification links) in a development or release build.
 6b. **Phase 5 caching check**: after playing stories, inspect the app's cache directories in a development build and confirm no photo bytes were written to disk (memory-only caching, P5-D7); confirm the player pauses and covers on app switch; confirm Android's recents thumbnail does not show a photo.
