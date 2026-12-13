@@ -191,6 +191,7 @@ update public.notification_claims set state = 'claimed' where claim_id = (select
 select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-15 10:06:00+00', array(select claim_id from zd_r))), 0::bigint, '49 when both sections are filled nothing is sent');
 
 -- ===== nonce =========================================================================================================================================
+delete from public.notify_nonces;   -- a live nonce the scheduler left behind would block the explicit-instant issues below (rolled back)
 select is(pg_temp.zd_try($$select private.notify_consume_nonce(now(), 'nonsense')$$), 'ERR 28000 invalid_nonce', '50 a malformed nonce is refused');
 select is(pg_temp.zd_try($$select private.notify_consume_nonce(now(), repeat('a', 64))$$), 'ERR 28000 invalid_nonce', '51 an unknown nonce is refused');
 create temp table zd_n1 as select private.notify_issue_nonce(timestamptz '2026-06-16 12:00:00+00') as n;
