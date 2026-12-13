@@ -11,7 +11,9 @@ import { Loading } from '@/components/ui/status-views';
 import { Layout, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
+import { useMyId } from '../../circles/hooks.ts';
 import { useSignedUrls } from '../../photos/hooks';
+import { PhotoActions } from '../../safety/photo-actions';
 import { collageRows, viewerOrder } from '../collage.ts';
 import { ChapterMark, CHAPTER_LABEL, PrivacyCover } from '../components/story-parts';
 import { usePrivacyCovered, useStory } from '../hooks.ts';
@@ -21,11 +23,23 @@ import type { StoryPost, StoryView } from '../manifest.ts';
 export function ViewerScreen({ storyId, postId }: { storyId: string; postId: string }) {
   const theme = useTheme();
   const router = useRouter();
-  const { state } = useStory(storyId);
+  const { state, reload } = useStory(storyId);
   const covered = usePrivacyCovered();
+  const [done, setDone] = useState<string | null>(null);
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: theme.background }]}>
-      {state.status === 'ready' ? <Pager story={state.story} startId={postId} onClose={() => router.back()} /> : null}
+      {done ? <Banner kind="success" message={done} /> : null}
+      {state.status === 'ready' ? (
+        <Pager
+          story={state.story}
+          startId={postId}
+          onClose={() => router.back()}
+          onActed={(message) => {
+            setDone(message);
+            void reload();
+          }}
+        />
+      ) : null}
       {state.status === 'loading' ? <Loading label="Loading photo" /> : null}
       {state.status === 'not_available' || state.status === 'error' ? <Banner kind="info" message="This photo is not available." /> : null}
       {covered ? <PrivacyCover dark={false} background={theme.background} /> : null}
@@ -33,11 +47,13 @@ export function ViewerScreen({ storyId, postId }: { storyId: string; postId: str
   );
 }
 
-function Pager({ story, startId, onClose }: { story: StoryView; startId: string; onClose: () => void }) {
+function Pager({ story, startId, onClose, onActed }: { story: StoryView; startId: string; onClose: () => void; onActed: (message: string) => void }) {
+  const me = useMyId();
   const { width } = useWindowDimensions();
   const order = useMemo(() => viewerOrder(collageRows(story.posts, story.manifest?.collageOrder ?? null)), [story]);
   const start = Math.max(0, order.findIndex((p) => p.id === startId));
-  const [index, setIndex] = useState(start);
+  const [position, setPosition] = useState(start);
+  const index = Math.min(position, Math.max(0, order.length - 1));                 // a photo can leave while the viewer is open
   const near = useMemo(() => order.slice(Math.max(0, index - 1), index + 2).map((p) => p.id), [order, index]);
   const display = useSignedUrls(near, 'display');
   const thumb = useSignedUrls(order.map((p) => p.id), 'thumb');
@@ -69,7 +85,7 @@ function Pager({ story, startId, onClose }: { story: StoryView; startId: string;
         getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
         keyExtractor={(p) => p.id}
         showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
+        onMomentumScrollEnd={(e) => setPosition(Math.round(e.nativeEvent.contentOffset.x / width))}
         windowSize={3}
         initialNumToRender={1}
         renderItem={({ item, index: i }) => {
@@ -88,6 +104,7 @@ function Pager({ story, startId, onClose }: { story: StoryView; startId: string;
             <ThemedText type="bodyStrong">{nameOf(current)}</ThemedText>
           </View>
           {current.caption ? <ThemedText type="body">{current.caption}</ThemedText> : null}
+          {current.userId !== me ? <PhotoActions key={current.id} postId={current.id} authorId={current.userId} authorName={nameOf(current)} onDone={onActed} /> : null}
         </ScrollView>
       ) : null}
     </View>
@@ -99,7 +116,7 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.two },
   icon: { width: Layout.minTouch, height: Layout.minTouch, alignItems: 'center', justifyContent: 'center' },
   chapter: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingRight: Spacing.two },
-  panel: { maxHeight: 180 },
+  panel: { maxHeight: 260 },
   panelBody: { padding: Spacing.three, gap: Spacing.two },
   who: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
 });

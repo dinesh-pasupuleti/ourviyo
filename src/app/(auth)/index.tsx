@@ -8,6 +8,7 @@ import { DawnBackdrop } from '@/components/ui/dawn-backdrop';
 import { Wordmark } from '@/components/ui/logo';
 import { Screen } from '@/components/ui/screen';
 import { useAuth } from '@/features/auth/provider';
+import { LegalLinks } from '@/features/legal/legal-links';
 
 export default function Welcome() {
   const router = useRouter();
@@ -30,6 +31,10 @@ export default function Welcome() {
         <ThemedText type="caption" themeColor="textSecondary" style={styles.center}>
           Private. Only the people in your circles ever see your photos.
         </ThemedText>
+        <ThemedText type="caption" themeColor="textSecondary" style={styles.center}>
+          By continuing you agree to the terms of use.
+        </ThemedText>
+        <LegalLinks />
       </View>
     </Screen>
   );

@@ -11,9 +11,9 @@ import type { Member } from '../types.ts';
 export function MemberRow({ member, isMe, children }: { member: Member; isMe: boolean; children?: ReactNode }) {
   const name = member.display_name || 'Member';
   return (
-    <View accessible accessibilityLabel={`${name}${isMe ? ', you' : ''}, ${roleLabel(member.role)}, ${joinedLabel(member.joined_at)}`} style={styles.row}>
+    <View style={styles.row}>
       <Avatar name={name} seed={member.user_id} />
-      <View style={styles.text}>
+      <View accessible accessibilityLabel={`${name}${isMe ? ', you' : ''}, ${roleLabel(member.role)}, ${joinedLabel(member.joined_at)}`} style={styles.text}>
         <ThemedText type="bodyStrong" numberOfLines={1}>
           {name}
           {isMe ? ' (you)' : ''}

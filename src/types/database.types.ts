@@ -647,6 +647,40 @@ export type Database = {
         }
         Relationships: []
       }
+      member_blocks: {
+        Row: {
+          blocked_id: string
+          blocker_id: string
+          created_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          blocked_id: string
+          blocker_id: string
+          created_at?: string
+        }
+        Update: {
+          blocked_id?: string
+          blocker_id?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_blocks_blocked_id_fkey"
+            columns: ["blocked_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_blocks_blocker_id_fkey"
+            columns: ["blocker_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       member_day_windows: {
         Row: {
           active_opens_at: string | null
@@ -905,6 +939,65 @@ export type Database = {
           },
         ]
       }
+      photo_reports: {
+        Row: {
+          circle_id: string | null
+          created_at: string
+          id: string
+          note: string | null
+          post_id: string | null
+          reason: string
+          reported_user_id: string | null
+          reporter_id: string
+          resolved_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          circle_id?: string | null
+          created_at?: string
+          id?: string
+          note?: string | null
+          post_id?: string | null
+          reason: string
+          reported_user_id?: string | null
+          reporter_id: string
+          resolved_at?: string | null
+        }
+        Update: {
+          circle_id?: string | null
+          created_at?: string
+          id?: string
+          note?: string | null
+          post_id?: string | null
+          reason?: string
+          reported_user_id?: string | null
+          reporter_id?: string
+          resolved_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "photo_reports_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "daily_posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "photo_reports_reported_user_id_fkey"
+            columns: ["reported_user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "photo_reports_reporter_id_fkey"
+            columns: ["reporter_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           age_confirmed_at: string | null
@@ -1046,6 +1139,22 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      signup_allowlist: {
+        Row: {
+          added_at: string
+          email_sha256: string
+        }
+        ComputedFields: never
+        Insert: {
+          added_at?: string
+          email_sha256: string
+        }
+        Update: {
+          added_at?: string
+          email_sha256?: string
+        }
+        Relationships: []
       }
       storage_cleanup_queue: {
         Row: {
@@ -1250,6 +1359,7 @@ export type Database = {
           thumb_path: string
         }[]
       }
+      block_member: { Args: { p_user: string }; Returns: undefined }
       cancel_ownership_transfer: {
         Args: { p_circle: string }
         Returns: undefined
@@ -1428,6 +1538,13 @@ export type Database = {
         }[]
       }
       leave_circle: { Args: { p_circle: string }; Returns: undefined }
+      list_blocked_members: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          display_name: string
+          user_id: string
+        }[]
+      }
       list_memories: {
         Args: {
           p_before_date?: string
@@ -1539,6 +1656,10 @@ export type Database = {
         Args: { p_circle: string; p_name: string }
         Returns: undefined
       }
+      report_photo: {
+        Args: { p_note?: string; p_post: string; p_reason: string }
+        Returns: undefined
+      }
       request_account_deletion: {
         Args: Record<PropertyKey, never>
         Returns: undefined
@@ -1563,6 +1684,7 @@ export type Database = {
         Returns: undefined
       }
       set_timezone: { Args: { p_time_zone: string }; Returns: string }
+      unblock_member: { Args: { p_user: string }; Returns: undefined }
       unregister_push_token: { Args: { p_token: string }; Returns: undefined }
     }
     Enums: {

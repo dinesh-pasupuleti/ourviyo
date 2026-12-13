@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import { useCallback } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -12,6 +13,8 @@ import { ErrorRetry, Loading } from '@/components/ui/status-views';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
+import { blockMember, fetchBlockedMembers, unblockMember } from '../../safety/api.ts';
+import { confirmBlock } from '../../safety/confirmations.ts';
 import { acceptOwnershipTransfer, cancelOwnershipTransfer, declineOwnershipTransfer, leaveCircle } from '../api.ts';
 import { Chip } from '../components/chip';
 import { MemberRow } from '../components/member-row';
@@ -22,13 +25,19 @@ import { memberCountLabel, sortMembers } from '../members.ts';
 import { mapAcceptOutcome, transferView } from '../transfer.ts';
 import { MEMBER_CAP } from '../types.ts';
 import { useActionRunner } from '../use-action-runner.ts';
+import { useResource } from '../use-resource.ts';
 
 export function CircleDetailScreen({ circleId }: { circleId: string }) {
   const router = useRouter();
   const theme = useTheme();
   const me = useMyId();
   const { resource, refetch } = useCircleDetail(circleId);
-  const { busy, notice, perform } = useActionRunner(refetch);
+  const blocked = useResource(fetchBlockedMembers);
+  const reloadBlocked = blocked.refetch;
+  const reload = useCallback(async () => {
+    await Promise.all([refetch(), reloadBlocked()]);
+  }, [refetch, reloadBlocked]);
+  const { busy, notice, perform } = useActionRunner(reload);
   const toHome = () => router.replace('/');
 
   if (resource.status === 'loading') return <Screen><Loading label="Loading circle" /></Screen>;
@@ -54,6 +63,7 @@ export function CircleDetailScreen({ circleId }: { circleId: string }) {
   const isOwner = circle.ownerId === me;
   const view = transferView(transfer, resource.at);
   const lock = busy !== null;
+  const blockedIds = new Set(blocked.resource.status === 'ready' ? blocked.resource.data.map((p) => p.userId) : []);
 
   return (
     <Screen>
@@ -107,7 +117,20 @@ export function CircleDetailScreen({ circleId }: { circleId: string }) {
       <View style={styles.section}>
         <ThemedText type="heading">Members</ThemedText>
         {sortMembers(members, me).map((m) => (
-          <MemberRow key={m.user_id} member={m} isMe={m.user_id === me} />
+          <MemberRow key={m.user_id} member={m} isMe={m.user_id === me}>
+            {m.user_id === me ? null : blockedIds.has(m.user_id) ? (
+              <Button label="Unblock" size="sm" variant="secondary" loading={busy === m.user_id} disabled={lock} onPress={() => void perform(m.user_id, () => unblockMember(m.user_id), { success: 'Unblocked.' })} />
+            ) : (
+              <Button
+                label="Block"
+                size="sm"
+                variant="ghost"
+                loading={busy === m.user_id}
+                disabled={lock}
+                onPress={() => confirmBlock(m.display_name || 'this member', () => void perform(m.user_id, () => blockMember(m.user_id), { success: 'Blocked. You no longer see each other\u2019s photos.' }))}
+              />
+            )}
+          </MemberRow>
         ))}
       </View>
 

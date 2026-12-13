@@ -37,6 +37,9 @@ export function mapAuthError(err: unknown): AuthFailure {
   if (['session_not_found', 'refresh_token_not_found', 'refresh_token_already_used', 'user_not_found', 'bad_jwt', 'session_expired'].includes(code) || /jwt expired|invalid refresh token|refresh token not found/i.test(msg)) {
     return { kind: 'session_invalid', message: 'Your session ended. Please sign in again.' };
   }
+  if (/signup_not_allowed/.test(msg)) {                                              // the invite-only sign-up hook (migration 29)
+    return { kind: 'unknown', message: "This email isn't on the invite list yet. Ask the person who invited you to add it." };
+  }
   if (code === 'signup_disabled' || code === 'email_provider_disabled' || (status !== undefined && status >= 500)) {
     return { kind: 'unavailable', message: 'Sign-in is temporarily unavailable. Please try again in a little while.' };
   }

@@ -35,6 +35,16 @@ insert into zz_allowed_execute values ('private.api_leave_circle(uuid)'::regproc
 insert into zz_allowed_execute values ('private.api_remove_member(uuid,uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_set_photo_limit(uuid,smallint)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_cancel_pending_limit(uuid)'::regprocedure, 'authenticated');
+-- migration 28: reporting and blocking
+insert into zz_allowed_execute values ('private.is_hidden_from_me(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_block_member(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.block_member(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_unblock_member(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.unblock_member(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_blocked_members()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_blocked_members()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_report_photo(uuid,text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.report_photo(uuid,text,text)'::regprocedure, 'authenticated');
 
 -- Migration 5 (submissions)
 insert into zz_allowed_execute values ('public.begin_submission(uuid,uuid,uuid,text,text,integer,smallint,date)'::regprocedure, 'authenticated');

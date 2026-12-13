@@ -10,10 +10,12 @@ import { Screen } from '@/components/ui/screen';
 import { confirmSignOut } from '@/features/auth/confirm-sign-out';
 import { useAuth } from '@/features/auth/provider';
 import { useAccountEmail } from '@/features/auth/use-account-email';
+import { LegalLinks } from '@/features/legal/legal-links';
 import { NotificationSettingsSection } from '@/features/notifications/settings-section';
 import { setTimeZone } from '@/features/profile/api';
 import { TimeZonePicker } from '@/features/profile/time-zone-picker';
 import { zoneSummary } from '@/features/profile/timezones';
+import { BlockedSection } from '@/features/safety/blocked-section';
 
 export default function Settings() {
   const router = useRouter();
@@ -67,9 +69,10 @@ export default function Settings() {
         <Button label="Change time zone" variant="secondary" size="sm" loading={busy} onPress={() => setPicking(true)} />
       </View>
       <NotificationSettingsSection />
+      <BlockedSection />
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Privacy and terms</ThemedText>
-        <ThemedText type="caption" themeColor="textSecondary">The privacy policy and terms will be published before the beta opens to more people.</ThemedText>
+        <LegalLinks />
       </View>
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Delete account</ThemedText>
