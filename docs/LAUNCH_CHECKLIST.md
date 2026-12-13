@@ -34,3 +34,16 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 
 ## After launch
 Swipe to close the player, auto-hiding controls, consistent dark player buttons.
+
+## Production setup, owner steps (about 20 minutes)
+1. <https://supabase.com/dashboard/new> : create a Free project named `ourviyo-prod`, region Southeast Asia (Singapore). Keep the database password in your password manager.
+2. Project settings, API keys: copy the **publishable** key. Never copy a secret key into chat.
+3. Authentication, Emails, SMTP: the same Brevo settings as `ourviyo-dev` (`docs/EMAIL_SETUP.md` section 3).
+4. Edge Functions, Secrets: add `EXPO_ACCESS_TOKEN` (an Expo access token from <https://expo.dev/settings/access-tokens>).
+5. Send Claude the project reference (the subdomain of the project URL) and the publishable key. Neither is a secret; neither is committed.
+
+Claude then runs, against that reference only: `supabase db push`, `supabase functions deploy`, `scripts/setup/prod-config.py` (shows the diff first; push only after the owner agrees), the two Vault URL entries, the EAS `production` variables, and the read-only checks. Tester addresses are added by the owner in the SQL editor:
+
+```sql
+insert into public.signup_allowlist (email_sha256) values (sha256(convert_to(lower(trim('tester@example.com')), 'UTF8')));
+```
