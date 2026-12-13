@@ -9,10 +9,12 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [x] Account deletion in the app (existing; covers the new tables by cascade)
 - [x] Independent security review: no Critical or High defect in photo access paths
 - [x] Invite-only sign-up hook written (migration 29; pgTAP 350)
-- [ ] Production project created; migrations, functions, scheduler and secrets in place
+- [x] Production project created (Tokyo); 30 migrations, 3 functions, scheduler and Vault URLs in place (14 December)
+- [x] Production matches development: RLS, grants, functions, policies, bucket, triggers, scheduler (`scripts/setup/prod-verify.py`); notifications off; functions reject anonymous calls
+- [ ] Production Edge secret `EXPO_ACCESS_TOKEN` (needed before notifications) and EAS `production` variables
 - [ ] Production sign-in settings: OTP-only hook, invite-only hook, code-only emails, email sender, MFA off; password probe SAFE
 - [ ] Tester email addresses added to the allow-list; code delivery checked
-- [ ] Backup taken and restore rehearsed; backups older than 35 days destroyed
+- [ ] Restore rehearsed with a development backup, then a first production backup (`scripts/ops/backup.py`)
 - [ ] APK built against production (`eas build --profile beta`) and installed on the owner's phone
 - [ ] Photo end-to-end suite passed (development)
 - [ ] Android device: morning highlight, playback, collage, Memories
@@ -35,15 +37,22 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 ## After launch
 Swipe to close the player, auto-hiding controls, consistent dark player buttons.
 
-## Production setup, owner steps (about 20 minutes)
-1. <https://supabase.com/dashboard/new> : create a Free project named `ourviyo-prod`, region Southeast Asia (Singapore). Keep the database password in your password manager.
-2. Project settings, API keys: copy the **publishable** key. Never copy a secret key into chat.
-3. Authentication, Emails, SMTP: the same Brevo settings as `ourviyo-dev` (`docs/EMAIL_SETUP.md` section 3).
-4. Edge Functions, Secrets: add `EXPO_ACCESS_TOKEN` (an Expo access token from <https://expo.dev/settings/access-tokens>).
-5. Send Claude the project reference (the subdomain of the project URL) and the publishable key. Neither is a secret; neither is committed.
+## Production setup, remaining owner steps
+1. Production project, Authentication, Emails, SMTP Settings: the same Brevo settings as development (`docs/EMAIL_SETUP.md` section 3, step 4).
+2. Approve applying the sign-in settings: `python3 -I scripts/setup/prod-config.py <ref>` shows the difference, `--push` applies it.
+3. Send the production **publishable** key (public; never the secret key).
+4. Before notifications are approved: Edge Functions, Secrets, add `EXPO_ACCESS_TOKEN`.
 
-Claude then runs, against that reference only: `supabase db push`, `supabase functions deploy`, `scripts/setup/prod-config.py` (shows the diff first; push only after the owner agrees), the two Vault URL entries, the EAS `production` variables, and the read-only checks. Tester addresses are added by the owner in the SQL editor:
+The owner adds their own address, and later the testers', in the SQL editor:
 
 ```sql
 insert into public.signup_allowlist (email_sha256) values (sha256(convert_to(lower(trim('tester@example.com')), 'UTF8')));
 ```
+
+## Backup and restore (weekly, owner-run)
+```sh
+python3 -I scripts/ops/backup.py save <project-ref>          # database, accounts and photos into ~/OurviyoBackups/
+python3 -I scripts/ops/backup.py rehearse <backup-dir>       # development backup only; rolled back
+python3 -I scripts/ops/backup.py restore <backup-dir> <ref>  # disaster: into a new project set up as above, with no accounts
+```
+The database password and secret key are typed at hidden prompts. Keep the Mac's disk encrypted (FileVault). People sign in again after a restore; push tokens may be refreshed by opening the app.
