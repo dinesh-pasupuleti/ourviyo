@@ -21,7 +21,7 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Decision: enable production notifications
 
 ## iOS (parallel)
-- [ ] Simulator build compiles
+- [x] Simulator build compiles (14 December; not yet run on a simulator or iPhone)
 - [ ] Owner decision and purchase: Apple Developer Program
 - [ ] APNs key, TestFlight build, review account for Apple, Beta App Review
 - [ ] Same device checks as Android
