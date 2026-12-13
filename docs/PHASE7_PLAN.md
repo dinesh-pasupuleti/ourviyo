@@ -1,26 +1,22 @@
-# Phase 7 plan: hardening and beta distribution (PROPOSAL, not approved)
+# Phase 7 plan: hardening and beta distribution (APPROVED 2026-12-13)
 
-Goal: a safe, working beta for at most 12 testers. Android first, because it can be distributed free as an EAS internal APK; iPhone follows the Apple decision.
+Goal: a working, secure, polished beta for at most 12 testers. Notification activation in production, distribution to testers and any purchase each need a separate owner approval.
 
-## Decisions needed from you
-| # | Decision | Recommendation |
+## Owner decisions (2026-12-13)
+- Android first, tested on a physical device with a free EAS APK. Apple Developer membership is decided after Android testing succeeds. No Google Play account for now.
+- Minimal privacy policy, terms, photo reporting and member blocking are approved.
+- Migration to Supabase publishable and secret API keys is approved.
+- A separate free-tier production Supabase project is approved.
+- Weekly manual backups of database data and stored photos, with a tested restore.
+- An independent security review is required before beta distribution.
+
+## Cycles (commit and push at each boundary)
+| Cycle | Work | Exit |
 |---|---|---|
-| 7-D1 | **Apple Developer Program** (about 99 USD a year, a purchase) for iPhone builds, push and TestFlight | Decide after the Android pass; join only if iPhone testers are confirmed |
-| 7-D2 | **D13 compliance** (unresolved): privacy policy and terms URL, report and block, retention, age-gate adequacy | Minimum for the beta: a short policy and terms page, report-a-photo and block-a-member. Needs your approval and ideally an adviser; nothing is assumed |
-| 7-D3 | **Production project** (second free Supabase project) | Create it at stage 4, not before |
-| 7-D4 | **Backups** (the Free plan has none) | Weekly manual database dump and Storage export run by you |
-| 7-D5 | **Distribution** | Android: EAS internal APK link. Skip the Play account (25 USD) unless testers need Play |
-
-## Stages
-| Stage | Work | Who | Exit |
-|---|---|---|---|
-| 1 | **Android device pass** on a preview APK (`docs/PHASE6_SETUP.md` B, `docs/PRE_BETA_MANUAL_TESTING.md`); fix what it finds. First, because no Android device has run the app in any phase | you, then Claude | release-gate rows pass |
-| 2 | **Mandatory key migration** to publishable and secret keys (app, Edge Functions, owner scripts); build-time check that no secret key reaches `EXPO_PUBLIC_*` | Claude; you create the keys | all suites pass on new keys |
-| 3 | **Safety and abuse**: items approved under 7-D2, captcha and rate limits on sign-in, the `pg_net` exposure review, outstanding independent security review (auth, RLS, Storage, functions, notifications) | Claude | no open Critical or High |
-| 4 | **Production environment**: new project, migrations pushed from the repository, functions, Vault and secrets, auth and SMTP config, scheduler check, backup runbook, then notification activation by migration | Claude prepares; you run secret steps | clean advisors, smoke test passes |
-| 5 | **Polish**: swipe down to close the player, auto-hiding playback controls, consistent dark player controls, pending Expo patch updates (`npx expo install --fix`), performance check with 120 photos | Claude | typecheck, lint, tests, bundles |
-| 6 | **Distribute**: Android APK to testers; iPhone via TestFlight if 7-D1 is approved (APNs key, device pass, push check) | both | testers can sign up, share and watch |
+| 1 Functional MVP | API key migration, Firebase and FCM v1, Android APK, device verification (`docs/PRE_BETA_MANUAL_TESTING.md`), bug fixes | release-gate rows pass on an Android device |
+| 2 Beta readiness | Privacy and terms, report and block, UI/UX and player polish, compatible dependency updates, performance check with 120 photos, independent security review (including `pg_net` exposure, captcha and sign-in rate limits, build-time secret check) | no open Critical or High |
+| 3 Beta launch | Production project, migrations, functions, secrets, auth and SMTP, backup and restore rehearsal, final regression, APK and tester onboarding | restore proven; owner approves activation and distribution |
 
 Out of scope: web, analytics, scale work beyond 12 users.
 
-Risks: the Free project pauses after a week of inactivity; Android vendor battery limits can delay reminders; iPhone behaviour after Phase 3 has not been verified on a device.
+Risks: the Free project pauses after a week of inactivity; Android vendor battery limits can delay reminders; no physical-device behaviour has been verified on Android in any phase.
