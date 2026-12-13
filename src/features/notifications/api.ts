@@ -47,10 +47,18 @@ export async function fetchNotificationPrefs(userId: string): Promise<Result<Not
   }
 }
 
+/**
+ * The generated types mark every SQL argument non-null, but these RPCs take null on purpose (null = leave unchanged / quiet hours off;
+ * the database tests cover both). This is the one place the generator's limitation is bridged, and only for already-null-typed values.
+ */
+function nullableArgs<T extends Record<string, boolean | string | null>>(args: T): never {
+  return args as never;
+}
+
 export async function setNotificationToggles(change: { captureReminders?: boolean; highlightReady?: boolean }): Promise<Result> {
   try {
     // written only through the session-checked RPC (no client may update the table directly): a revoked session changes nothing
-    const { error } = await getSupabase().rpc('set_notification_toggles', { p_capture: change.captureReminders ?? null, p_highlight: change.highlightReady ?? null });
+    const { error } = await getSupabase().rpc('set_notification_toggles', nullableArgs({ p_capture: change.captureReminders ?? null, p_highlight: change.highlightReady ?? null }));
     return error ? { ok: false, failure: mapAuthError(error) } : { ok: true, value: undefined };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };
@@ -70,7 +78,7 @@ export async function setPushOptIn(on: boolean): Promise<Result> {
 /** Both times, or both null to turn quiet hours off. */
 export async function setQuietHours(start: string | null, end: string | null): Promise<Result> {
   try {
-    const { error } = await getSupabase().rpc('set_quiet_hours', { p_start: start, p_end: end });
+    const { error } = await getSupabase().rpc('set_quiet_hours', nullableArgs({ p_start: start, p_end: end }));
     return error ? { ok: false, failure: mapProfileError(error) } : { ok: true, value: undefined };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };

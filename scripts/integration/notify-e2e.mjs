@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Phase 6 NOTIFICATION suite. OWNER-RUN; NOT RUN yet. Needs migrations 26 and 27 deployed to ourviyo-dev.
+// Phase 6 NOTIFICATION suite. OWNER-RUN (hidden-prompt key). Needs migrations 26 and 27 deployed to ourviyo-dev.
 //   node --env-file=.env.local scripts/integration/notify-e2e.mjs            (API and authorization checks only; sends nothing)
 //   node --env-file=.env.local scripts/integration/notify-e2e.mjs --chain    (also the full dispatch chain; needs the deployed send-notifications function,
 //                                                                              the Vault secret notify_function_url and the EXPO_ACCESS_TOKEN secret)
@@ -253,6 +253,9 @@ try {
       update public.circle_memberships set first_eligible_date = '${story.d}' where circle_id = '${circle}' and user_id = '${B.id}';
       insert into public.member_day_windows (story_id, user_id, tz, has_window, opens_at, closes_at, active_opens_at)
         select w.story_id, '${B.id}'::uuid, w.tz, w.has_window, w.opens_at, w.closes_at, w.active_opens_at from public.member_day_windows w where w.story_id = '${story.id}' and w.user_id = '${A.id}';
+      -- reveal rows are created at freeze time only and B joined after it: copy A's, or only A would ever be notified
+      insert into public.story_member_reveals (story_id, user_id, reveal_at)
+        select r.story_id, '${B.id}'::uuid, r.reveal_at from public.story_member_reveals r where r.story_id = '${story.id}' and r.user_id = '${A.id}' on conflict do nothing;
     end $f$`);
     for (const [u, slot] of [[A, 1], [B, 1]]) {
       const id = randomUUID(); uuidOk(id);
@@ -277,14 +280,14 @@ try {
     note('kill switch ON; waiting for the scheduled tick to claim, recheck and send (up to 4 minutes)');
     let st = null; const t0 = Date.now();
     for (;;) {
-      st = sql(`select string_agg(notify_status || ':' || coalesce(notify_skip_reason, '-'), ',' order by user_id) as s, count(*) filter (where notify_status in ('pending', 'claimed')) as open from public.story_member_reveals where story_id = '${story.id}'`, { write: false })[0];
+      st = sql(`select string_agg(notify_status || ':' || coalesce(notify_skip_reason, '-'), ',' order by user_id) as s, count(*) as n, count(*) filter (where notify_status in ('pending', 'claimed')) as open from public.story_member_reveals where story_id = '${story.id}'`, { write: false })[0];
       if (st && st.open === 0) break;
       if (Date.now() - t0 > 240000) break;
       await sleep(10000);
     }
     killSwitch(false);
-    check('both highlight notifications were dispatched to a final state (none left pending or claimed)', !!st && st.open === 0, JSON.stringify(st));
-    check('Expo answered for the fake tokens: sent, or skipped as no_registered_device (never an unexplained skip)', !!st && /^(sent:-|skipped:no_registered_device)(,(sent:-|skipped:no_registered_device))?$/.test(st.s ?? ''), st?.s);
+    check('both highlight notifications were dispatched to a final state (two rows, none left pending or claimed)', !!st && st.n === 2 && st.open === 0, JSON.stringify(st));
+    check('Expo answered for the fake tokens: sent, or skipped as no_registered_device (never an unexplained skip)', !!st && /^(sent:-|skipped:no_registered_device),(sent:-|skipped:no_registered_device)$/.test(st.s ?? ''), st?.s);
     const left = sql(`select (select count(*) from public.push_tokens where user_id in ('${A.id}', '${B.id}')) as tokens, (select count(*) from public.notification_claims where user_id in ('${A.id}', '${B.id}') and state in ('claimed', 'dispatching')) as stuck`, { write: false })[0];
     check('no claim is stuck, and the not-registered tokens were removed', left.stuck === 0 && (!/no_registered_device/.test(st?.s ?? '') || left.tokens === 0), JSON.stringify(left));
     const tick = sql("select ok, note from public.job_runs where job = 'tick' order by started_at desc limit 1", { write: false })[0];

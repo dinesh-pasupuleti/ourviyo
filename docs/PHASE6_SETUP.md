@@ -1,41 +1,35 @@
 # Phase 6 owner setup (push notifications, Android first)
 
-Facts only. Everything here is **free tier**, and every secret is typed by you at a hidden prompt or pasted into the vendor's own web form: **never paste a key, token, URL or project reference into chat, Git, a log, `app.json` or a `.env` file that is tracked.** The notifications **kill switch stays OFF** (`app_config.notifications_enabled = false`) until every step below is done and verified; Apple (iPhone) setup is **deferred to Phase 7**.
+Everything here is free tier. Type or paste secrets only into the vendor's web form: never into chat, Git, a command line or a tracked file. The kill switch stays **off** (`app_config.notifications_enabled = false`) until you approve activation.
 
-## 0. What is already in the repository (done by Claude)
-Migrations 26 and 27 (not yet deployed until you run the push), the `send-notifications` Edge Function, `expo-notifications`, the client code, `eas.json` (an internal Android APK profile named `preview`, no `expo-dev-client` needed) and the `expo-notifications` entry in `app.json`.
+## Already done (2026-12-13)
+- Migrations 26 and 27 deployed to `ourviyo-dev`.
+- EAS project `ourviyo` created; its public project ID is in `app.json`. `eas.json` selects the `preview` and `production` EAS environments.
+- `send-notifications` Edge Function deployed (refuses to run without `EXPO_ACCESS_TOKEN`).
+- Vault secret `notify_function_url` created.
 
-## 1. Deploy migrations 26 and 27 to ourviyo-dev (your terminal, needs the database password)
-```
-supabase db push --remote=<ref> --dry-run --skip-vault     # must list exactly the two notification migrations, in order
-supabase db push --remote=<ref> --skip-vault
-```
-Then tell Claude: it regenerates `src/types/database.types.ts`, runs the concurrency scenarios and finishes the client.
+## A. Needed to close Phase 6 (about 10 minutes)
+1. **Create an Expo access token** (your personal Expo account, the one that owns the project): <https://expo.dev/settings/access-tokens>. On the same page, turn on **Enhanced Security for Push Notifications**.
+2. **Add it to Supabase** as a secret named `EXPO_ACCESS_TOKEN`: <https://supabase.com/dashboard/project/_/functions/secrets> (choose `ourviyo-dev`).
+3. **Run the full chain test** from the repository root (asks for the privileged key at a hidden prompt; fake device tokens only; turns the kill switch on for a few minutes and restores it):
+   ```sh
+   node --env-file=.env.local scripts/integration/notify-e2e.mjs --chain
+   ```
+   Keys: <https://supabase.com/dashboard/project/_/settings/api-keys>. Send Claude the PASS/FAIL lines.
 
-## 2. Expo account and project (free)
-1. Create or sign in to a free account at expo.dev.
-2. In the repository: `npx eas-cli login`, then `npx eas-cli init`. This creates the project and writes a **project id** into `app.json` (`extra.eas.projectId`). A project id is an identifier, not a secret, but this repository is public: **tell Claude before committing it**, so you decide whether it is committed.
-3. Create an **access token** with "Enhanced Security for Push Notifications" enabled: expo.dev, Account settings, Access tokens, create a token for this project, then turn on *Enhanced push security* (project settings, Notifications). Copy the token once: it goes only into step 5.
+## B. Needed for the Android device pass (Phase 7; not needed to close Phase 6)
+4. **Firebase project** (Analytics off): <https://console.firebase.google.com>. Add an Android app with package `com.ourviyo.app` and download `google-services.json` to `~/Downloads`.
+5. **FCM v1 key:** <https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk> -> Generate new private key. Upload it at <https://expo.dev> -> project `ourviyo` -> Credentials -> Android -> `com.ourviyo.app` -> FCM V1 service account key. Then delete the downloaded key file.
+6. **Build variables.** First check that `.env.local` holds only the two `EXPO_PUBLIC_*` values (the push uploads every line of it):
+   ```sh
+   npx eas-cli@latest env:push --environment preview --path .env.local
+   npx eas-cli@latest env:set --environment preview --name GOOGLE_SERVICES_JSON --type file --visibility secret --value ~/Downloads/google-services.json
+   ```
+7. **Build and install the APK** (Expo Go cannot receive push on Android):
+   ```sh
+   npx eas-cli@latest build --platform android --profile preview
+   ```
+   Then work through the Phase 6 list in `docs/PRE_BETA_MANUAL_TESTING.md`.
 
-## 3. Firebase and Android FCM v1 (free)
-1. console.firebase.google.com: create a project (Analytics not needed).
-2. Add an **Android app** with package name `com.ourviyo.app`. Download `google-services.json`. Keep it **out of Git** (`google-services.json` is in `.gitignore`).
-3. Firebase, Project settings, Service accounts, **Generate new private key** (a JSON file). Do not open it in chat.
-4. Upload that JSON to Expo: `npx eas-cli credentials` -> Android -> the `preview` profile -> Google Service Account -> *FCM V1 service account key* (or expo.dev -> project -> Credentials). Then delete the downloaded JSON from your Downloads folder.
-5. Give the file to EAS Build as a **file secret** (it is not committed): `npx eas-cli env:create --name GOOGLE_SERVICES_JSON --type file --visibility secret --environment preview` and choose the downloaded file (`app.config.ts` already reads it). Delete your local copy afterwards if you do not build locally.
-
-## 4. Build and install the Android test build (free plan: about 30 builds a month)
-The app's `EXPO_PUBLIC_*` values are needed at build time: `npx eas-cli env:create` (visibility: *sensitive*; these two values are embedded in the app bundle anyway, so they are not secrets, but they are kept out of Git), names `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`, environment `preview` (add `"environment": "preview"` to the `preview` profile in `eas.json` if EAS does not pick it up). Then `npx eas-cli build --platform android --profile preview` and install the APK on your phone (or an Android emulator with Google Play services; the app treats a failed token fetch as "notifications unavailable"). Expo Go cannot receive push on Android.
-
-## 5. Edge Function and secrets (your terminal)
-```
-supabase functions deploy send-notifications --project-ref <ref> --no-verify-jwt
-supabase secrets set EXPO_ACCESS_TOKEN --project-ref <ref>        # paste the token at the hidden prompt, nothing on the command line
-```
-The function **refuses to run** (nothing claimed, nothing sent) when `EXPO_ACCESS_TOKEN` is missing.
-
-## 6. Vault: the function URL (hidden prompt, as for cleanup)
-Create the Vault secret named `notify_function_url` with the function's URL (`https://<ref>.functions.supabase.co/send-notifications`). Use the same method you used for `cleanup_function_url` (docs/OPERATIONS.md). The URL is never put in Git.
-
-## 7. Enable (only after Claude confirms the checks)
-The kill switch is flipped by a reviewed one-line migration (`notifications_enabled = true`), never from the dashboard. Claude prepares it; you run the push.
+## Activation (later, needs your approval)
+The kill switch is turned on only by a reviewed one-line migration, never from the dashboard. iPhone push needs the paid Apple Developer membership and is planned in `docs/PHASE7_PLAN.md`.

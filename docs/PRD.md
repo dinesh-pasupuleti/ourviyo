@@ -192,7 +192,7 @@ Specified in `docs/ARCHITECTURE.md`; summary: request-time freeze enforcement, p
 |---|---|---|
 | D13 compliance: privacy policy, terms, report/block, account-deletion UX and legal retention, app-store requirements (verify before submission). The 18+ self-declaration mechanism is approved (D10) but is not legal compliance | Unresolved (partially: age mechanism) | Phase 7 (drafts tracked from Phase 2) |
 | D16 brand: direction approved (First Light); final logo, palette values and type are Delegated and reviewed in Phase 2 | Direction approved | Phase 2 |
-| Quiet-hours definition and whether they also apply to highlight-ready notifications | Unresolved | Phase 6 |
+| Quiet hours | **Approved 2026-12-12:** optional, off by default; reminders inside them are dropped; highlight-ready waits until they end, within 12 hours (`docs/PHASE6_PLAN.md` section 21) | Done |
 | Cap on daily notification volume | Unresolved | Phase 6 |
 | Ownership-transfer consent and notification UX | Unresolved (immediate transfer to a current member is the Delegated assumption) | Phase 3 |
 | Whether removal of members by the creator is limited to this basic power (D15 references removal) | Unresolved beyond basic removal | Phase 3 |

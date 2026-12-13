@@ -18,10 +18,12 @@ export type Database = {
         Row: {
           active_day_start: string
           caption_max_chars: number
+          daily_notification_cap: number
           default_photo_limit: number
           id: boolean
           max_circle_members: number
           max_circles_per_user: number
+          notifications_enabled: boolean
           pending_upload_ttl_minutes: number
           photo_limit_options: number[]
           reminder_lead_minutes: number
@@ -37,10 +39,12 @@ export type Database = {
         Insert: {
           active_day_start?: string
           caption_max_chars?: number
+          daily_notification_cap?: number
           default_photo_limit?: number
           id?: boolean
           max_circle_members?: number
           max_circles_per_user?: number
+          notifications_enabled?: boolean
           pending_upload_ttl_minutes?: number
           photo_limit_options?: number[]
           reminder_lead_minutes?: number
@@ -55,10 +59,12 @@ export type Database = {
         Update: {
           active_day_start?: string
           caption_max_chars?: number
+          daily_notification_cap?: number
           default_photo_limit?: number
           id?: boolean
           max_circle_members?: number
           max_circles_per_user?: number
+          notifications_enabled?: boolean
           pending_upload_ttl_minutes?: number
           photo_limit_options?: number[]
           reminder_lead_minutes?: number
@@ -77,6 +83,7 @@ export type Database = {
           attempts: number
           claimed_at: string | null
           k: number
+          notify_claim_id: string | null
           send_at: string
           sent_at: string | null
           skip_reason: string | null
@@ -89,6 +96,7 @@ export type Database = {
           attempts?: number
           claimed_at?: string | null
           k: number
+          notify_claim_id?: string | null
           send_at: string
           sent_at?: string | null
           skip_reason?: string | null
@@ -100,6 +108,7 @@ export type Database = {
           attempts?: number
           claimed_at?: string | null
           k?: number
+          notify_claim_id?: string | null
           send_at?: string
           sent_at?: string | null
           skip_reason?: string | null
@@ -684,6 +693,72 @@ export type Database = {
           },
         ]
       }
+      notification_claims: {
+        Row: {
+          claim_id: string
+          created_at: string
+          dispatched_at: string | null
+          kind: string
+          local_date: string
+          state: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          claim_id: string
+          created_at?: string
+          dispatched_at?: string | null
+          kind: string
+          local_date: string
+          state?: string
+          user_id: string
+        }
+        Update: {
+          claim_id?: string
+          created_at?: string
+          dispatched_at?: string | null
+          kind?: string
+          local_date?: string
+          state?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_claims_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notification_daily_counts: {
+        Row: {
+          local_date: string
+          n: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          local_date: string
+          n?: number
+          user_id: string
+        }
+        Update: {
+          local_date?: string
+          n?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_daily_counts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notification_prefs: {
         Row: {
           capture_reminders_enabled: boolean
@@ -719,6 +794,60 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      notification_secrets: {
+        Row: {
+          singleton: boolean
+          tag_salt: string
+        }
+        ComputedFields: never
+        Insert: {
+          singleton?: boolean
+          tag_salt: string
+        }
+        Update: {
+          singleton?: boolean
+          tag_salt?: string
+        }
+        Relationships: []
+      }
+      notification_state: {
+        Row: {
+          credential_error_at: string | null
+          last_dispatch_at: string | null
+          singleton: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          credential_error_at?: string | null
+          last_dispatch_at?: string | null
+          singleton?: boolean
+        }
+        Update: {
+          credential_error_at?: string | null
+          last_dispatch_at?: string | null
+          singleton?: boolean
+        }
+        Relationships: []
+      }
+      notify_nonces: {
+        Row: {
+          expires_at: string
+          issued_at: string
+          nonce_hash: string
+        }
+        ComputedFields: never
+        Insert: {
+          expires_at: string
+          issued_at: string
+          nonce_hash: string
+        }
+        Update: {
+          expires_at?: string
+          issued_at?: string
+          nonce_hash?: string
+        }
+        Relationships: []
       }
       ownership_transfer_requests: {
         Row: {
@@ -813,9 +942,82 @@ export type Database = {
         }
         Relationships: []
       }
+      push_deliveries: {
+        Row: {
+          created_at: string
+          id: string
+          kind: string
+          outcome: string | null
+          receipt_checked_at: string | null
+          receipt_claimed_until: string | null
+          ticket_id: string
+          token_hash: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          kind: string
+          outcome?: string | null
+          receipt_checked_at?: string | null
+          receipt_claimed_until?: string | null
+          ticket_id: string
+          token_hash: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          kind?: string
+          outcome?: string | null
+          receipt_checked_at?: string | null
+          receipt_claimed_until?: string | null
+          ticket_id?: string
+          token_hash?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_deliveries_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      push_token_rate: {
+        Row: {
+          calls: number
+          user_id: string
+          window_start: string
+        }
+        ComputedFields: never
+        Insert: {
+          calls?: number
+          user_id: string
+          window_start: string
+        }
+        Update: {
+          calls?: number
+          user_id?: string
+          window_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_token_rate_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       push_tokens: {
         Row: {
           platform: string
+          session_id: string | null
           token: string
           updated_at: string
           user_id: string
@@ -823,12 +1025,14 @@ export type Database = {
         ComputedFields: never
         Insert: {
           platform: string
+          session_id?: string | null
           token: string
           updated_at?: string
           user_id: string
         }
         Update: {
           platform?: string
+          session_id?: string | null
           token?: string
           updated_at?: string
           user_id?: string
@@ -926,7 +1130,10 @@ export type Database = {
         Row: {
           attempts: number
           notified_at: string | null
+          notify_claim_id: string | null
           notify_claimed_at: string | null
+          notify_skip_reason: string | null
+          notify_status: string
           reveal_at: string
           story_id: string
           user_id: string
@@ -935,7 +1142,10 @@ export type Database = {
         Insert: {
           attempts?: number
           notified_at?: string | null
+          notify_claim_id?: string | null
           notify_claimed_at?: string | null
+          notify_skip_reason?: string | null
+          notify_status?: string
           reveal_at: string
           story_id: string
           user_id: string
@@ -943,7 +1153,10 @@ export type Database = {
         Update: {
           attempts?: number
           notified_at?: string | null
+          notify_claim_id?: string | null
           notify_claimed_at?: string | null
+          notify_skip_reason?: string | null
+          notify_status?: string
           reveal_at?: string
           story_id?: string
           user_id?: string
@@ -1162,6 +1375,10 @@ export type Database = {
           request_id: string
         }[]
       }
+      get_notification_tag: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       get_story: { Args: { p_story: string }; Returns: Json }
       get_submission_options: {
         Args: Record<PropertyKey, never>
@@ -1262,12 +1479,56 @@ export type Database = {
         }[]
       }
       max_story_photos: { Args: Record<PropertyKey, never>; Returns: number }
+      notify_claim: {
+        Args: { p_nonce: string }
+        Returns: {
+          claim_id: string
+          kind: string
+          story_id: string
+          user_id: string
+        }[]
+      }
+      notify_complete: {
+        Args: { p_claim: string; p_results: Json; p_unconfirmed?: boolean }
+        Returns: string
+      }
+      notify_note_credential_error: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      notify_receipts_due: {
+        Args: { p_limit?: number }
+        Returns: {
+          id: string
+          ticket_id: string
+        }[]
+      }
+      notify_recheck: {
+        Args: { p_claims: string[] }
+        Returns: {
+          claim_id: string
+          kind: string
+          platforms: string[]
+          story_id: string
+          tag: string
+          tokens: string[]
+          ttl_seconds: number
+          user_id: string
+        }[]
+      }
+      notify_release: { Args: { p_claim: string }; Returns: string }
+      notify_settle_receipts: { Args: { p_results: Json }; Returns: number }
+      notify_status: { Args: Record<PropertyKey, never>; Returns: Json }
       redeem_invite: {
         Args: { p_code: string }
         Returns: {
           circle_id: string
           status: string
         }[]
+      }
+      register_push_token: {
+        Args: { p_platform: string; p_token: string }
+        Returns: undefined
       }
       remove_member: {
         Args: { p_circle: string; p_user: string }
@@ -1288,18 +1549,21 @@ export type Database = {
       }
       requeue_dead_cleanup: { Args: { p_ids: number[] }; Returns: number }
       revoke_invite: { Args: { p_invite: string }; Returns: undefined }
+      set_notification_toggles: {
+        Args: { p_capture: boolean; p_highlight: boolean }
+        Returns: undefined
+      }
       set_photo_limit: {
         Args: { p_circle: string; p_limit: number }
         Returns: string
       }
-      // TODO(phase6): hand-added until `supabase gen types` is rerun after migrations 26 and 27 are deployed; regeneration replaces these.
-      get_notification_tag: { Args: Record<PropertyKey, never>; Returns: string }
-      register_push_token: { Args: { p_platform: string; p_token: string }; Returns: undefined }
-      set_notification_toggles: { Args: { p_capture: boolean | null; p_highlight: boolean | null }; Returns: undefined }
       set_push_opt_in: { Args: { p_on: boolean }; Returns: undefined }
-      set_quiet_hours: { Args: { p_end: string | null; p_start: string | null }; Returns: undefined }
-      unregister_push_token: { Args: { p_token: string }; Returns: undefined }
+      set_quiet_hours: {
+        Args: { p_end: string; p_start: string }
+        Returns: undefined
+      }
       set_timezone: { Args: { p_time_zone: string }; Returns: string }
+      unregister_push_token: { Args: { p_token: string }; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

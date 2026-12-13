@@ -1033,6 +1033,9 @@ def sess(n):
     return f"00000000-0000-4000-8000-0000000d{n:04x}"
 
 
+SYN = f"user_id in (select id from auth.users where email like '{EMAIL_LIKE}')"     # rows belonging to this runner's synthetic users
+
+
 def give_tokens(users):
     for n in users:
         must(f"insert into auth.sessions (id, user_id) values ('{sess(n)}', '{uid(n)}');")
@@ -1042,6 +1045,10 @@ def give_tokens(users):
 
 def notify_story(users):
     circle, story, posts = finalized_story_with(users)
+    # reveal rows are created at freeze time only, and add_member_today adds the later members after it: give them the owner's
+    must(f"insert into public.story_member_reveals (story_id, user_id, reveal_at) select r.story_id, u.id, r.reveal_at "
+         f"from public.story_member_reveals r join auth.users u on u.id = any (array[{','.join(repr(uid(n)) for n in users)}]::uuid[]) "
+         f"where r.story_id = '{story}' and r.user_id = '{uid(users[0])}' on conflict do nothing;")
     give_tokens(users)
     must("update public.app_config set notifications_enabled = true;")
     as_of = must(f"select (max(reveal_at) + interval '1 minute')::text as t from public.story_member_reveals where story_id = '{story}'", readonly=True)[0]["t"]
@@ -1140,7 +1147,7 @@ def s_notify_register_vs_signout():
            f"select set_config('request.jwt.claims', '{{\"sub\":\"{uid(1)}\",\"role\":\"authenticated\",\"session_id\":\"{sess(1)}\"}}', true);\n"
            f"select (public.register_push_token('{tok}', 'ios'))::text as res, pg_sleep({HOLD});")
     out = race_raw_queries([reg, f"select pg_sleep_until(to_timestamp({start}));\ndelete from auth.sessions where id = '{sess(1)}';\nselect 'deleted' as res, pg_sleep({HOLD});"])
-    live = must(f"select private.has_live_push_token('{uid(1)}'::uuid, clock_timestamp()) as l", readonly=True)[0]["l"]
+    live = must(f"select private.has_live_push_token('{uid(1)}'::uuid, clock_timestamp()) as l")[0]["l"]
     reg_ok = out[0] in ("", "None", "null") or out[0].startswith("ERR") and "not_authorized" in out[0]     # registered before the sign-out, or refused after it: both fine
     return live is False and reg_ok, f"results={[x[:40] for x in out]} token live after sign-out={live}"
 
@@ -1172,11 +1179,14 @@ def s_notify_revoke_vs_recheck():
     circle, story, as_of = notify_story([1])
     must(f"select count(*) from private.notify_claim_work({as_of}, 100)")
     cid = must(f"select claim_id::text as c from public.notification_claims where user_id = '{uid(1)}'", readonly=True)[0]["c"]
-    res = race_raw([f"select count(*)::text from private.notify_recheck_core({as_of}, array['{cid}'::uuid])", f"select (with d as (delete from auth.sessions where id = '{sess(1)}' returning 1) select count(*)::text from d)"])
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    wait = f"select pg_sleep_until(to_timestamp({round(now + LEAD, 3)}));\n"
+    res = race_raw_queries([f"{wait}select (select count(*)::text from private.notify_recheck_core({as_of}, array['{cid}'::uuid])) as res, pg_sleep({HOLD});",
+                            f"{wait}with d as (delete from auth.sessions where id = '{sess(1)}' returning 1) select count(*)::text as res, pg_sleep({HOLD}) from d;"])
     st = must(f"select c.state, (select notify_status from public.story_member_reveals where user_id = '{uid(1)}' limit 1) as reveal from public.notification_claims c where c.claim_id = '{cid}'", readonly=True)[0]
     consistent = (res[0] == "1" and st["state"] == "dispatching") or (res[0] == "0" and st["state"] == "released" and st["reveal"] == "pending")
-    live = must(f"select private.can_receive_push('{uid(1)}'::uuid, clock_timestamp()) as l", readonly=True)[0]["l"]
-    return consistent and live is False and not any(x.startswith("ERR") for x in res), f"recheck handed out={res[0]} revoked={res[1]} claim={st['state']}/{st['reveal']} deliverable_after={live}"
+    live = must(f"select private.can_receive_push('{uid(1)}'::uuid, clock_timestamp()) as l")[0]["l"]
+    return consistent and res[1] == "1" and live is False and not any(x.startswith("ERR") for x in res), f"recheck handed out={res[0]} revoked={res[1]} claim={st['state']}/{st['reveal']} deliverable_after={live}"
 
 
 SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double_redeem_same_user,
