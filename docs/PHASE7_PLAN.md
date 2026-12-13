@@ -24,6 +24,13 @@ Risks: the Free project pauses after a week of inactivity; Android vendor batter
 ## Cycle 1 status (2026-12-13)
 Done: Edge Functions use the new publishable and secret keys (all three redeployed; notification chain 5/5 and cleanup worker verified live; `sign-images` still needs a signed-in check, step 6); app and scripts read `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (legacy name as fallback); builds refuse a secret key in any `EXPO_PUBLIC_*`; `scripts/setup/android-build.sh`. Remaining: the checklist below, then bug fixes.
 
+## Pre-beta review items (deferred to Cycle 2, owner 2026-12-13)
+- Eight SDK 58 alignment updates reported by `expo-doctor` (`@expo/ui`, `expo`, `expo-file-system`, `expo-router`, `expo-secure-store`, `expo-status-bar`, `react-native` 0.88.1 to 0.88.2, `react-native-screens`).
+- Three moderate `npm audit` findings (`minimatch` through `@expo/fingerprint`); never `npm audit fix --force`.
+- EAS Update: `runtimeVersion` follows the app version, so bump the version for any native change before publishing an update (or switch to the `fingerprint` policy). No update may be published without owner approval.
+
+Build note: the first preview build failed in `npm ci` because a global `legacy-peer-deps=true` wrote a lockfile without peer dependencies; the project `.npmrc` now pins the default.
+
 ## Owner checklist, Cycle 1 (in order)
 Never paste a key or file content into chat.
 1. **New client key.** <https://supabase.com/dashboard/project/_/settings/api-keys> (project `ourviyo-dev`): copy the **publishable** key. In `.env.local` add `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<it>` and delete the `..._ANON_KEY` line.
