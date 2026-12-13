@@ -15,7 +15,7 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Production sign-in settings: OTP-only hook, invite-only hook, code-only emails, email sender, MFA off; password probe SAFE
 - [ ] Tester email addresses added to the allow-list; code delivery checked
 - [ ] Restore rehearsed with a development backup, then a first production backup (`scripts/ops/backup.py`)
-- [ ] APK built against production (`eas build --profile beta`) and installed on the owner's phone
+- [ ] APK built against production (`eas build --profile production`) and installed on the owner's phone
 - [ ] Photo end-to-end suite passed (development)
 - [ ] Android device: morning highlight, playback, collage, Memories
 - [ ] Android device: report and block between two accounts; second account sees nothing before 8 AM
