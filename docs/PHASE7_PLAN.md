@@ -28,10 +28,13 @@ Done: Edge Functions use the new publishable and secret keys (all three redeploy
 - Eight SDK 58 alignment updates reported by `expo-doctor` (`@expo/ui`, `expo`, `expo-file-system`, `expo-router`, `expo-secure-store`, `expo-status-bar`, `react-native` 0.88.1 to 0.88.2, `react-native-screens`).
 - Three moderate `npm audit` findings (`minimatch` through `@expo/fingerprint`); never `npm audit fix --force`.
 - EAS Update: `runtimeVersion` follows the app version, so bump the version for any native change before publishing an update (or switch to the `fingerprint` policy). No update may be published without owner approval.
+- APK manifest (build 1.0.0 (1), commit `45386e9`): review `allowBackup=true` (confirm only the SecureStore exclusion is needed) and unused library permissions (biometric and fingerprint, launcher badges, install referrer).
 
 Build note: the first preview build failed in `npm ci` because a global `legacy-peer-deps=true` wrote a lockfile without peer dependencies; the project `.npmrc` now pins the default.
 
 ## Owner checklist, Cycle 1 (in order)
+Steps 1 to 4 are done: the preview APK built on 2026-12-13 (EAS build `47e09b76`, install page on expo.dev, expires 2026-12-27). Device results are pending.
+
 Never paste a key or file content into chat.
 1. **New client key.** <https://supabase.com/dashboard/project/_/settings/api-keys> (project `ourviyo-dev`): copy the **publishable** key. In `.env.local` add `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<it>` and delete the `..._ANON_KEY` line.
 2. **Firebase** (free, Analytics off): <https://console.firebase.google.com> -> new project -> add an Android app with package `com.ourviyo.app` -> download `google-services.json` to `~/Downloads`.
