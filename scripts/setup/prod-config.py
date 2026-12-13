@@ -15,7 +15,9 @@ if len(args) != 1 or not re.fullmatch(r"[a-z]{20}", args[0]):
     sys.exit(__doc__)
 ref = args[0]
 dev = root / "supabase/.temp/project-ref"
-if dev.exists() and dev.read_text().strip() == ref:
+if not dev.exists():
+    sys.exit("refusing: supabase/.temp/project-ref is missing, so the development project cannot be ruled out")
+if dev.read_text().strip() == ref:
     sys.exit("refusing: that is the linked development project")
 
 text = (root / "supabase/config.jsonc").read_text()

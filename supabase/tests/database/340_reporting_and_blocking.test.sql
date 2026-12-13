@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(24);
+select plan(29);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -104,12 +104,19 @@ select is(pg_temp.zb_seen(3), pg_temp.zb_want((select p1 from zb_p), (select p2 
 select is(pg_temp.zb_rows(2, 'select count(*)::text from public.daily_posts where user_id = ' || quote_literal(pg_temp.zb_u(1))), '0', '8 table reads hide it too');
 select is(pg_temp.zb_rows(2, 'select count(*)::text from storage.objects where bucket_id = ''photos'''), '0', '9 direct Storage reads stay closed');
 select is((pg_temp.zb_get(2, now(), pg_temp.zb_story(1))::jsonb -> 'posts') @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.zb_u(1))), false, '10 the story omits the blocked author');
-select ok((pg_temp.zb_get(2, now(), pg_temp.zb_story(1))::jsonb ->> 'manifest') is not null, '11 the animated highlight stays available');
+select is((select (j ->> 'manifest') is null and not (j ->> 'updating')::boolean from (select pg_temp.zb_get(2, now(), pg_temp.zb_story(1))::jsonb as j) x), true,
+          '11 no manifest (it names every photo), and not shown as updating');
 select is((select photo_count from private.list_memories_core(pg_temp.zb_u(2), now(), null, null, null, 10)), 2, '12 memories count only what the viewer may see');
 select is(pg_temp.zb_rows(2, 'select count(*)::text from public.list_blocked_members()'), '1', '13 the blocker sees the list');
 select is(pg_temp.zb_rows(1, 'select count(*)::text from public.list_blocked_members()'), '0', '14 the blocked person does not');
 select is(pg_temp.zb_rows(2, 'select count(*)::text from public.member_blocks'), 'ERR 42501 permission denied for table member_blocks', '15 the table itself is closed');
+select is((pg_temp.zb_get(1, now(), pg_temp.zb_story(1))::jsonb ->> 'manifest'), null, '11a nor does the blocked person get one');
+select isnt((pg_temp.zb_get(3, now(), pg_temp.zb_story(1))::jsonb ->> 'manifest'), null, '11b others keep the animated highlight');
+select is(pg_temp.zb_rows(1, 'select count(*)::text from public.story_manifests') || ',' || pg_temp.zb_rows(3, 'select count(*)::text from public.story_manifests'), '0,1',
+          '11c the table follows the same rule');
+select is(pg_temp.zb_rows(1, format('select public.report_photo(%L, ''other'')::text', (select p2 from zb_p))), 'ERR P0002 not_available', '11d a hidden photo cannot be reported');
 select is(pg_temp.zb_rows(2, format('select public.unblock_member(%L)::text', pg_temp.zb_u(1))), 'null', '16 unblock');
+select isnt((pg_temp.zb_get(1, now(), pg_temp.zb_story(1))::jsonb ->> 'manifest'), null, '16a the manifest returns');
 select is(pg_temp.zb_seen(1), pg_temp.zb_want((select p1 from zb_p), (select p2 from zb_p), (select p6 from zb_p)), '17 photos return for both');
 
 select is(pg_temp.zb_rows(5, format('select public.report_photo(%L, ''other'')::text', (select p1 from zb_p))), 'ERR P0002 not_available', '18 an outsider cannot report');

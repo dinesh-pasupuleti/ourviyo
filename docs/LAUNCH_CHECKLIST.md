@@ -8,6 +8,7 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Owner reads and accepts the privacy policy and terms
 - [x] Account deletion in the app (existing; covers the new tables by cascade)
 - [x] Independent security review: no Critical or High defect in photo access paths
+- [x] Second review of reporting, blocking, sign-up and backup code: no Critical or High; Medium findings fixed (migration 31, restore safeguards)
 - [x] Invite-only sign-up hook written (migration 29; pgTAP 350)
 - [x] Production project created (Tokyo); 30 migrations, 3 functions, scheduler and Vault URLs in place (14 December)
 - [x] Production matches development: RLS, grants, functions, policies, bucket, triggers, scheduler (`scripts/setup/prod-verify.py`); notifications off; functions reject anonymous calls
@@ -20,6 +21,7 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Android device: morning highlight, playback, collage, Memories
 - [ ] Android device: report and block between two accounts; second account sees nothing before 8 AM
 - [ ] Android device: quiet hours, reminders off, highlights off
+- [ ] Before notifications: make the highlight notification skip stories where everything is hidden from the recipient
 - [ ] Decision: enable production notifications
 
 ## iOS (parallel)
@@ -29,6 +31,8 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Same device checks as Android
 
 ## Accepted for the beta, review before any public release
+- The invite-only sign-up answer lets someone test whether a guessed address is on the list
+- After a restore, deletions made since the backup must be repeated by hand
 - Dependency patch updates reported by `expo-doctor`; three moderate `npm audit` findings in build tooling
 - No captcha; sign-in code guessing is limited per IP address only
 - Image dimensions are declared by the uploading device

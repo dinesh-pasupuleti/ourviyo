@@ -40,7 +40,7 @@ Photos stay until you delete them, the circle is deleted, or you delete your acc
 
 You can delete your account in Settings. This removes your profile, photos and memberships. Reports you made are deleted with it.
 
-Manual backups may keep copies for up to 35 days before they are destroyed. Sign-in security records may be kept by our provider for longer.
+Manual backups may keep copies for up to 35 days before they are destroyed. If we ever have to restore from a backup, things deleted after it was made could come back; tell us and we will delete them again. Sign-in security records may be kept by our provider for longer.
 
 ## Your choices
 

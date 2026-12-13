@@ -107,7 +107,8 @@ def psql(env, script):
     p = subprocess.run([tool("psql"), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"], input=script, env=env,
                        capture_output=True, text=True, timeout=600)
     if p.returncode:
-        stop("database error: " + p.stderr.strip()[-500:])     # server errors only; data is never echoed
+        errors = [x for x in p.stderr.splitlines() if "ERROR:" in x]   # CONTEXT and DETAIL lines can quote rows
+        stop("database error: " + (errors[0][:300] if errors else "connection failed"))
     return p.stdout
 
 
@@ -193,6 +194,9 @@ def rehearse(folder):
 
 def restore(folder, ref):
     manifest = read_manifest(folder)
+    if (ref == dev_ref()) != (manifest["ref"] == dev_ref()):
+        stop("development and production data must never cross")
+    print("WARNING: accounts and photos deleted after this backup will come back. You must delete them again before anyone signs in.")
     env = connection(ref)
     if psql(env, "select count(*) from auth.users;\n").strip() != "0":
         stop("the target already has accounts; restore only into a new, empty project")
