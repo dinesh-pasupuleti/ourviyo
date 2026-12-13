@@ -7,6 +7,7 @@
 // A revocation between steps 2 and 3 can still yield a URL valid for at most 300 s. Nothing here logs URLs, paths, ids,
 // tokens or captions: only counts and error classes.
 import { createClient } from '@supabase/supabase-js';
+import { defaultApiKey } from '../_shared/keys.ts';
 
 const MAX_BODY_BYTES = 4096;
 const MAX_IDS = 50;
@@ -96,8 +97,8 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
   if (!parsed) return reply(400, { error: 'invalid_request' });
 
   const url = Deno.env.get('SUPABASE_URL');
-  const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const anonKey = defaultApiKey(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS'), 'sb_publishable_');
+  const serviceKey = defaultApiKey(Deno.env.get('SUPABASE_SECRET_KEYS'), 'sb_secret_');
   if (!url || !anonKey || !serviceKey) {
     console.error('sign-images: error_class=config_missing');
     return reply(500, { error: 'server_error' });

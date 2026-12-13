@@ -6,6 +6,7 @@
 // Deletion is idempotent: success and "not found" both count as success. Rows are acknowledged with the claim_id they were
 // handed, so a slow worker whose lease expired cannot acknowledge a newer claim.
 import { createClient } from '@supabase/supabase-js';
+import { defaultApiKey } from '../_shared/keys.ts';
 
 const TIME_BUDGET_MS = 20_000;
 const PER_CALL_TIMEOUT_MS = 5_000;
@@ -58,7 +59,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
   if (!NONCE.test(nonce)) return reply(401, { error: 'unauthorized' });   // the body is never read
 
   const url = Deno.env.get('SUPABASE_URL');
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const serviceKey = defaultApiKey(Deno.env.get('SUPABASE_SECRET_KEYS'), 'sb_secret_');
   if (!url || !serviceKey) {
     console.error('cleanup-storage: error_class=config_missing');
     return reply(500, { error: 'server_error' });

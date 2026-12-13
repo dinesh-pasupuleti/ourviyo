@@ -17,19 +17,8 @@ Everything here is free tier. Type or paste secrets only into the vendor's web f
    ```
    Keys: <https://supabase.com/dashboard/project/_/settings/api-keys>. Send Claude the PASS/FAIL lines.
 
-## B. Needed for the Android device pass (Phase 7; not needed to close Phase 6)
-4. **Firebase project** (Analytics off): <https://console.firebase.google.com>. Add an Android app with package `com.ourviyo.app` and download `google-services.json` to `~/Downloads`.
-5. **FCM v1 key:** <https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk> -> Generate new private key. Upload it at <https://expo.dev> -> project `ourviyo` -> Credentials -> Android -> `com.ourviyo.app` -> FCM V1 service account key. Then delete the downloaded key file.
-6. **Build variables.** First check that `.env.local` holds only the two `EXPO_PUBLIC_*` values (the push uploads every line of it):
-   ```sh
-   npx eas-cli@latest env:push --environment preview --path .env.local
-   npx eas-cli@latest env:set --environment preview --name GOOGLE_SERVICES_JSON --type file --visibility secret --value ~/Downloads/google-services.json
-   ```
-7. **Build and install the APK** (Expo Go cannot receive push on Android):
-   ```sh
-   npx eas-cli@latest build --platform android --profile preview
-   ```
-   Then work through the Phase 6 list in `docs/PRE_BETA_MANUAL_TESTING.md`.
+## B. Android device pass
+Superseded by the single ordered checklist in `docs/PHASE7_PLAN.md`.
 
 ## Activation (later, needs your approval)
 The kill switch is turned on only by a reviewed one-line migration, never from the dashboard. iPhone push needs the paid Apple Developer membership and is planned in `docs/PHASE7_PLAN.md`.

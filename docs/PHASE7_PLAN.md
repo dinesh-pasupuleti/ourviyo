@@ -20,3 +20,30 @@ Goal: a working, secure, polished beta for at most 12 testers. Notification acti
 Out of scope: web, analytics, scale work beyond 12 users.
 
 Risks: the Free project pauses after a week of inactivity; Android vendor battery limits can delay reminders; no physical-device behaviour has been verified on Android in any phase.
+
+## Cycle 1 status (2026-12-13)
+Done: Edge Functions use the new publishable and secret keys (all three redeployed; notification chain 5/5 and cleanup worker verified live; `sign-images` still needs a signed-in check, step 6); app and scripts read `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (legacy name as fallback); builds refuse a secret key in any `EXPO_PUBLIC_*`; `scripts/setup/android-build.sh`. Remaining: the checklist below, then bug fixes.
+
+## Owner checklist, Cycle 1 (in order)
+Never paste a key or file content into chat.
+1. **New client key.** <https://supabase.com/dashboard/project/_/settings/api-keys> (project `ourviyo-dev`): copy the **publishable** key. In `.env.local` add `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<it>` and delete the `..._ANON_KEY` line.
+2. **Firebase** (free, Analytics off): <https://console.firebase.google.com> -> new project -> add an Android app with package `com.ourviyo.app` -> download `google-services.json` to `~/Downloads`.
+3. **FCM v1 key:** <https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk> -> Generate new private key. Upload it at <https://expo.dev> -> project `ourviyo` -> Credentials -> Android -> `com.ourviyo.app` (add the identifier if asked) -> FCM V1 service account key. Delete the downloaded key file.
+4. **Build** (repository root; answer **yes** if asked to generate a keystore):
+   ```sh
+   bash scripts/setup/android-build.sh
+   ```
+5. **Install** the APK on your Android phone from the link or QR code the build prints (allow installing from that source).
+6. **Signed-in backend check** with a **secret** key from the page in step 1 (hidden prompt):
+   ```sh
+   node --env-file=.env.local scripts/integration/photos-e2e.mjs
+   ```
+7. **On the phone** (note PASS or FAIL and a screenshot for failures; a second account can be another email of yours):
+   - Sign in by email code, set name and time zone; kill the app and reopen (still signed in).
+   - Create a circle; join it from the second account (code and `ourviyo://join` link).
+   - Share a camera photo and a library photo; check orientation, replace one, delete one; try with the network off.
+   - Settings: turn on notifications (system prompt appears only from "Turn on"); set and clear quiet hours.
+   - Next morning after 8 AM: open the highlight, play it, open the collage and a photo, open Memories.
+   - Large text, dark mode, Android back button on each screen; app switcher shows no photo; sign out.
+8. **Push on the phone:** reminders need the kill switch ON in `ourviyo-dev`. Tell Claude when you are ready; it is turned on for a short, agreed window around a reminder time and then off.
+9. **After 1 to 8 pass:** on the page in step 1, disable the legacy `anon` and `service_role` keys (reversible there), then tell Claude to re-verify.

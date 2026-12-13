@@ -19,8 +19,8 @@ import { runAllCleanupSteps } from '../lib/storage-verify.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const URL_ = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const ANON = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-if (!URL_ || !ANON) { console.error('Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in .env.local'); process.exit(2); }
+const ANON = (process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+if (!URL_ || !ANON) { console.error('Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY in .env.local'); process.exit(2); }
 const BASE = URL_.replace(/\/+$/, '');
 const ref = readFileSync(join(root, 'supabase', '.temp', 'project-ref'), 'utf8').trim();
 if (!new URL(BASE).hostname.startsWith(`${ref}.`)) { console.error('The URL in .env.local does not belong to the linked ourviyo-dev project. Nothing was created.'); process.exit(2); }

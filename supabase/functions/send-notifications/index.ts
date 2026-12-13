@@ -10,6 +10,7 @@ import {
   addOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaims, parseReceipts, parseRecheckRows,
   type SendOutcome,
 } from './logic.ts';
+import { defaultApiKey } from '../_shared/keys.ts';
 
 const NONCE = /^[0-9a-f]{64}$/;
 const SEND_URL = 'https://exp.host/--/api/v2/push/send';
@@ -39,7 +40,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
   if (!NONCE.test(nonce)) return reply(401, { error: 'unauthorized' });             // the body is never read
 
   const url = Deno.env.get('SUPABASE_URL');
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const serviceKey = defaultApiKey(Deno.env.get('SUPABASE_SECRET_KEYS'), 'sb_secret_');
   const accessToken = Deno.env.get('EXPO_ACCESS_TOKEN');                           // enhanced push security: REQUIRED
   if (!url || !serviceKey || !accessToken) {                                        // fail safe: with no credential nothing is claimed or sent
     console.error(`send-notifications: error_class=config_missing credential=${accessToken ? 'present' : 'missing'}`);
