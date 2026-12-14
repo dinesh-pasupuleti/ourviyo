@@ -67,13 +67,13 @@ A display photo targets about 120 KB plus a thumbnail, so 900 MB holds roughly 6
 |---|---|
 | Report, block, account deletion, terms agreement | Done |
 | Photo screening, word filter | Built; **device test pending** |
-| Demo circle (7 days of drawn pictures, 4 synthetic people) | Built and rehearsed; not seeded anywhere |
+| Demo circle (7 days of drawn pictures, 4 synthetic people) | Seeded on development; not on production |
 | Limits, demo sign-in, hidden-story push fix | **On development** (14 December); 33 database test files pass; not on production |
-| Storage monitoring, pause, maintenance, optional retention | **On development**; concurrent upload limit verified with two live connections; live API test (A1) pending; **not tried on a phone** |
+| Storage monitoring, pause, maintenance, optional retention | **On development**; concurrent upload limit verified with two live connections; live controls test passed (15 of 15); **not tried on a phone** |
 | Privacy policy and terms | Rewritten for release; owner to read |
-| Support address `ourviyo@gmail.com` | In the app, privacy policy, terms and `website/support.html`; **the site still has to be published** |
+| Support address `ourviyo@gmail.com` | In the app, privacy policy, terms and `website/support.html`; site published |
 | Production push | Off; needs `EXPO_ACCESS_TOKEN` and approval |
-| Backup and restore | **Not verified**: needs your database password and secret key |
+| Backup and restore | Verified on development, including photo restore; production backup due before deployment |
 | Device verification | **Not done for this build** |
 
 ## Store listing (draft)
@@ -111,38 +111,45 @@ Five, from the TestFlight build signed in to the demo account: Home, story playe
 ## Manual actions (the single list)
 `<dev>` and `<prod>` are project refs. Type passwords and keys only at the hidden prompts, never into chat.
 
-### A. Development checks (no approval needed; about 45 minutes)
-1. New controls, live: `node --env-file=.env.local scripts/integration/controls-e2e.mjs` (development secret key).
-2. Regression, live: the same way, `run.mjs`, `password-probe.mjs`, `photos-e2e.mjs`, `story-e2e.mjs`, `notify-e2e.mjs`.
-3. Sample data: `python3 -I scripts/ops/demo.py seed <dev>`; keep the printed password. Sign in with it in the development app.
-4. Backup and restore: `python3 -I scripts/ops/backup.py save <dev>`, then `python3 -I scripts/ops/backup.py rehearse <folder it printed>`. Pass: `DATABASE OK` and `PHOTOS OK` (step 3 supplies the photos). The rehearsal rolls back.
+Production reference, without typing or printing it: `PROD="$(cat ~/OurviyoBackups/.prod-ref)"`.
+
+### A. Development checks
+- [x] Controls live test: 15 passed (owner, 15 December)
+- [x] Demo circle seeded; backup (9 accounts, 37 tables, 80 photos), restore rehearsal (19,577 rows, rolled back) and photo restore verified
+- [ ] Recommended before production: `node --env-file=.env.local scripts/integration/run.mjs` and `photos-e2e.mjs` (sign-in and upload regression)
+- [ ] Phone testing of the development APK: `DEVICE_TESTING.md`
 
 ### B. Public pages and email
-5. Publish the `website/` folder (Vercel). Open `/support` and `/privacy` on a phone. These two addresses go into App Store Connect.
-6. Turn on 2-Step Verification for ourviyo@gmail.com.
-7. Change the sign-in email sender (`EMAIL_SETUP.md` section 6): add in Brevo, verify, test on development, then production.
+- [x] Website published. **Every push to `main` that changes `website/` publishes it** (Vercel). Support: https://ourviyo-website.vercel.app/support, privacy: https://ourviyo-website.vercel.app/privacy
+- [ ] Turn on 2-Step Verification for ourviyo@gmail.com
+- [ ] Change the sign-in email sender (`EMAIL_SETUP.md` section 6): add in Brevo, verify, test on development, then production
 
-### C. Production (needs your approval first)
-8. `python3 -I scripts/ops/backup.py save <prod>` before anything changes.
-9. `supabase db push --remote=<prod> --dry-run` (expect migrations 32 and 33, plus any not yet applied), then without `--dry-run`. Claude can run this step once you approve it.
-10. `python3 -I scripts/setup/prod-verify.py <prod>` (surfaces match development) and `python3 -I scripts/setup/prod-signin-check.py <prod> <publishable key>` (strangers refused).
-11. `python3 -I scripts/ops/admin.py <prod> status`: expect 12 accounts, permanent retention, nothing paused. Change with `limits max_accounts <n>`.
-12. `python3 -I scripts/ops/demo.py seed <prod>`; keep the password for App Store Connect. Demo accounts do not count toward the 12.
-13. `python3 -I scripts/ops/admin.py <prod> invite <email>` for each person (your own account counts toward the 12).
-14. Notifications, only if you want them at launch: add the `EXPO_ACCESS_TOKEN` function secret, then enable.
+### C. Production deployment (in this order)
+1. Back up (session pooler host from Dashboard, Connect; then database password and secret key, all of production):
+   `python3 -I scripts/ops/backup.py save "$(cat ~/OurviyoBackups/.prod-ref)"`
+   Pass: `SAVED ...  accounts: 1 ... photos: 0` (or more if people have joined). Keep the folder private.
+2. Reply that the backup succeeded and that you approve deployment.
+3. Dry run (done 15 December: exactly migrations 32 and 33): `supabase db push --remote="$PROD" --dry-run`
+4. Deploy: `supabase db push --remote="$PROD" --yes`
+5. Verify: `python3 -I scripts/setup/prod-verify.py "$PROD"` (everything SAME except `config` values; "no accounts yet" fails because your account exists) and `python3 -I scripts/setup/prod-signin-check.py "$PROD" <publishable key>`
+6. `python3 -I scripts/ops/admin.py "$PROD" status`: 12 accounts, permanent retention, nothing paused.
+7. Sign in on the current production app. **If every request fails:** `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor. If sign-in fails: disable the Custom Access Token hook in Authentication, Hooks, and tell Claude.
+8. `python3 -I scripts/ops/demo.py seed "$PROD"` (keep the password for App Store Connect), then `admin.py "$PROD" invite <email>` for each person.
 
-### D. Phone testing (after C)
-15. Install the Android APK from the latest EAS build. Test: sign-in; add a photo; an explicit test image is refused; report and block between two accounts; pause uploads and maintenance, then resume; Save my photos; delete a throwaway account.
+No sign-in settings or functions need deploying: production already matches. Notifications stay off until you add `EXPO_ACCESS_TOKEN` and approve.
 
-### E. Apple and TestFlight
-16. Enrol at https://developer.apple.com/programs/enroll/ (US$99 a year; your legal name is shown).
-17. App Store Connect: accept agreements, declare trader status, create the app for `com.ourviyo.app`.
-18. `npx eas-cli@latest build -p ios --profile production`: sign in with Apple; accept the certificate, profile and push key.
-19. `npx eas-cli@latest submit -p ios --latest` (uploads to TestFlight only). Add testers; repeat step 15 on an iPhone.
-20. Screenshots (from the demo account), listing, privacy answers, age rating, all countries except the EU, review notes, **manual release**.
+### D. Android release (needs approval: it changes the public download)
+- [ ] Phone-check the production APK, attach it to a GitHub release, update `website/release.json`. The page currently offers build 1.0.0 (2), which lacks the screening the privacy policy describes.
+
+### E. Apple and TestFlight (enrolment blocked; Apple Support contacted)
+1. Finish enrolment (US$99 a year; your legal name is shown).
+2. App Store Connect: accept agreements, declare trader status, create the app for `com.ourviyo.app`.
+3. `npx eas-cli@latest build -p ios --profile production`: sign in with Apple; accept the certificate, profile and push key.
+4. `npx eas-cli@latest submit -p ios --latest` (TestFlight only). Add testers; repeat `DEVICE_TESTING.md` on an iPhone.
+5. Screenshots, listing, privacy answers, age rating, all countries except the EU, review notes, **manual release**.
 
 ### F. Submission (needs your separate approval)
-21. Submit for Review. After approval and release: `demo.py disable <prod>`.
+Submit for Review. After approval and release: `demo.py disable "$PROD"`.
 
 ### Every day while public
-`admin.py <prod> reports` and `admin.py <prod> status`; take a backup weekly.
+`admin.py "$PROD" reports` and `status`; take a backup weekly.

@@ -5,6 +5,8 @@ A static page: no framework, build step, tracking or packages. It is not part of
 Preview: `python3 -I -m http.server 4173 --bind 127.0.0.1 --directory website`, then open <http://127.0.0.1:4173>.
 `?platform=android` or `?platform=ios` shows each phone's layout on a computer.
 
+**Vercel publishes this folder on every push to `main`**: treat a commit here as going public.
+
 ## Release a new Android version (owner approval first)
 1. Build with the `production` profile and check the APK.
 2. Create a GitHub release tagged `android-v<version>-<build>` with the file named `ourviyo-<version>-<build>.apk`.
