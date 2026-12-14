@@ -13,10 +13,12 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [x] Production project created (Tokyo); 30 migrations, 3 functions, scheduler and Vault URLs in place (14 December)
 - [x] Production matches development: RLS, grants, functions, policies, bucket, triggers, scheduler (`scripts/setup/prod-verify.py`); notifications off; functions reject anonymous calls
 - [ ] Production Edge secret `EXPO_ACCESS_TOKEN` (needed before notifications) and EAS `production` variables
-- [ ] Production sign-in settings: OTP-only hook, invite-only hook, code-only emails, email sender, MFA off; password probe SAFE
+- [x] Production sign-in settings applied; an uninvited address is refused with a code and with a password
+- [ ] Code delivery, six digits and password refusal checked with the owner's account (`scripts/setup/prod-signin-check.py`)
 - [ ] Tester email addresses added to the allow-list; code delivery checked
 - [ ] Restore rehearsed with a development backup, then a first production backup (`scripts/ops/backup.py`)
-- [ ] APK built against production (`eas build --profile production`) and installed on the owner's phone
+- [x] APK built against production and checked (build 1.0.0 (2), commit `0b075c2`, update channel `production`)
+- [ ] Production APK installed on the owner's phone; smoke tests passed
 - [ ] Photo end-to-end suite passed (development)
 - [ ] Android device: morning highlight, playback, collage, Memories
 - [ ] Android device: report and block between two accounts; second account sees nothing before 8 AM
