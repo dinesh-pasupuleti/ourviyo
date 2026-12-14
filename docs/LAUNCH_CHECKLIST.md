@@ -14,7 +14,7 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [x] Production matches development: RLS, grants, functions, policies, bucket, triggers, scheduler (`scripts/setup/prod-verify.py`); notifications off; functions reject anonymous calls
 - [ ] Production Edge secret `EXPO_ACCESS_TOKEN` (needed before notifications) and EAS `production` variables
 - [x] Production sign-in settings applied; an uninvited address is refused with a code and with a password
-- [ ] Code delivery, six digits and password refusal checked with the owner's account (`scripts/setup/prod-signin-check.py`)
+- [x] Code delivery, six digits and password refusal checked with the owner's account (14 December); test password and session removed
 - [ ] Tester email addresses added to the allow-list; code delivery checked
 - [ ] Restore rehearsed with a development backup, then a first production backup (`scripts/ops/backup.py`)
 - [x] APK built against production and checked (build 1.0.0 (2), commit `0b075c2`, update channel `production`)

@@ -5,7 +5,8 @@
   python3 -I scripts/setup/prod-signin-check.py <ref> <sb_publishable_...> --my-email    OWNER-RUN: code delivery, six digits,
                                                                                          and password sign-in refused
 
-The first form sends no email and must create no account. The second sends one code to the address you type."""
+The first form sends no email and must create no account. The second sends one code to the address you type. It leaves a random, unknown password on that account
+(it cannot be removed with the public key); clear auth.users.encrypted_password by SQL afterwards."""
 import json, re, secrets, sys, urllib.error, urllib.request
 
 args = [a for a in sys.argv[1:] if a != "--my-email"]
