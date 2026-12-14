@@ -7,6 +7,9 @@ begin;
 set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
+-- The development database runs the real scheduler every minute. A tick takes this lock and skips if it is held, so wait
+-- for any live run and keep the lock: this file's ticks are then never skipped, and no live heartbeat lands between them.
+do $lock$ begin perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick')); end $lock$;
 
 select plan(56);
 select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick'));   -- the live per-minute cron tick would otherwise race this file's tick calls (skipped result, extra job_runs row); a skipped real tick is harmless
