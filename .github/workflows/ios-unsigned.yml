@@ -1,0 +1,47 @@
+# Builds an UNSIGNED iOS app for free sideloading (see docs/IOS_SIDELOAD.md).
+# This repository is public, so the build holds no real configuration: the owner's Mac swaps in the
+# JavaScript bundle afterwards (scripts/ios-sideload/inject.sh). No repository secrets are used.
+name: iOS unsigned build
+
+on:
+  push:
+    branches: [ios-sideload]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_SUPABASE_URL: https://placeholder.invalid
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: placeholder-not-a-real-key
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/ios-sideload/configure.mjs
+      - run: npx expo prebuild --platform ios
+      - name: Build without signing
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/Ourviyo.xcworkspace -scheme Ourviyo -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 200
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Ourviyo.app Payload/
+          zip -qry Ourviyo-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ourviyo-unsigned-ipa
+          path: Ourviyo-unsigned.ipa
+          retention-days: 3
+          if-no-files-found: error
