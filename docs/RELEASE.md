@@ -68,12 +68,12 @@ A display photo targets about 120 KB plus a thumbnail, so 900 MB holds roughly 6
 | Report, block, account deletion, terms agreement | Done |
 | Photo screening, word filter | Built; **device test pending** |
 | Demo circle (7 days of drawn pictures, 4 synthetic people) | Seeded on development; not on production |
-| Limits, demo sign-in, hidden-story push fix | **On development** (14 December); 33 database test files pass; not on production |
-| Storage monitoring, pause, maintenance, optional retention | **On development**; concurrent upload limit verified with two live connections; live controls test passed (15 of 15); **not tried on a phone** |
+| Limits, demo sign-in, hidden-story push fix | **Deployed to development and production** (15 December); 33 database test files pass on development |
+| Storage monitoring, pause, maintenance, optional retention | **On development and production**; concurrent upload limit verified with two live connections; live controls test passed (15 of 15); **not tried on a phone** |
 | Privacy policy and terms | Rewritten for release; owner to read |
 | Support address `ourviyo@gmail.com` | In the app, privacy policy, terms and `website/support.html`; site published |
 | Production push | Off; needs `EXPO_ACCESS_TOKEN` and approval |
-| Backup and restore | Verified on development, including photo restore; production backup due before deployment |
+| Backup and restore | Verified on development, including photo restore; production backed up before deployment (15 December) |
 | Device verification | **Not done for this build** |
 
 ## Store listing (draft)
@@ -116,7 +116,7 @@ Production reference, without typing or printing it: `PROD="$(cat ~/OurviyoBacku
 ### A. Development checks
 - [x] Controls live test: 15 passed (owner, 15 December)
 - [x] Demo circle seeded; backup (9 accounts, 37 tables, 80 photos), restore rehearsal (19,577 rows, rolled back) and photo restore verified
-- [ ] Recommended before production: `node --env-file=.env.local scripts/integration/run.mjs` and `photos-e2e.mjs` (sign-in and upload regression)
+- [x] Core API 61 passed; photos 227 passed with 2 documented skips; controls 15 passed (owner, 15 December)
 - [ ] Phone testing of the development APK: `DEVICE_TESTING.md`
 
 ### B. Public pages and email
@@ -124,19 +124,14 @@ Production reference, without typing or printing it: `PROD="$(cat ~/OurviyoBacku
 - [ ] Turn on 2-Step Verification for ourviyo@gmail.com
 - [ ] Change the sign-in email sender (`EMAIL_SETUP.md` section 6): add in Brevo, verify, test on development, then production
 
-### C. Production deployment (in this order)
-1. Back up (session pooler host from Dashboard, Connect; then database password and secret key, all of production):
-   `python3 -I scripts/ops/backup.py save "$(cat ~/OurviyoBackups/.prod-ref)"`
-   Pass: `SAVED ...  accounts: 1 ... photos: 0` (or more if people have joined). Keep the folder private.
-2. Reply that the backup succeeded and that you approve deployment.
-3. Dry run (done 15 December: exactly migrations 32 and 33): `supabase db push --remote="$PROD" --dry-run`
-4. Deploy: `supabase db push --remote="$PROD" --yes`
-5. Verify: `python3 -I scripts/setup/prod-verify.py "$PROD"` (everything SAME except `config` values; "no accounts yet" fails because your account exists) and `python3 -I scripts/setup/prod-signin-check.py "$PROD" <publishable key>`
-6. `python3 -I scripts/ops/admin.py "$PROD" status`: 12 accounts, permanent retention, nothing paused.
-7. Sign in on the current production app. **If every request fails:** `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor. If sign-in fails: disable the Custom Access Token hook in Authentication, Hooks, and tell Claude.
-8. `python3 -I scripts/ops/demo.py seed "$PROD"` (keep the password for App Store Connect), then `admin.py "$PROD" invite <email>` for each person.
+### C. Production (deployed 15 December, approved by the owner)
+- [x] Backup taken first (1 account, 35 tables, 0 photos); migrations 32 and 33 applied
+- [x] Surfaces match development; uninvited sign-up refused; owner account intact; registration invite-only, 12 accounts, retention permanent; scheduler and functions healthy; notifications off
+- [ ] Owner: sign in on a phone with your own account and add one photo (checks the live upload path)
+- [ ] `python3 -I scripts/ops/demo.py seed "$PROD"` (keep the password for App Store Connect)
+- [ ] `python3 -I scripts/ops/admin.py "$PROD" invite <email>` for each person
 
-No sign-in settings or functions need deploying: production already matches. Notifications stay off until you add `EXPO_ACCESS_TOKEN` and approve.
+If every request ever fails: `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor.
 
 ### D. Android release (needs approval: it changes the public download)
 - [ ] Phone-check the production APK, attach it to a GitHub release, update `website/release.json`. The page currently offers build 1.0.0 (2), which lacks the screening the privacy policy describes.

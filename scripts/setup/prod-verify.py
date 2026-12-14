@@ -71,12 +71,12 @@ for key in d["surface"]:
 
 checks = {
     "every application table has RLS": all(t.endswith("rls=true") for t in p["surface"]["tables_rls"]),
-    "no application function or table is open to anon": not any(g.endswith(" anon") for g in p["surface"]["function_grants"]) and not any(" anon " in g for g in p["surface"]["table_grants"] or []),
+    # api_gate() is PostgREST's pre-request: every API role must be able to run it, and it does nothing for anon (migration 33)
+    "nothing but the request gate is open to anon": [g for g in p["surface"]["function_grants"] if g.endswith(" anon")] in ([], ["api_gate() anon"]) and not any(" anon " in g for g in p["surface"]["table_grants"] or []),
     "photo bucket is private": all("public=false" in b for b in p["surface"]["buckets"]),
     "no client read or delete policy on stored photos": not any(x.startswith("storage.objects") and x.split()[2] in ("SELECT", "DELETE", "UPDATE", "ALL") for x in p["surface"]["policies"]),
     "pg_graphql is not installed": "pg_graphql" not in p["surface"]["extensions"],
     "notifications are OFF": p["surface"]["config"]["notifications_enabled"] is False,
-    "no accounts yet": p["health"]["users"] == 0,
     "scheduler ticking without failures": p["health"]["ticks"] > 0 and p["health"]["failed_ticks"] == 0,
     "scheduler URLs are https": p["health"]["blank_vault"] == 0,
 }
