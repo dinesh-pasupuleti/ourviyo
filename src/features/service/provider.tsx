@@ -4,7 +4,9 @@ import { AppState } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
 import { Screen } from '@/components/ui/screen';
+import { SUPPORT_EMAIL } from '@/constants/support';
 
+import { confirmSignOut } from '../auth/confirm-sign-out.ts';
 import { useAuth } from '../auth/provider.tsx';
 import { fetchServiceStatus } from './api.ts';
 import type { ServiceStatus } from './status.ts';
@@ -18,7 +20,7 @@ export const useServiceStatus = () => useContext(ServiceContext);
 
 /** Asks the server how things stand while signed in, and replaces the app with a notice during maintenance. */
 export function ServiceGate({ children }: { children: ReactNode }) {
-  const { route } = useAuth();
+  const { route, signOut } = useAuth();
   const signedIn = route !== 'auth' && route !== 'splash';
   const [status, setStatus] = useState<ServiceStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -55,6 +57,8 @@ export function ServiceGate({ children }: { children: ReactNode }) {
             void refresh().finally(() => setChecking(false));
           }}
         />
+        <ThemedText type="caption" themeColor="textSecondary">{`To delete your account while we are closed, or to ask anything, email ${SUPPORT_EMAIL}.`}</ThemedText>
+        <Button label="Sign out" variant="ghost" size="sm" onPress={() => confirmSignOut(async () => void (await signOut()))} />
       </Screen>
     );
   }

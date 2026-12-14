@@ -22,7 +22,7 @@ You keep ownership of your photos. You allow Ourviyo to store them and show them
 
 Report a photo from the photo screen, and block a person there or in the circle. A reported photo is hidden from you at once.
 
-Reports are reviewed within 24 hours. Content that breaks these terms is removed and the person who shared it can be banned. You can also use the contact address on Ourviyo’s support page.
+Reports are reviewed within 24 hours. Content that breaks these terms is removed and the person who shared it can be banned. You can also email ourviyo@gmail.com.
 
 ## Circles
 

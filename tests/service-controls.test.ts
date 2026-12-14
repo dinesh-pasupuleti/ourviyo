@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { savePhotos, saveSummary, type SavePorts } from '../src/features/photos/save-photos.ts';
 import { parseServiceStatus, retentionNotice, uploadNotice, type ServiceStatus } from '../src/features/service/status.ts';
 
-const raw = { maintenance: false, message: null, uploads_paused: false, storage: 'ok', used_bytes: 0, limit_bytes: 104857600, warn_percent: 75, retention_days: null, next_deletion_at: null, expiring_soon: 0 };
+const raw = { maintenance: false, message: null, uploads_paused: false, storage: 'ok', used_bytes: 0, user_full: false, limit_bytes: 104857600, warn_percent: 75, retention_days: null, next_deletion_at: null, expiring_soon: 0 };
 const status = (patch: Record<string, unknown> = {}): ServiceStatus => parseServiceStatus({ ...raw, ...patch })!;
 
 test('an unreadable status is ignored rather than guessed', () => {
@@ -15,7 +15,7 @@ test('upload notices: paused first, then the service, then my own room', () => {
   assert.equal(uploadNotice(status()), null);
   assert.match(uploadNotice(status({ uploads_paused: true, storage: 'full' }))!.message, /paused/);
   assert.match(uploadNotice(status({ storage: 'full' }))!.message, /no room/);
-  assert.match(uploadNotice(status({ used_bytes: 104857600 }))!.message, /is full/);
+  assert.match(uploadNotice(status({ used_bytes: 104857600, user_full: true }))!.message, /is full/);
   assert.match(uploadNotice(status({ used_bytes: 90 * 1048576 }))!.message, /nearly full/);
   assert.match(uploadNotice(status({ storage: 'warning' }))!.message, /running low/);
 });

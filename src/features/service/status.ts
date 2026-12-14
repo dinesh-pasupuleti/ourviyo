@@ -5,6 +5,7 @@ export type ServiceStatus = {
   uploadsPaused: boolean;
   storage: 'ok' | 'warning' | 'full';
   usedBytes: number;
+  userFull: boolean;
   limitBytes: number;
   warnPercent: number;
   retentionDays: number | null;
@@ -21,10 +22,11 @@ export function parseServiceStatus(data: unknown): ServiceStatus | null {
   const uploadsPaused = get('uploads_paused');
   const storage = get('storage');
   const used = get('used_bytes');
+  const userFull = get('user_full');
   const limit = get('limit_bytes');
   const warn = get('warn_percent');
   const soon = get('expiring_soon');
-  if (typeof maintenance !== 'boolean' || typeof uploadsPaused !== 'boolean') return null;
+  if (typeof maintenance !== 'boolean' || typeof uploadsPaused !== 'boolean' || typeof userFull !== 'boolean') return null;
   if (storage !== 'ok' && storage !== 'warning' && storage !== 'full') return null;
   if (!count(used) || !count(limit) || !count(warn) || !count(soon)) return null;
   const message = get('message');
@@ -36,6 +38,7 @@ export function parseServiceStatus(data: unknown): ServiceStatus | null {
     uploadsPaused,
     storage,
     usedBytes: used,
+    userFull,
     limitBytes: limit,
     warnPercent: warn,
     expiringSoon: soon,
@@ -55,7 +58,7 @@ export const usageText = (s: ServiceStatus): string => `${mb(s.usedBytes)} of ${
 export function uploadNotice(s: ServiceStatus): Notice | null {
   if (s.uploadsPaused) return { kind: 'info', message: 'New photos are paused for now. Your memories are still here.' };
   if (s.storage === 'full') return { kind: 'error', message: 'Ourviyo has no room for new photos right now. Your memories are still here.' };
-  if (s.usedBytes >= s.limitBytes) return { kind: 'error', message: `Your photo storage is full (${usageText(s)}). Delete some older photos in My photos.` };
+  if (s.userFull) return { kind: 'error', message: `Your photo storage is full (${usageText(s)}). Delete some older photos in My photos.` };
   if (s.usedBytes * 100 >= s.limitBytes * s.warnPercent) return { kind: 'info', message: `Your photo storage is nearly full (${usageText(s)}).` };
   if (s.storage === 'warning') return { kind: 'info', message: 'Ourviyo is running low on photo space.' };
   return null;

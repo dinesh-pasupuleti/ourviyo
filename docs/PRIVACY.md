@@ -4,7 +4,7 @@ Last updated: 14 December 2026
 
 ## Who runs Ourviyo
 
-Ourviyo is a small invitation-only photo journal run by an individual developer. To ask a question or make a request, use the contact address on Ourviyo’s support page.
+Ourviyo is a small invitation-only photo journal run by an individual developer. To ask a question or make a request, email ourviyo@gmail.com.
 
 ## What we store
 
@@ -48,7 +48,7 @@ Backups may keep copies for up to 35 days before they are destroyed. If we ever 
 
 ## Your choices
 
-You can ask for a copy or correction of your data, or for deletion: use the contact address on Ourviyo’s support page. You can turn notifications off at any time.
+You can ask for a copy or correction of your data, or for deletion: email ourviyo@gmail.com. You can turn notifications off at any time.
 
 ## Age and changes
 

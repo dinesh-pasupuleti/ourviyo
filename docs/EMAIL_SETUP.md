@@ -45,3 +45,16 @@ Results (owner-reported 2026-12-01): code delivered through Brevo **without a pu
 - The 30-emails-per-hour project limit is shared: anyone who can request codes for random addresses can exhaust it and block every tester for an hour, and can harm sender reputation. Acceptable for a private invite-only beta; **captcha and stricter limits are a Phase 7 gate before any public launch.**
 - 6 digits with a 10-minute expiry and Supabase's per-IP verification limits is acceptable for the beta; many-IP guessing is a Phase 7 concern.
 - A secret key wrongly placed in `EXPO_PUBLIC_*` is refused at runtime but would still be bundled by a build: add a build-time check before the first store build.
+
+## 6. Moving the sender to the official address, ourviyo@gmail.com (prepared 2026-12-14, not done)
+Nothing changes until step 3 passes. The working OTP setup stays as it is meanwhile. SMTP host, login and key do not change; only the "Sender email" field does.
+
+1. Protect the mailbox first: turn on 2-Step Verification for the Google account and save its recovery codes. It receives complaints and privacy requests.
+2. Brevo, **Senders, Domains & Dedicated IPs, Senders, Add a sender**: name `Ourviyo`, email `ourviyo@gmail.com`. Confirm with the code or link Brevo sends to that mailbox. Keep the old sender.
+3. **Development first.** Supabase project `ourviyo-dev`, Authentication, Emails, SMTP Settings: change only **Sender email** to `ourviyo@gmail.com`; save. Request a code to Gmail, Outlook and iCloud addresses. Pass: each arrives in the inbox within 60 seconds and signs in.
+4. Only after it passes, make the same one-field change in production and test one sign-in.
+5. **Rollback:** put the previous sender address back and save.
+
+**What recipients see:** Brevo cannot authenticate a `gmail.com` address, so it sends from its own `brevosend.com` address under the name Ourviyo, and replies will probably not reach the new mailbox. Showing your own address needs a domain you own (paid; not approved). Also check [Brevo's status page](https://status.brevo.com) before testing.
+
+**Before public launch:** anyone can request a code for an invited or existing address. The invite hook stops mail to strangers, and Auth limits repeats to one per address per minute with 30 per hour for the whole project. A determined person who knows a member's address could still use up that hour's allowance. A CAPTCHA would close this and is not yet built.

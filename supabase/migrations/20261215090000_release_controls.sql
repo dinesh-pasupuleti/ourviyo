@@ -8,7 +8,7 @@ set local role postgres;
 
 alter table public.app_config
   add column registration_mode text not null default 'invite' check (registration_mode in ('invite', 'closed')),
-  add column max_accounts integer not null default 50 check (max_accounts >= 0),
+  add column max_accounts integer not null default 12 check (max_accounts >= 0),
   add column storage_total_limit_mb integer not null default 900 check (storage_total_limit_mb >= 0),
   add column storage_user_limit_mb integer not null default 100 check (storage_user_limit_mb >= 0);
 

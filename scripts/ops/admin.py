@@ -6,7 +6,8 @@
   status                              storage use, what is paused, retention, files waiting to be removed
   pause registrations | uploads       stop new accounts, or new photos (memories stay available)
   maintenance [message]               close the app to members (account deletion still works)
-  resume                              back to normal: invitations, uploads on, maintenance off
+  resume                              uploads on, maintenance off
+  resume registrations                accept invited people again
   limits [<name> <value>]             show or change a limit
   invite <email> | uninvite <email>
   retention                           show the setting
@@ -65,7 +66,9 @@ def plan(command, args):
     if command == "pause" and args == ["uploads"]:
         return config("uploads_paused = true"), None
     if command == "resume" and not args:
-        return config("registration_mode = 'invite', uploads_paused = false, maintenance_mode = false, maintenance_message = null"), None
+        return config("uploads_paused = false, maintenance_mode = false, maintenance_message = null"), None
+    if command == "resume" and args == ["registrations"]:
+        return config("registration_mode = 'invite'"), None
     if command == "maintenance":
         message = " ".join(args).strip()
         if len(message) > 200 or "\\" in message or not message.isprintable():
@@ -93,7 +96,8 @@ def plan(command, args):
         return "select at::timestamptz(0), actor, action, detail from private.admin_audit order by id desc limit 40;", None
     if command == "remove" and len(args) == 1:
         post = common.uuid_arg(args[0])
-        return (f"select private.delete_post_core(d.user_id, now(), d.id, false) from public.daily_posts d where d.id = '{post}';\n"
+        return (f"do $$ begin perform private.delete_post_core(d.user_id, now(), d.id, false) from public.daily_posts d where d.id = '{post}';\n"
+                "  if not found then raise exception 'no photo with that id'; end if; end $$;\n"
                 + audit("remove", post=post) + "select 'removed';"), "DELETE PHOTO"
     if command == "ban" and len(args) == 1:
         user = common.uuid_arg(args[0])
@@ -128,6 +132,8 @@ def purge(env):
     if not confirmed(f"DELETE {photos} PHOTOS"):
         stop("not confirmed; nothing was deleted")
     print(psql(env, f"select private.purge_expired_photos({photos});\n").strip() + " photos deleted. The files are removed within a few minutes.")
+    if photos == 100:
+        print("A purge takes 100 at a time: run purge again for the rest.")
 
 
 if __name__ == "__main__":
@@ -141,4 +147,4 @@ if __name__ == "__main__":
         env = common.backup.connection(ref)
         if phrase and not confirmed(phrase):
             stop("not confirmed; nothing was changed")
-        print(psql(env, script + "\n").strip() or "nothing to show")
+        print(psql(env, "begin;\n" + script + "\ncommit;\n").strip() or "nothing to show")   # the action and its audit row together

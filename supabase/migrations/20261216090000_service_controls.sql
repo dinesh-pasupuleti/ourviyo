@@ -33,7 +33,8 @@ begin
   if new.retention_days is null then
     new.retention_effective_at := null;
   elsif new.retention_days is distinct from old.retention_days then
-    new.retention_effective_at := pg_catalog.clock_timestamp() + pg_catalog.make_interval(days => new.retention_notice_days::integer);
+    new.retention_effective_at := greatest(old.retention_effective_at,   -- never earlier than members were already told (null when permanent)
+      pg_catalog.clock_timestamp() + pg_catalog.make_interval(days => new.retention_notice_days::integer));
   else
     new.retention_effective_at := greatest(new.retention_effective_at, old.retention_effective_at);   -- may only move later
   end if;
@@ -70,25 +71,33 @@ as $$
            where d.user_id = p_uid)
   end::bigint $$;
 
--- Replaces the migration-32 body. Started uploads that have not arrived count as 1 MiB each, so many requests made at
--- once cannot run past the limit.
+-- Room still owed to started uploads: each may write two files of at most 1 MiB (the bucket's limit), so it holds 2 MiB
+-- minus what has already arrived. Kept for a few minutes past expiry, so an upload already in flight stays covered.
+create function private.reserved_bytes(p_uid uuid default null) returns bigint
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce(pg_catalog.sum(greatest(0, 2097152 - coalesce((select pg_catalog.sum((o.metadata ->> 'size')::bigint) from storage.objects o
+                                                                  where o.bucket_id = 'photos' and o.name in (d.display_path, d.thumb_path)), 0))), 0)::bigint
+    from public.daily_posts d
+   where d.status = 'pending' and d.expires_at > pg_catalog.clock_timestamp() - interval '5 minutes'
+     and (p_uid is null or d.user_id = p_uid) $$;
+
+-- Replaces the migration-32 body. Every new upload request is checked alone (the lock is held until its transaction
+-- ends) and must fit together with everything stored and everything still owed: the limit cannot be passed by racing.
 create or replace function private.daily_posts_enforce_storage() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
-declare v_cfg public.app_config%rowtype; v_waiting bigint; v_mine bigint;
+declare v_cfg public.app_config%rowtype;
 begin
   select * into v_cfg from public.app_config;
   if not found then raise exception 'config_missing' using errcode = 'P0001'; end if;   -- never an unlimited upload
   if v_cfg.maintenance_mode then raise exception 'maintenance' using errcode = 'P0001'; end if;
   if v_cfg.uploads_paused then raise exception 'uploads_paused' using errcode = 'P0001'; end if;
-  select pg_catalog.count(*), pg_catalog.count(*) filter (where d.user_id = new.user_id) into v_waiting, v_mine
-    from public.daily_posts d
-   where d.status = 'pending' and d.expires_at > pg_catalog.clock_timestamp()
-     and not exists (select 1 from storage.objects o where o.bucket_id = 'photos' and o.name = d.display_path);
-  if private.photo_bytes() + v_waiting * 1048576 >= v_cfg.storage_total_limit_mb::bigint * 1048576 then
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_storage_limit'));
+  if private.photo_bytes() + private.reserved_bytes() + 2097152 > v_cfg.storage_total_limit_mb::bigint * 1048576 then
     raise exception 'storage_full' using errcode = 'P0001';
   end if;
-  if private.photo_bytes(new.user_id) + v_mine * 1048576 >= v_cfg.storage_user_limit_mb::bigint * 1048576 then
+  if private.photo_bytes(new.user_id) + private.reserved_bytes(new.user_id) + 2097152 > v_cfg.storage_user_limit_mb::bigint * 1048576 then
     raise exception 'user_storage_full' using errcode = 'P0001';
   end if;
   return new;
@@ -143,12 +152,14 @@ as $$ select case when p_days is null then null else greatest(p_committed + pg_c
 create function private.app_status_core(p_uid uuid, p_as_of timestamptz) returns jsonb
 language plpgsql stable security definer set search_path = ''
 as $$
-declare v_cfg public.app_config%rowtype; v_total bigint; v_mine bigint; v_next timestamptz; v_soon integer;
+declare v_cfg public.app_config%rowtype; v_total bigint; v_mine bigint; v_owed bigint; v_owed_mine bigint; v_next timestamptz; v_soon integer;
 begin
   if p_uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
   select * into v_cfg from public.app_config;
   v_total := private.photo_bytes();
   v_mine := private.photo_bytes(p_uid);
+  v_owed := private.reserved_bytes();
+  v_owed_mine := private.reserved_bytes(p_uid);
   select pg_catalog.min(x.at), pg_catalog.count(*) filter (where x.at <= p_as_of + pg_catalog.make_interval(days => v_cfg.retention_notice_days::integer + 1)) into v_next, v_soon
     from (select private.post_delete_at(d.committed_at, v_cfg.retention_days, v_cfg.retention_effective_at) as at
             from public.daily_posts d join public.circles c on c.id = d.circle_id and c.deleted_at is null
@@ -158,10 +169,11 @@ begin
     'maintenance', v_cfg.maintenance_mode,
     'message', v_cfg.maintenance_message,
     'uploads_paused', v_cfg.uploads_paused,
-    'storage', case when v_total >= v_cfg.storage_total_limit_mb::bigint * 1048576 then 'full'
+    'storage', case when v_total + v_owed + 2097152 > v_cfg.storage_total_limit_mb::bigint * 1048576 then 'full'
                     when v_total >= v_cfg.storage_total_limit_mb::bigint * 1048576 * v_cfg.storage_warn_percent / 100 then 'warning'
                     else 'ok' end,
     'used_bytes', v_mine,
+    'user_full', v_mine + v_owed_mine + 2097152 > v_cfg.storage_user_limit_mb::bigint * 1048576,
     'limit_bytes', v_cfg.storage_user_limit_mb::bigint * 1048576,
     'warn_percent', v_cfg.storage_warn_percent,
     'retention_days', v_cfg.retention_days,
@@ -186,26 +198,29 @@ as $$ select d.id, d.user_id
         join public.circles c on c.id = d.circle_id and c.deleted_at is null
         join public.profiles p on p.id = d.user_id and p.deletion_requested_at is null
        order by d.committed_at, d.id
-       limit 500 $$;
+       limit 100 $$;
 
 create function private.purge_expired_photos(p_expected integer, p_as_of timestamptz default pg_catalog.clock_timestamp()) returns integer
 language plpgsql security definer set search_path = ''
 as $$
-declare v_due integer; r record;
+declare v_ids uuid[]; v_users uuid[]; v_due integer;
 begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_purge'));
-  select pg_catalog.count(*) into v_due from private.retention_due(p_as_of);
+  perform 1 from public.app_config c for share;   -- the retention setting cannot change under the purge
+  select coalesce(pg_catalog.array_agg(x.post_id), '{}'), coalesce(pg_catalog.array_agg(x.user_id), '{}'), pg_catalog.count(*)
+    into v_ids, v_users, v_due from private.retention_due(p_as_of) x;
   if p_expected is null or v_due <> p_expected then raise exception 'count_changed' using errcode = 'P0001'; end if;
-  if v_due = 0 then return 0; end if;
-  for r in select * from private.retention_due(p_as_of) loop
-    perform private.delete_post_core(r.user_id, p_as_of, r.post_id, false);   -- the same path as a member's own deletion
+  for i in 1 .. v_due loop
+    perform private.delete_post_core(v_users[i], p_as_of, v_ids[i], false);   -- the same path as a member's own deletion
   end loop;
-  insert into private.admin_audit (action, detail) values ('purge', pg_catalog.jsonb_build_object('photos', v_due));
+  if v_due > 0 then
+    insert into private.admin_audit (action, detail) values ('purge', pg_catalog.jsonb_build_object('photos', v_due));
+  end if;
   return v_due;
 end $$;
 
 -- ===== grants (after every create: the default-deny trigger resets them) =====================================================
-revoke all on function private.app_config_retention_notice(), private.app_config_audit(), private.photo_bytes(uuid),
+revoke all on function private.app_config_retention_notice(), private.app_config_audit(), private.photo_bytes(uuid), private.reserved_bytes(uuid),
   private.refuse_in_maintenance(), private.post_delete_at(timestamptz, smallint, timestamptz), private.app_status_core(uuid, timestamptz),
   private.api_app_status(), private.retention_due(timestamptz), private.purge_expired_photos(integer, timestamptz),
   public.api_gate(), public.app_status(), private.daily_posts_enforce_storage(), private.can_write_photo(text), private.can_receive_push(uuid, timestamptz)

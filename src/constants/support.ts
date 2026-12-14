@@ -1,2 +1,2 @@
-/** The public support mailbox. Empty until the owner creates it; scripts/setup/release-check.mjs refuses a release without it. */
-export const SUPPORT_EMAIL: string = '';
+/** The public support mailbox: support, complaints, moderation and privacy requests. Shown in the app and on the website. */
+export const SUPPORT_EMAIL: string = 'ourviyo@gmail.com';

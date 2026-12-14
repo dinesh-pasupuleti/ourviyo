@@ -4,7 +4,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(26);
+select plan(36);
 
 update public.app_config set uploads_paused = false, maintenance_mode = false, retention_days = null, retention_notice_days = 30,
   storage_total_limit_mb = 900, storage_user_limit_mb = 100, storage_warn_percent = 75;
@@ -81,6 +81,44 @@ select set_config('request.path', '/rpc/get_story', true);
 do $g$ begin begin perform public.api_gate(); exception when others then perform set_config('zs.answer', sqlerrm, true); end; end $g$;
 set local role postgres;
 select is(current_setting('zs.answer', true), 'maintenance', '26 the request gate refuses a signed-in member in maintenance');
+
+-- limits: deleted-but-not-removed files still count, and started uploads hold their largest size
+update public.app_config set maintenance_mode = false;
+insert into storage.objects (bucket_id, name, metadata) values
+  ('photos', 'zs/301/display.webp', '{"size": 600000}'), ('photos', 'zs/301/thumb.webp', '{"size": 400000}');
+select is((select status from public.daily_posts where id = pg_temp.zs_u(301)) || ',' || (private.photo_bytes() >= 1000000)::text || ',' || (private.photo_bytes(pg_temp.zs_u(1)) >= 1000000)::text,
+  'deleted,true,true', '27 a purged photo counts until its files are physically removed');
+select pg_temp.zs_post(304, 202, 'pending', 0);
+select is(private.reserved_bytes(pg_temp.zs_u(1)), 2097152::bigint, '28 a started upload holds 2 MiB');
+insert into storage.objects (bucket_id, name, metadata) values ('photos', 'zs/304/display.webp', '{"size": 97152}');
+select is(private.reserved_bytes(pg_temp.zs_u(1)), 2000000::bigint, '29 minus what has arrived');
+update public.app_config set storage_total_limit_mb = ceil((private.photo_bytes() + private.reserved_bytes()) / 1048576.0)::int + 1;
+select is(pg_temp.zs_post(305, 202, 'pending', 0), 'storage_full', '30 a request that could not fit is refused before it can exceed the limit');
+
+-- the request gate keeps working for every API role (PostgREST runs it before every request)
+update public.app_config set storage_total_limit_mb = 900, maintenance_mode = true;
+select ok(has_function_privilege('anon', 'public.api_gate()', 'execute') and has_function_privilege('authenticated', 'public.api_gate()', 'execute')
+          and has_function_privilege('service_role', 'public.api_gate()', 'execute'), '31 every API role may run the gate');
+select ok(exists (select 1 from pg_db_role_setting s join pg_roles r on r.oid = s.setrole, unnest(s.setconfig) c
+                   where r.rolname = 'authenticator' and c = 'pgrst.db_pre_request=public.api_gate'), '32 PostgREST is told to run it');
+set local role anon;
+do $g$ begin perform public.api_gate(); perform set_config('zs.anon', 'ok', true); exception when others then perform set_config('zs.anon', sqlerrm, true); end $g$;
+set local role service_role;
+do $g$ begin perform public.api_gate(); perform set_config('zs.service', 'ok', true); exception when others then perform set_config('zs.service', sqlerrm, true); end $g$;
+set local role postgres;
+select is(current_setting('zs.anon', true) || ',' || current_setting('zs.service', true), 'ok,ok', '33 signed-out and server requests pass in maintenance');
+update public.app_config set maintenance_mode = false;
+
+-- an announced date never moves earlier
+update public.app_config set retention_days = null, retention_notice_days = 60;
+update public.app_config set retention_days = 90;
+create temp table zs_told as select retention_effective_at as at from public.app_config;
+update public.app_config set retention_notice_days = 14;
+update public.app_config set retention_days = 30;
+select ok((select c.retention_effective_at >= t.at from public.app_config c, zs_told t), '34 shortening the period never brings the announced date forward');
+update public.app_config set retention_days = null, retention_notice_days = 30, storage_total_limit_mb = ceil((private.photo_bytes() + private.reserved_bytes()) / 1048576.0)::int + 1;
+select is(pg_temp.zs_status('storage'), 'full', '35 the app is told full when a new upload would be refused');
+select is((select file_size_limit * 2 from storage.buckets where id = 'photos'), 2097152::bigint, '36 the reservation matches the largest possible upload');
 
 select * from finish();
 rollback;

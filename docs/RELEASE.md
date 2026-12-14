@@ -5,7 +5,7 @@ Started 14 December 2026. Where this differs from `LAUNCH_CHECKLIST.md` (private
 ## Owner decisions (14 December 2026)
 1. Publicly downloadable; **registration stays invitation-only** to control growth and cost.
 2. App review uses an **isolated demo account** with synthetic data, standard sign-in, server-side limits, expiry and a kill switch.
-3. A dedicated free support mailbox (owner creates it).
+3. Support, complaints, moderation and privacy requests: **ourviyo@gmail.com**. It is also to become the sign-in email sender (`EMAIL_SETUP.md` section 6).
 4. **No EU storefronts** at first. USA and India first.
 
 ## Is an invitation-only public app allowed?
@@ -15,7 +15,7 @@ Apple's guidelines (read 14 December) do not mention invitation-only registratio
 | Control | Setting | Change with `scripts/ops/admin.py <ref> …` |
 |---|---|---|
 | Who may register | `registration_mode` = `invite` or `closed` | `invite <email>`, `pause registrations`, `resume` |
-| Accounts | `max_accounts` = 50 (demo accounts not counted) | `limits max_accounts 40` |
+| Accounts | `max_accounts` = 12 (demo accounts not counted) | `limits max_accounts 20` |
 | All photos | `storage_total_limit_mb` = 900 (Free plan is 1 GB) | `limits storage_total_limit_mb 900` |
 | Per account | `storage_user_limit_mb` = 100 | `limits storage_user_limit_mb 100` |
 
@@ -27,20 +27,22 @@ All run as `python3 -I scripts/ops/admin.py <ref> <command>` from your computer.
 | Command | Effect (enforced by the database) |
 |---|---|
 | `status` | Storage used against the limit, what is paused, retention, files still waiting to be removed |
-| `pause registrations` / `pause uploads` | No new accounts / no new photos, including uploads already started. Memories stay |
-| `maintenance "message"` | Members' requests are refused and the app shows the message. Account deletion still works. No notifications |
-| `resume` | Invitations, uploads on, maintenance off |
+| `pause registrations` / `pause uploads` | No new accounts / no new photo files (one already fully uploaded may still finish). Memories stay |
+| `maintenance "message"` | Members' requests are refused and the app shows the message, with Sign out and the support address for deletion. No notifications |
+| `resume` / `resume registrations` | Uploads on and maintenance off / accept invited people again |
 | `limits storage_warn_percent 75` | When the app and `status` start warning |
 | `retention 90` (or `30`, `180`, `365`, `permanent`) | **Permanent by default.** Setting it deletes nothing and starts a notice period (30 days, never under 14) |
 | `purge` | Shows how many photos are past the period and deletes them only after you type the count |
 | `audit` | Every setting change, removal, ban, invitation and purge |
 
-- Retention deletion never runs by itself. If you set a period, run `purge` when you want the space back.
-- Uploads stop at `storage_total_limit_mb` (900 MB), below the Free plan's 1 GB. Started uploads count as 1 MiB each.
+- Retention deletion never runs by itself. If you set a period, run `purge` when you want the space back (100 photos per run).
+- Do not leave maintenance on during a retention notice period: members cannot save photos then.
+- Uploads stop at `storage_total_limit_mb` (900 MB), below the Free plan's 1 GB. Each request is checked one at a time, and each started upload holds 2 MiB (its largest possible size) until the files arrive, so racing uploads cannot pass the limit. Files of deleted photos count until they are physically removed.
 - With no period set, the only ways to free space are members deleting photos, or removing accounts or circles.
 - Members see: pause and space warnings when adding a photo, their own usage in Settings, a warning on Home before deletion, and **Save my photos to this phone** in My photos (their own photos only).
 - Files are removed by the `cleanup-storage` function: it must be deployed with its `cleanup_function_url` secret (`docs/OPERATIONS.md`), or deleting frees no space.
 - Deleted photos stay in your local backups until those are destroyed.
+- **Emergency undo** if every request fails after deploying: run `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor.
 - The maintenance gate uses PostgREST's pre-request setting. **Check it on development right after deploying** (turn maintenance on, open the app, resume).
 
 ## Photo content filtering
@@ -69,7 +71,7 @@ A display photo targets about 120 KB plus a thumbnail, so 900 MB holds roughly 6
 | Limits, demo sign-in, hidden-story push fix | Tested by rehearsal; **not deployed** |
 | Storage monitoring, pause, maintenance, optional retention, save my photos | Tested by rehearsal; **not deployed, not tried on a phone** |
 | Privacy policy and terms | Rewritten for release; owner to read |
-| Support email and `website/support.html` | Missing; `scripts/setup/release-check.mjs` fails until present |
+| Support address `ourviyo@gmail.com` | In the app, privacy policy, terms and `website/support.html`; **the site still has to be published** |
 | Production push | Off; needs `EXPO_ACCESS_TOKEN` and approval |
 | Backup and restore | **Not verified**: needs your database password and secret key |
 | Device verification | **Not done for this build** |

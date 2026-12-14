@@ -5,6 +5,7 @@ import test from 'node:test';
 import { legalPage } from '../scripts/website-legal-page.mjs';
 import { PRIVACY, TERMS } from '../src/features/legal/content.ts';
 import { Palette } from '../src/constants/palette.ts';
+import { SUPPORT_EMAIL } from '../src/constants/support.ts';
 
 const read = (file: string) => readFileSync(`website/${file}`, 'utf8');
 
@@ -13,9 +14,9 @@ test('the public legal pages match the text shown in the app', () => {
   assert.equal(read('terms.html'), legalPage(TERMS));
 });
 
-test('the website exposes no key, backend address, build service link or email address', () => {
+test('the website exposes no key, backend address, build service link or any email address but the support one', () => {
   for (const file of readdirSync('website').filter((f) => !f.endsWith('.png'))) {
-    const text = read(file);
+    const text = read(file).replaceAll(SUPPORT_EMAIL, '');
     for (const pattern of [/sb_(publishable|secret)_/, /supabase\.(co|com)/, /eyJ[\w-]{20,}/, /expo\.(dev|io)/, /[\w.+-]+@[\w-]+\.\w{2,}/, /localhost:\d/]) {
       if (file === 'README.md' && pattern.source.includes('localhost')) continue;
       assert.doesNotMatch(text, pattern, `${file} matches ${pattern}`);
@@ -28,7 +29,7 @@ test('the only outside links are the versioned APK and TestFlight', () => {
   const { version, build, url } = release.android;
   assert.equal(url, `https://github.com/dinesh-pasupuleti/ourviyo/releases/download/android-v${version}-${build}/ourviyo-${version}-${build}.apk`);
   assert.ok(release.ios.testflightUrl === null || release.ios.testflightUrl.startsWith('https://testflight.apple.com/join/'));
-  for (const file of ['index.html', 'privacy.html', 'terms.html', 'styles.css']) assert.doesNotMatch(read(file), /(src|href)="https?:|url\(\s*['"]?https?:/, file);
+  for (const file of ['index.html', 'privacy.html', 'terms.html', 'support.html', 'styles.css']) assert.doesNotMatch(read(file), /(src|href)="https?:|url\(\s*['"]?https?:/, file);
 });
 
 test('both download options are always on the page', () => {
@@ -39,4 +40,10 @@ test('both download options are always on the page', () => {
 test('the page colors are the app palette', () => {
   const css = read('styles.css');
   for (const theme of [Palette.light, Palette.dark]) for (const key of ['text', 'background', 'primary', 'accent'] as const) assert.ok(css.includes(theme[key]), theme[key]);
+});
+
+test('the support page gives the address for help, reports and privacy requests', () => {
+  const page = read('support.html');
+  assert.ok(page.includes(`href="mailto:${SUPPORT_EMAIL}"`));
+  for (const words of [/invitation/i, /report/i, /block/i, /delete your account/i, /privacy/i, /24 hours/]) assert.match(page, words);
 });

@@ -21,7 +21,7 @@ export function legalPage(doc) {
     <p class="hint">Last updated: ${escape(doc.updated)}</p>
 ${sections}
   </main>
-  <footer><p><a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of use</a></p></footer>
+  <footer><p><a href="support.html">Support</a> · <a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of use</a></p></footer>
 </body>
 </html>
 `;
