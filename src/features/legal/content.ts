@@ -1,12 +1,16 @@
 // The privacy policy and terms shown in the app. docs/PRIVACY.md and docs/TERMS.md are generated from these (tests/legal.test.ts).
-// Plain statements of what the app does; not legal advice. Review before any public release.
+// Plain statements of what the app does; not legal advice.
+import { SUPPORT_EMAIL } from '../../constants/support.ts';
+
 export type LegalDoc = { title: string; updated: string; sections: { heading: string; body: string[] }[] };
+
+const CONTACT = SUPPORT_EMAIL ? `email ${SUPPORT_EMAIL}` : 'use the contact address on Ourviyo\u2019s support page';
 
 export const PRIVACY: LegalDoc = {
   title: 'Privacy policy',
   updated: '14 December 2026',
   sections: [
-    { heading: 'Who runs Ourviyo', body: ['Ourviyo is a small private beta run by an individual developer for a few invited people. To ask a question or make a request, contact the person who invited you.'] },
+    { heading: 'Who runs Ourviyo', body: [`Ourviyo is a small invitation-only photo journal run by an individual developer. To ask a question or make a request, ${CONTACT}.`] },
     {
       heading: 'What we store',
       body: [
@@ -17,7 +21,13 @@ export const PRIVACY: LegalDoc = {
         'Technical records needed to run and protect the service, such as sign-in events with an IP address.',
       ],
     },
-    { heading: 'Photo information', body: ['Before upload the app re-creates each photo and removes hidden information such as location and camera details. A photo that cannot be cleaned is not sent.'] },
+    {
+      heading: 'Photo information and checks',
+      body: [
+        'Before upload the app re-creates each photo and removes hidden information such as location and camera details. A photo that cannot be cleaned is not sent.',
+        'The app also checks each photo for nudity or sexual content on your phone, and does not send one it judges explicit. This check does not send your photo anywhere and can make mistakes.',
+      ],
+    },
     {
       heading: 'Who can see your photos',
       body: [
@@ -27,18 +37,22 @@ export const PRIVACY: LegalDoc = {
       ],
     },
     {
-      heading: 'Services we rely on',
-      body: ['Supabase (database, sign-in and photo storage), Brevo (sign-in emails), Expo, and Google or Apple (notifications and app delivery). We do not sell your data and there is no advertising or analytics tracking.'],
+      heading: 'Services we rely on and where data is kept',
+      body: [
+        'Supabase (database, sign-in and photo storage, on servers in Japan), Brevo (sign-in emails), Expo, and Google or Apple (notifications and app delivery).',
+        'We do not sell your data, share it for advertising, or use analytics or tracking.',
+      ],
     },
     {
       heading: 'Keeping and deleting',
       body: [
-        'Photos stay until you delete them, the circle is deleted, or you delete your account.',
+        'Photos stay until you delete them, the circle is deleted, or you delete your account. To keep the service running we may one day keep photos for a limited time only. If so, the app will warn you at least 14 days before any of your photos can be removed, so you can save them to your phone first.',
         'You can delete your account in Settings. This removes your profile, photos and memberships. Reports you made are deleted with it.',
-        'Manual backups may keep copies for up to 35 days before they are destroyed. If we ever have to restore from a backup, things deleted after it was made could come back; tell us and we will delete them again. Sign-in security records may be kept by our provider for longer.',
+        'Backups may keep copies for up to 35 days before they are destroyed. If we ever have to restore from a backup, things deleted after it was made could come back; tell us and we will delete them again. Sign-in security records may be kept by our provider for longer.',
       ],
     },
-    { heading: 'Your choices', body: ['You can ask for a copy or correction of your data, or for deletion, by contacting the person who invited you.'] },
+    { heading: 'Your choices', body: [`You can ask for a copy or correction of your data, or for deletion: ${CONTACT}. You can turn notifications off at any time.`] },
+    { heading: 'Age and changes', body: ['Ourviyo is only for people aged 18 or older. If this policy changes in an important way, we will say so in the app.'] },
   ],
 };
 
@@ -46,20 +60,27 @@ export const TERMS: LegalDoc = {
   title: 'Terms of use',
   updated: '14 December 2026',
   sections: [
-    { heading: 'The beta', body: ['Ourviyo is a free, unfinished test version for invited people aged 18 or older. It may change, stop working or lose data. Keep your own copies of photos that matter to you.'] },
-    { heading: 'Your account', body: ['Use your own email address. Do not share sign-in codes, invitations or the app download with others without the developer’s permission.'] },
+    { heading: 'Who can use Ourviyo', body: ['Ourviyo is free, for people aged 18 or older who have been invited. Anyone can download the app, but creating an account needs an invitation.'] },
+    { heading: 'Your account', body: ['Use your own email address. Keep sign-in codes to yourself, and invite only people you know.'] },
     {
       heading: 'What you share',
       body: [
         'Share only photos you have the right to share, with the consent of the people in them.',
-        'Never share sexual content involving minors, intimate images without consent, violence, threats, harassment, or anything illegal.',
+        'There is no tolerance for objectionable content or abusive behaviour. Never share nudity or sexual content, anything sexual involving minors, intimate images without consent, violence, threats, harassment, hate, or anything illegal.',
         'You keep ownership of your photos. You allow Ourviyo to store them and show them to the circles you choose.',
       ],
     },
-    { heading: 'Reporting and blocking', body: ['Report a photo or block a person from the photo screen. Reports are reviewed by the developer, who may remove content or accounts that break these terms.'] },
+    {
+      heading: 'Reporting, blocking and removal',
+      body: [
+        'Report a photo from the photo screen, and block a person there or in the circle. A reported photo is hidden from you at once.',
+        `Reports are reviewed within 24 hours. Content that breaks these terms is removed and the person who shared it can be banned. You can also ${CONTACT}.`,
+      ],
+    },
     { heading: 'Circles', body: ['A circle owner can invite and remove members and delete the circle.'] },
-    { heading: 'Ending', body: ['You can stop at any time and delete your account in Settings. The developer can end the beta or remove an account.'] },
-    { heading: 'No warranty', body: ['The beta is provided as it is, without promises, to the extent the law allows.'] },
+    { heading: 'Limits', body: ['To keep the service running, there are limits on the number of members and on photo storage. Keep your own copies of photos that matter to you.'] },
+    { heading: 'Ending', body: ['You can stop at any time and delete your account in Settings. The developer can remove content or accounts, change the service or close it.'] },
+    { heading: 'No warranty', body: ['Ourviyo is provided as it is, without promises, to the extent the law allows.'] },
   ],
 };
 

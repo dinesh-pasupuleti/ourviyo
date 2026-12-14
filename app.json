@@ -2,7 +2,7 @@
   "expo": {
     "name": "Ourviyo",
     "slug": "ourviyo",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "ourviyo",
@@ -28,6 +28,9 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.READ_MEDIA_VIDEO",
         "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.ACCESS_MEDIA_LOCATION",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -77,6 +80,14 @@
         }
       ],
       "expo-localization",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Ourviyo accesses the photos you choose so you can share them with your circles.",
+          "savePhotosPermission": "Ourviyo saves your own photos to your library when you ask it to.",
+          "granularPermissions": []
+        }
+      ],
       [
         "expo-image-picker",
         {

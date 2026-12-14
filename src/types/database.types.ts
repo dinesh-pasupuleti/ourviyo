@@ -1332,6 +1332,8 @@ export type Database = {
         Args: { p_request: string }
         Returns: string
       }
+      api_gate: { Args: never; Returns: undefined }
+      app_status: { Args: never; Returns: Json }
       authorize_image_access: {
         Args: { p_post_ids: string[]; p_variant: string }
         Returns: {

@@ -24,6 +24,19 @@ export async function verifyOtp(email: string, token: string): Promise<Result> {
   }
 }
 
+/**
+ * Password sign-in exists only for the prepared sample account used in app-store review: the database refuses a password
+ * session for everyone else (supabase/migrations/20261215090000_release_controls.sql).
+ */
+export async function signInWithPassword(email: string, password: string): Promise<Result> {
+  try {
+    const { error } = await getSupabase().auth.signInWithPassword({ email: normalizeEmail(email), password });
+    return error ? { ok: false, failure: mapAuthError(error) } : { ok: true, value: undefined };
+  } catch (e) {
+    return { ok: false, failure: mapAuthError(e) };
+  }
+}
+
 /** Sign out this device. Local storage is always cleaned, even if the server call fails (offline); rejects if it cannot be. */
 export async function signOutLocal(): Promise<void> {
   try {

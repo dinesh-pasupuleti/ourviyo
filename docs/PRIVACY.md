@@ -4,7 +4,7 @@ Last updated: 14 December 2026
 
 ## Who runs Ourviyo
 
-Ourviyo is a small private beta run by an individual developer for a few invited people. To ask a question or make a request, contact the person who invited you.
+Ourviyo is a small invitation-only photo journal run by an individual developer. To ask a question or make a request, use the contact address on Ourviyo’s support page.
 
 ## What we store
 
@@ -18,9 +18,11 @@ If you turn on notifications: a push token for your device and your notification
 
 Technical records needed to run and protect the service, such as sign-in events with an IP address.
 
-## Photo information
+## Photo information and checks
 
 Before upload the app re-creates each photo and removes hidden information such as location and camera details. A photo that cannot be cleaned is not sent.
+
+The app also checks each photo for nudity or sexual content on your phone, and does not send one it judges explicit. This check does not send your photo anywhere and can make mistakes.
 
 ## Who can see your photos
 
@@ -30,18 +32,24 @@ Anyone who can see a photo can still take a screenshot or photograph the screen,
 
 The developer can access stored data to run the service, handle reports and fix faults.
 
-## Services we rely on
+## Services we rely on and where data is kept
 
-Supabase (database, sign-in and photo storage), Brevo (sign-in emails), Expo, and Google or Apple (notifications and app delivery). We do not sell your data and there is no advertising or analytics tracking.
+Supabase (database, sign-in and photo storage, on servers in Japan), Brevo (sign-in emails), Expo, and Google or Apple (notifications and app delivery).
+
+We do not sell your data, share it for advertising, or use analytics or tracking.
 
 ## Keeping and deleting
 
-Photos stay until you delete them, the circle is deleted, or you delete your account.
+Photos stay until you delete them, the circle is deleted, or you delete your account. To keep the service running we may one day keep photos for a limited time only. If so, the app will warn you at least 14 days before any of your photos can be removed, so you can save them to your phone first.
 
 You can delete your account in Settings. This removes your profile, photos and memberships. Reports you made are deleted with it.
 
-Manual backups may keep copies for up to 35 days before they are destroyed. If we ever have to restore from a backup, things deleted after it was made could come back; tell us and we will delete them again. Sign-in security records may be kept by our provider for longer.
+Backups may keep copies for up to 35 days before they are destroyed. If we ever have to restore from a backup, things deleted after it was made could come back; tell us and we will delete them again. Sign-in security records may be kept by our provider for longer.
 
 ## Your choices
 
-You can ask for a copy or correction of your data, or for deletion, by contacting the person who invited you.
+You can ask for a copy or correction of your data, or for deletion: use the contact address on Ourviyo’s support page. You can turn notifications off at any time.
+
+## Age and changes
+
+Ourviyo is only for people aged 18 or older. If this policy changes in an important way, we will say so in the app.

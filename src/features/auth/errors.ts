@@ -37,6 +37,15 @@ export function mapAuthError(err: unknown): AuthFailure {
   if (['session_not_found', 'refresh_token_not_found', 'refresh_token_already_used', 'user_not_found', 'bad_jwt', 'session_expired'].includes(code) || /jwt expired|invalid refresh token|refresh token not found/i.test(msg)) {
     return { kind: 'session_invalid', message: 'Your session ended. Please sign in again.' };
   }
+  if (/signup_(full|closed)/.test(msg)) {
+    return { kind: 'unknown', message: 'Ourviyo is not taking new members right now. Please try again later.' };
+  }
+  if (code === 'invalid_credentials') {
+    return { kind: 'unknown', message: "That email and password don't match. Most people sign in with an emailed code instead." };
+  }
+  if (/sample account is switched off/i.test(msg)) {
+    return { kind: 'unavailable', message: 'This sample account is switched off.' };
+  }
   if (/signup_not_allowed/.test(msg)) {                                              // the invite-only sign-up hook (migration 29)
     return { kind: 'unknown', message: "This email isn't on the invite list yet. Ask the person who invited you to add it." };
   }

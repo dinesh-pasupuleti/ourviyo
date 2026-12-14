@@ -7,6 +7,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Screen } from '@/components/ui/screen';
 import { AuthProvider, useAuth } from '@/features/auth/provider';
 import { NotificationsBridge } from '@/features/notifications/bridge';
+import { ServiceGate } from '@/features/service/provider';
 import { Colors } from '@/constants/theme';
 import { getEnv } from '@/lib/env';
 
@@ -61,7 +62,9 @@ export default function RootLayout() {
       <ThemeProvider value={navTheme(scheme)}>
         <AuthProvider>
           <NotificationsBridge />
-          <RootNavigator />
+          <ServiceGate>
+            <RootNavigator />
+          </ServiceGate>
         </AuthProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

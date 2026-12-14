@@ -30,6 +30,8 @@ import { buildDays, momentEndedText, nextTryText, sectionClosedText } from '../s
 import { deviceInstant, serverNow } from '../server-clock.ts';
 import { circleStatusText, isInFlight, isSettled, summarize, type CircleSubmission } from '../submission-machine.ts';
 import { newTempGroup, type TempGroup } from '../temp-files.ts';
+import { useServiceStatus } from '../../service/provider.tsx';
+import { uploadNotice } from '../../service/status.ts';
 
 type Step = 'choose' | 'preview' | 'destinations' | 'progress';
 type Processing = { status: 'idle' } | { status: 'working' } | { status: 'ready' } | { status: 'failed'; message: string };
@@ -40,6 +42,7 @@ type Notice = { kind: 'error' | 'info'; text: string; settings: boolean };
  * user types. Nothing is preselected. When opened from My photos with a replacement target, only that circle is offered.
  */
 export function AddPhotoScreen() {
+  const { status: service } = useServiceStatus();
   const router = useRouter();
   const { send, replaceIntent } = usePhotos();
   useSubmissionOptions(); // learns the server clock before the camera can be opened (a shot is stamped as it returns)
@@ -185,11 +188,14 @@ export function AddPhotoScreen() {
     setStep('progress');
   };
 
+  const room = service ? uploadNotice(service) : null;
+
   return (
     <Screen>
       <BackButton onPress={back} disabled={step === 'progress'} />
       <ThemedText type="title">{lock ? 'Replace a photo' : 'Add a photo'}</ThemedText>
       {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
+      {room && step === 'choose' ? <Banner kind={room.kind} message={room.message} /> : null}
       {notice?.settings ? <Button label="Open Settings" variant="secondary" onPress={() => void Linking.openSettings()} /> : null}
 
       {step === 'choose' ? (

@@ -1,13 +1,16 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Banner } from '@/components/ui/banner';
 import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Screen } from '@/components/ui/screen';
+import { SUPPORT_EMAIL } from '@/constants/support';
 import { confirmSignOut } from '@/features/auth/confirm-sign-out';
+import { useServiceStatus } from '@/features/service/provider';
+import { usageText } from '@/features/service/status';
 import { useAuth } from '@/features/auth/provider';
 import { useAccountEmail } from '@/features/auth/use-account-email';
 import { LegalLinks } from '@/features/legal/legal-links';
@@ -19,6 +22,7 @@ import { BlockedSection } from '@/features/safety/blocked-section';
 import { successFeedback } from '@/lib/haptics';
 
 export default function Settings() {
+  const { status: service } = useServiceStatus();
   const router = useRouter();
   const accountEmail = useAccountEmail();
   const { state, signOut, reloadProfile } = useAuth();
@@ -70,11 +74,21 @@ export default function Settings() {
         <ThemedText type="caption" themeColor="textSecondary">You can change this once every 24 hours.</ThemedText>
         <Button label="Change time zone" variant="secondary" size="sm" loading={busy} onPress={() => setPicking(true)} />
       </View>
+      {service ? (
+        <View style={styles.block}>
+          <ThemedText type="caption" themeColor="textSecondary">Your photo storage</ThemedText>
+          <ThemedText type="bodyStrong">{usageText(service)}</ThemedText>
+          <ThemedText type="caption" themeColor="textSecondary">
+            {service.retentionDays === null ? 'Photos are kept until you delete them.' : `Photos are kept for ${service.retentionDays} days. Save the ones you want in My photos.`}
+          </ThemedText>
+        </View>
+      ) : null}
       <NotificationSettingsSection />
       <BlockedSection />
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Privacy and terms</ThemedText>
         <LegalLinks />
+        {SUPPORT_EMAIL ? <Button label="Contact support" variant="ghost" size="sm" onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`).catch(() => undefined)} /> : null}
       </View>
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Delete account</ThemedText>

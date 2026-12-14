@@ -1,5 +1,7 @@
 # Private beta launch checklist (target 17 December 2026, at most 12 users)
 
+Public release planning moved to `docs/RELEASE.md` (14 December 2026).
+
 Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and production notifications each need the owner's approval.
 
 ## Blockers before inviting anyone

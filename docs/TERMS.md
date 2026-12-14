@@ -2,34 +2,40 @@
 
 Last updated: 14 December 2026
 
-## The beta
+## Who can use Ourviyo
 
-Ourviyo is a free, unfinished test version for invited people aged 18 or older. It may change, stop working or lose data. Keep your own copies of photos that matter to you.
+Ourviyo is free, for people aged 18 or older who have been invited. Anyone can download the app, but creating an account needs an invitation.
 
 ## Your account
 
-Use your own email address. Do not share sign-in codes, invitations or the app download with others without the developer’s permission.
+Use your own email address. Keep sign-in codes to yourself, and invite only people you know.
 
 ## What you share
 
 Share only photos you have the right to share, with the consent of the people in them.
 
-Never share sexual content involving minors, intimate images without consent, violence, threats, harassment, or anything illegal.
+There is no tolerance for objectionable content or abusive behaviour. Never share nudity or sexual content, anything sexual involving minors, intimate images without consent, violence, threats, harassment, hate, or anything illegal.
 
 You keep ownership of your photos. You allow Ourviyo to store them and show them to the circles you choose.
 
-## Reporting and blocking
+## Reporting, blocking and removal
 
-Report a photo or block a person from the photo screen. Reports are reviewed by the developer, who may remove content or accounts that break these terms.
+Report a photo from the photo screen, and block a person there or in the circle. A reported photo is hidden from you at once.
+
+Reports are reviewed within 24 hours. Content that breaks these terms is removed and the person who shared it can be banned. You can also use the contact address on Ourviyo’s support page.
 
 ## Circles
 
 A circle owner can invite and remove members and delete the circle.
 
+## Limits
+
+To keep the service running, there are limits on the number of members and on photo storage. Keep your own copies of photos that matter to you.
+
 ## Ending
 
-You can stop at any time and delete your account in Settings. The developer can end the beta or remove an account.
+You can stop at any time and delete your account in Settings. The developer can remove content or accounts, change the service or close it.
 
 ## No warranty
 
-The beta is provided as it is, without promises, to the extent the law allows.
+Ourviyo is provided as it is, without promises, to the extent the law allows.

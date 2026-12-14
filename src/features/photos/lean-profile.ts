@@ -1,4 +1,6 @@
 /** Approved "Lean" image profile (owner decision 3) and the pure sizing and caption rules shared with the server contract. */
+import { OFFENSIVE_MESSAGE, hasOffensiveWords } from '../safety/filter.ts';
+
 export const LEAN = {
   displayLongEdge: 1440,
   displayShortEdge: 1080,
@@ -55,5 +57,6 @@ export function captionLength(raw: string): number {
   return t === null ? 0 : Array.from(t).length;
 }
 export function captionError(raw: string): string | null {
-  return captionLength(raw) > CAPTION_MAX_CHARS ? `Captions can be up to ${CAPTION_MAX_CHARS} characters.` : null;
+  if (captionLength(raw) > CAPTION_MAX_CHARS) return `Captions can be up to ${CAPTION_MAX_CHARS} characters.`;
+  return hasOffensiveWords(raw) ? OFFENSIVE_MESSAGE : null;
 }

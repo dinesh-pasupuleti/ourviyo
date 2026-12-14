@@ -1,5 +1,6 @@
 -- Migration 9: OTP-only enforcement through the Supabase Custom Access Token Hook. The hook rejects token issuance
--- whose authentication_method is 'password' and passes every other event through UNCHANGED. Pure function, no table reads.
+-- whose authentication_method is 'password' and passes every other event through UNCHANGED. Since migration 32 it also
+-- reads the demo-account list (tested in 360).
 -- (Hosted enablement is a separate approved config change; this file tests the function and its privileges.)
 begin;
 set local role postgres;
@@ -9,7 +10,7 @@ set local search_path = extensions, public, pg_catalog;
 select plan(41);
 
 select has_function('private', 'custom_access_token_hook', array['jsonb'], '1 the hook function exists in private');
-select is((select (not p.prosecdef)::text from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure), 'true', '2 it is SECURITY INVOKER (the docs advise against definer for hooks)');
+select is((select (not p.prosecdef)::text from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure), 'false', '2 it is SECURITY DEFINER, so the Auth server needs no grant on the demo-account table (migration 32)');
 select is((select p.proconfig::text from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure), '{"search_path=\"\""}', '3 with an empty search_path');
 select is((select p.provolatile::text from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure), 's', '4 and stable volatility');
 
@@ -40,7 +41,7 @@ select is(has_schema_privilege('authenticated', 'private', 'create')::text || ha
 select is((select count(*) from pg_depend d join pg_proc p on p.oid = d.objid where p.proname = 'custom_access_token_hook' and d.refclassid = 'pg_class'::regclass), 0::bigint, '20 the function depends on no table (a pure function cannot fail on data or locks)');
 
 -- the function body only inspects the method (guards against accidental growth)
-select is((select position('select' in lower(p.prosrc)) = 0 and position('insert' in lower(p.prosrc)) = 0 and position('update' in lower(p.prosrc)) = 0 from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure), true, '21 its body contains no query');
+select is((select (select count(*) from regexp_matches(lower(p.prosrc), '\mselect\M', 'g')) = 1 and lower(p.prosrc) !~ '\m(insert|update|delete)\M' from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure), true, '21 its only query is the demo-account lookup, and it writes nothing');
 select is(private.custom_access_token_hook('{"authentication_method":"otp","claims":{"role":"authenticated"}}'::jsonb) ? 'claims', true, '22 an allowed event keeps its claims for the Auth server');
 select is(private.custom_access_token_hook('{"authentication_method":"password"}'::jsonb) -> 'error' ->> 'http_code', '403', '23 the rejection carries an HTTP status');
 

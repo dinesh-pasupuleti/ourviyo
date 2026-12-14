@@ -24,6 +24,8 @@ import { useActionRunner } from '../use-action-runner.ts';
 import { NotificationAskCard } from '@/features/notifications/ask-card';
 import { TodayCard } from '@/features/photos/screens/today-card';
 import { HighlightCards } from '@/features/story/components/highlight-cards';
+import { useServiceStatus } from '../../service/provider.tsx';
+import { retentionNotice } from '../../service/status.ts';
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();   // member names are not loaded on Home: the arriving card shows a count
 
@@ -52,6 +54,9 @@ export function MyCirclesScreen() {
   const now = incoming.resource.status === 'ready' ? incoming.resource.at : 0;
   const list = circles.resource.status === 'ready' ? circles.resource.data : null;
 
+  const { status: service } = useServiceStatus();
+  const keep = service ? retentionNotice(service, (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })) : null;
+
   return (
     <Screen refreshable backdrop={<DawnBackdrop height={220} />}>
       <View style={styles.top}>
@@ -59,6 +64,8 @@ export function MyCirclesScreen() {
         {profile ? <Avatar name={profile.display_name} seed={profile.id} /> : null}
       </View>
       {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
+      {keep ? <Banner kind={keep.kind} message={keep.message} /> : null}
+      {keep ? <Button label="Save my photos" variant="secondary" size="sm" onPress={() => router.push('/my-photos')} /> : null}
       {incoming.resource.status === 'error' ? <Banner kind="info" message="We couldn't check for ownership requests just now." /> : null}
       {requests.map((r) => (
         <IncomingTransferCard

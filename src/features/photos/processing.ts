@@ -1,3 +1,4 @@
+import type { ScreenResult } from '../safety/screen-rule.ts';
 import { validateImageBytes } from './image-validate.ts';
 import { fitDisplay, fitThumb, LEAN, nextStep, type Attempt, type Size } from './lean-profile.ts';
 import type { TempGroup } from './temp-files.ts';
@@ -13,7 +14,9 @@ export type ProcessingFailureKind =
   | 'too_large_after_compression'
   | 'metadata_found'
   | 'encoder_failed'
-  | 'out_of_memory_suspected';
+  | 'out_of_memory_suspected'
+  | 'explicit_content'
+  | 'screening_unavailable';
 
 export type EncodeRequest = {
   sourceUri: string;
@@ -27,7 +30,8 @@ export type EncodeRequest = {
 export type Encoded = { uri: string; width: number; height: number };
 export type Encoder = (req: EncodeRequest) => Promise<Encoded>;
 export type ByteReader = (uri: string) => Promise<Uint8Array>;
-export type ProcessingDeps = { encode: Encoder; readBytes: ByteReader; files: TempGroup };
+/** `screen` checks the prepared photo for explicit content on the device; the app always supplies it. */
+export type ProcessingDeps = { encode: Encoder; readBytes: ByteReader; files: TempGroup; screen?: (uri: string) => Promise<ScreenResult> };
 
 export type Variant = { bytes: Uint8Array; width: number; height: number };
 export type ProcessedPhoto = { display: Variant; thumb: Variant; dispose(): void };
@@ -40,6 +44,8 @@ export const PROCESSING_MESSAGES: Readonly<Record<ProcessingFailureKind, string>
   metadata_found: "We couldn't remove all the hidden information from this photo, so it was not sent. Try another one or take a new photo.",
   encoder_failed: 'Something went wrong while preparing this photo. Please try again.',
   out_of_memory_suspected: 'This photo is too big for your phone to prepare. Try a smaller one or take a new photo.',
+  explicit_content: "This photo looks like it contains nudity or sexual content, which isn't allowed. It was not sent.",
+  screening_unavailable: "We couldn't check this photo, so it was not sent. Close the app, open it and try again.",
 };
 
 const MAX_ATTEMPTS = 24;
@@ -114,6 +120,8 @@ export async function processPhoto(source: { uri: string; width: number; height:
   if (!(source.width > 0 && source.height > 0) || !Number.isFinite(source.width) || !Number.isFinite(source.height)) return refuse('unsupported_or_malformed_image');
   try {
     const display = await encodeVariant('display', source.uri, { width: source.width, height: source.height }, deps);
+    const verdict = deps.screen ? await deps.screen(display.uri) : 'clear';
+    if (verdict !== 'clear') return refuse(verdict === 'explicit' ? 'explicit_content' : 'screening_unavailable');
     const thumb = await encodeVariant('thumb', display.uri, { width: display.width, height: display.height }, deps);
     let disposed = false;
     return {

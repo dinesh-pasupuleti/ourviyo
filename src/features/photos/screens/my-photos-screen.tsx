@@ -20,6 +20,8 @@ import { confirmAction } from '../../circles/confirmations.ts';
 import { PhotoImage } from '../components/photo-image';
 import { deleteContribution, removeSubmission } from '../api.ts';
 import { dayLabel } from '../destinations.ts';
+import { saveSummary } from '../save-photos.ts';
+import { saveMyPhotos } from '../save-photos-expo.ts';
 import { localDateIn, timeOfDay } from '../eligibility.ts';
 import { useMyContributions, useSectionClock, useSignedUrls, useTodaySections, useViewerTimeZone } from '../hooks.ts';
 import { usePhotos } from '../provider.tsx';
@@ -38,6 +40,7 @@ export function MyPhotosScreen() {
   const [open, setOpen] = useState<Contribution | null>(null);
   const [notice, setNotice] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<number | null>(null);
   const url = useSignedUrls(state.items.map((i) => i.postId), 'thumb');
   const sections = useTodaySections();
   const rows = sections.resource.status === 'ready' ? sections.resource.data : [];
@@ -73,6 +76,16 @@ export function MyPhotosScreen() {
     } else {
       setNotice({ kind: 'error', text: res.failure.message });
     }
+  }
+
+  async function saveAll() {
+    if (saving !== null) return;
+    setSaving(0);
+    setNotice(null);
+    const out = await saveMyPhotos(setSaving);
+    setSaving(null);
+    const summary = saveSummary(out);
+    setNotice({ kind: summary.kind === 'error' ? 'error' : 'success', text: summary.message });
   }
 
   if (open) {
@@ -135,6 +148,9 @@ export function MyPhotosScreen() {
             <ThemedText type="title">My photos</ThemedText>
             <ThemedText themeColor="textSecondary">Only you can see this list. Photos you shared stay private to each circle until its story opens.</ThemedText>
             {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
+            {state.status === 'ready' && state.items.length > 0 ? (
+              <Button label={saving === null ? 'Save my photos to this phone' : `Saving... ${saving} done`} variant="secondary" loading={false} disabled={saving !== null} onPress={() => void saveAll()} />
+            ) : null}
             {state.status === 'loading' ? <Loading label="Loading your photos" /> : null}
             {state.status === 'error' && state.failure ? <ErrorRetry message={state.failure.message} onRetry={() => void reload()} /> : null}
             {state.status === 'ready' && state.items.length === 0 ? <EmptyState title="No photos yet" body="Photos you add to your circles will appear here." /> : null}

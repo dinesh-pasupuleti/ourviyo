@@ -8,7 +8,7 @@ import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Screen } from '@/components/ui/screen';
 import { TextField } from '@/components/ui/text-field';
-import { requestOtp } from '@/features/auth/api';
+import { requestOtp, signInWithPassword } from '@/features/auth/api';
 import { isValidEmail, normalizeEmail } from '@/features/auth/email';
 
 export default function EmailEntry() {
@@ -18,6 +18,8 @@ export default function EmailEntry() {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
+  const [usePassword, setUsePassword] = useState(false);
+  const [password, setPassword] = useState('');
   const inFlight = useRef(false); // duplicate-request guard that does not wait for a re-render
 
   async function submit() {
@@ -31,6 +33,13 @@ export default function EmailEntry() {
     setRateLimited(false);
     inFlight.current = true;
     setBusy(true);
+    if (usePassword) {
+      const signedIn = await signInWithPassword(email, password);
+      inFlight.current = false;
+      setBusy(false);
+      if (!signedIn.ok) setFailure(signedIn.failure.message); // success needs no navigation: the session event does it
+      return;
+    }
     const res = await requestOtp(email);
     inFlight.current = false;
     setBusy(false);
@@ -63,11 +72,15 @@ export default function EmailEntry() {
         autoComplete="email"
         autoCorrect={false}
         textContentType="emailAddress"
-        returnKeyType="send"
-        onSubmitEditing={submit}
+        returnKeyType={usePassword ? 'next' : 'send'}
+        onSubmitEditing={usePassword ? undefined : submit}
         autoFocus
       />
-      <Button label="Send code" size="lg" loading={busy} onPress={submit} />
+      {usePassword ? (
+        <TextField label="Password" value={password} onChangeText={setPassword} editable={!busy} secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="password" returnKeyType="go" onSubmitEditing={submit} />
+      ) : null}
+      <Button label={usePassword ? 'Sign in' : 'Send code'} size="lg" loading={busy} disabled={usePassword && password.length === 0} onPress={submit} />
+      <Button label={usePassword ? 'Email me a code instead' : 'Sign in with a password'} variant="ghost" size="sm" disabled={busy} onPress={() => { setUsePassword(!usePassword); setPassword(''); setFailure(null); }} />
       {rateLimited && isValidEmail(email) ? (
         <Button label="I already have a code" variant="secondary" onPress={() => router.push({ pathname: '/verify', params: { email: normalizeEmail(email) } })} />
       ) : null}

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { DawnBackdrop } from '@/components/ui/dawn-backdrop';
 import { Wordmark } from '@/components/ui/logo';
 import { Screen } from '@/components/ui/screen';
+import { SUPPORT_EMAIL } from '@/constants/support';
 import { useAuth } from '@/features/auth/provider';
 import { LegalLinks } from '@/features/legal/legal-links';
 
@@ -29,7 +30,7 @@ export default function Welcome() {
       <View style={styles.actions}>
         <Button label="Continue with email" size="lg" onPress={() => router.push('/email')} />
         <ThemedText type="caption" themeColor="textSecondary" style={styles.center}>
-          Private. Only the people in your circles ever see your photos.
+          Private. Only the people in your circles ever see your photos. Membership is by invitation{SUPPORT_EMAIL ? `: ask at ${SUPPORT_EMAIL}` : ''}.
         </ThemedText>
         <ThemedText type="caption" themeColor="textSecondary" style={styles.center}>
           By continuing you agree to the terms of use.

@@ -10,6 +10,7 @@ import { TextField } from '@/components/ui/text-field';
 import { Radius, Spacing } from '@/constants/theme';
 import { confirmSignOut } from '@/features/auth/confirm-sign-out';
 import { useAuth } from '@/features/auth/provider';
+import { LegalLinks } from '@/features/legal/legal-links';
 import { completeOnboarding } from '@/features/profile/api';
 import { TimeZonePicker } from '@/features/profile/time-zone-picker';
 import { isSupportedTimeZone, pickDetectedTimeZone, zoneSummary } from '@/features/profile/timezones';
@@ -132,14 +133,15 @@ export default function ProfileOnboarding() {
       <Pressable
         accessibilityRole="checkbox"
         accessibilityState={{ checked: age, disabled: busy }}
-        accessibilityLabel="I confirm that I am 18 or older"
+        accessibilityLabel="I am 18 or older and agree to the terms of use and privacy policy"
         onPress={() => setAge(!age)}
         style={styles.check}>
         <View style={[styles.box, { borderColor: errors.ageConfirmed ? theme.danger : theme.borderStrong, backgroundColor: age ? theme.primary : theme.backgroundElement }]}>
           {age ? <ThemedText type="bodyStrong" themeColor="onPrimary">✓</ThemedText> : null}
         </View>
-        <ThemedText style={styles.flex}>I confirm that I am 18 or older.</ThemedText>
+        <ThemedText style={styles.flex}>I am 18 or older and agree to the Terms of use and Privacy policy.</ThemedText>
       </Pressable>
+      <LegalLinks />
       {errors.ageConfirmed ? (
         <ThemedText type="caption" themeColor="danger" accessibilityRole="alert">
           {errors.ageConfirmed}

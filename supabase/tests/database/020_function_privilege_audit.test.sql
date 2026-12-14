@@ -94,6 +94,13 @@ insert into zz_allowed_execute values ('private.api_set_quiet_hours(time,time)':
 insert into zz_allowed_execute values ('public.get_notification_tag()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_notification_tag()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.register_push_token(text,text)'::regprocedure, 'authenticated');
+-- owner controls (migration 33): the app's status call, and the request gate every API role runs
+insert into zz_allowed_execute values ('public.app_status()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.api_gate()'::regprocedure, 'anon');
+insert into zz_allowed_execute values ('public.api_gate()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.api_gate()'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.refuse_in_maintenance()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_app_status()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_register_push_token(text,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.unregister_push_token(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_unregister_push_token(text)'::regprocedure, 'authenticated');

@@ -74,6 +74,10 @@ export const SERVER_ERROR_TABLE = {
   window_closed: { kind: 'deadline', message: 'The deadline for this circle has passed, so this photo could not be added.', retryable: false },
   // capacity and replacement
   daily_limit_reached: { kind: 'capacity', message: "You've already added all your photos for today in this circle.", retryable: false },
+  user_storage_full: { kind: 'capacity', message: "You've reached your photo storage limit. Delete some older photos in My photos, then try again.", retryable: false },
+  storage_full: { kind: 'capacity', message: 'Ourviyo has no room for new photos right now. Please contact support.', retryable: false },
+  uploads_paused: { kind: 'capacity', message: 'New photos are paused for now. Please try again later.', retryable: false },
+  maintenance: { kind: 'capacity', message: 'Ourviyo is being maintained. Please try again later.', retryable: false },
   replacement_target_gone: { kind: 'conflict', message: 'The photo you wanted to replace is no longer there.', retryable: false },
   replacement_in_progress: { kind: 'conflict', message: 'Another replacement is already in progress for this photo. Try again in a moment.', retryable: true },
   // membership, circle and account

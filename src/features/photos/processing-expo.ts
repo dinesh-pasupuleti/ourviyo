@@ -1,5 +1,6 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 
+import { screenPhoto } from '../safety/screen-expo.ts';
 import { processPhoto, type ByteReader, type Encoder, type ProcessResult } from './processing.ts';
 import { newTempGroup } from './temp-files.ts';
 
@@ -23,5 +24,5 @@ export const fetchBytes: ByteReader = async (uri) => {
 
 /** Processes a picked photo with the real encoder; manipulator outputs are tracked as app-owned temp files. */
 export function processPickedPhoto(photo: { uri: string; width: number; height: number }): Promise<ProcessResult> {
-  return processPhoto(photo, { encode: expoEncoder, readBytes: fetchBytes, files: newTempGroup() });
+  return processPhoto(photo, { encode: expoEncoder, readBytes: fetchBytes, files: newTempGroup(), screen: screenPhoto });
 }

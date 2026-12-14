@@ -224,3 +224,21 @@ test('refusal classification', () => {
   assert.equal(classifyRefusal('empty file'), 'unsupported_or_malformed_image');
   assert.equal(classifyRefusal('truncated WebP chunk header'), 'unsupported_or_malformed_image');
 });
+
+test('a photo the screening refuses, or cannot check, is not prepared for upload and leaves no files', async () => {
+  for (const [verdict, kind] of [['explicit', 'explicit_content'], ['unavailable', 'screening_unavailable']] as const) {
+    const t = setup((req) => small(req, 10_000));
+    const screened: string[] = [];
+    const r = await processPhoto(SRC, { ...t.deps, screen: async (uri) => (screened.push(uri), verdict) });
+    assert.ok(!r.ok && r.kind === kind);
+    assert.equal(t.requests.length, 1); // refused before the thumbnail
+    assert.ok(screened[0].includes('/ImageManipulator/')); // the prepared copy, not the original
+    assert.equal(t.fs.files.size, 0);
+  }
+});
+
+test('a photo the screening clears is prepared as usual', async () => {
+  const t = setup((req) => small(req, 10_000));
+  const r = await processPhoto(SRC, { ...t.deps, screen: async () => 'clear' });
+  assert.ok(r.ok);
+});
