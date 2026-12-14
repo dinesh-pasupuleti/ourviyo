@@ -67,9 +67,9 @@ A display photo targets about 120 KB plus a thumbnail, so 900 MB holds roughly 6
 |---|---|
 | Report, block, account deletion, terms agreement | Done |
 | Photo screening, word filter | Built; **device test pending** |
-| Demo circle (7 days of drawn pictures, 4 synthetic people) | Built and rehearsed on development (rolled back); not seeded anywhere |
-| Limits, demo sign-in, hidden-story push fix | Tested by rehearsal; **not deployed** |
-| Storage monitoring, pause, maintenance, optional retention, save my photos | Tested by rehearsal; **not deployed, not tried on a phone** |
+| Demo circle (7 days of drawn pictures, 4 synthetic people) | Built and rehearsed; not seeded anywhere |
+| Limits, demo sign-in, hidden-story push fix | **On development** (14 December); 33 database test files pass; not on production |
+| Storage monitoring, pause, maintenance, optional retention | **On development**; concurrent upload limit verified with two live connections; live API test (A1) pending; **not tried on a phone** |
 | Privacy policy and terms | Rewritten for release; owner to read |
 | Support address `ourviyo@gmail.com` | In the app, privacy policy, terms and `website/support.html`; **the site still has to be published** |
 | Production push | Off; needs `EXPO_ACCESS_TOKEN` and approval |
@@ -108,24 +108,41 @@ If the reviewer deletes the demo account or someone changes its password, run `d
 ## Screenshots
 Five, from the TestFlight build signed in to the demo account: Home, story player, collage, Memories, add photo. Send the raw screenshots; they are resized to an accepted size.
 
-## Your checklist
-**Now**
-1. Create the support mailbox and send the address.
-2. Enrol at https://developer.apple.com/programs/enroll/ as an individual (US$99 a year; your legal name is shown as the seller).
+## Manual actions (the single list)
+`<dev>` and `<prod>` are project refs. Type passwords and keys only at the hidden prompts, never into chat.
 
-**Backend, development first then production** (your terminal; `<ref>` is the project ref; never paste passwords or keys into chat)
+### A. Development checks (no approval needed; about 45 minutes)
+1. New controls, live: `node --env-file=.env.local scripts/integration/controls-e2e.mjs` (development secret key).
+2. Regression, live: the same way, `run.mjs`, `password-probe.mjs`, `photos-e2e.mjs`, `story-e2e.mjs`, `notify-e2e.mjs`.
+3. Sample data: `python3 -I scripts/ops/demo.py seed <dev>`; keep the printed password. Sign in with it in the development app.
+4. Backup and restore: `python3 -I scripts/ops/backup.py save <dev>`, then `python3 -I scripts/ops/backup.py rehearse <folder it printed>`. Pass: `DATABASE OK` and `PHOTOS OK` (step 3 supplies the photos). The rehearsal rolls back.
 
-3. `supabase db push --remote=<ref> --dry-run`, then without `--dry-run`. Expect `20261215090000_release_controls.sql` and `20261216090000_service_controls.sql` (and on production any migration not yet applied). Deploy development first and check sign-in, upload and maintenance before production.
-4. `python3 -I scripts/ops/backup.py save <dev-ref>`, then `backup.py rehearse <folder it prints>`. Then `backup.py save <prod-ref>`.
-5. `python3 -I scripts/ops/demo.py seed <prod-ref>` and keep the printed password for App Store Connect.
-6. `python3 -I scripts/ops/admin.py <prod-ref> invite <email>` for each person.
-7. Notifications, when approved: add the `EXPO_ACCESS_TOKEN` secret (Supabase, Edge Functions, Secrets).
+### B. Public pages and email
+5. Publish the `website/` folder (Vercel). Open `/support` and `/privacy` on a phone. These two addresses go into App Store Connect.
+6. Turn on 2-Step Verification for ourviyo@gmail.com.
+7. Change the sign-in email sender (`EMAIL_SETUP.md` section 6): add in Brevo, verify, test on development, then production.
 
-**Apple**
+### C. Production (needs your approval first)
+8. `python3 -I scripts/ops/backup.py save <prod>` before anything changes.
+9. `supabase db push --remote=<prod> --dry-run` (expect migrations 32 and 33, plus any not yet applied), then without `--dry-run`. Claude can run this step once you approve it.
+10. `python3 -I scripts/setup/prod-verify.py <prod>` (surfaces match development) and `python3 -I scripts/setup/prod-signin-check.py <prod> <publishable key>` (strangers refused).
+11. `python3 -I scripts/ops/admin.py <prod> status`: expect 12 accounts, permanent retention, nothing paused. Change with `limits max_accounts <n>`.
+12. `python3 -I scripts/ops/demo.py seed <prod>`; keep the password for App Store Connect. Demo accounts do not count toward the 12.
+13. `python3 -I scripts/ops/admin.py <prod> invite <email>` for each person (your own account counts toward the 12).
+14. Notifications, only if you want them at launch: add the `EXPO_ACCESS_TOKEN` function secret, then enable.
 
-8. App Store Connect: accept agreements; declare trader status (you still must, even without the EU).
-9. `npx eas-cli@latest build -p ios --profile production`: sign in; accept the certificate, profile and **push key**.
-10. `npx eas-cli@latest submit -p ios --latest` (TestFlight only).
-11. Device checks (`PRE_BETA_MANUAL_TESTING.md`, report and block between two accounts, delete a throwaway account) and screenshots.
-12. Listing, privacy, age rating, availability, review notes, **manual release**.
-13. Give final approval, then press Submit for Review. Afterwards: `demo.py disable <prod-ref>`.
+### D. Phone testing (after C)
+15. Install the Android APK from the latest EAS build. Test: sign-in; add a photo; an explicit test image is refused; report and block between two accounts; pause uploads and maintenance, then resume; Save my photos; delete a throwaway account.
+
+### E. Apple and TestFlight
+16. Enrol at https://developer.apple.com/programs/enroll/ (US$99 a year; your legal name is shown).
+17. App Store Connect: accept agreements, declare trader status, create the app for `com.ourviyo.app`.
+18. `npx eas-cli@latest build -p ios --profile production`: sign in with Apple; accept the certificate, profile and push key.
+19. `npx eas-cli@latest submit -p ios --latest` (uploads to TestFlight only). Add testers; repeat step 15 on an iPhone.
+20. Screenshots (from the demo account), listing, privacy answers, age rating, all countries except the EU, review notes, **manual release**.
+
+### F. Submission (needs your separate approval)
+21. Submit for Review. After approval and release: `demo.py disable <prod>`.
+
+### Every day while public
+`admin.py <prod> reports` and `admin.py <prod> status`; take a backup weekly.
