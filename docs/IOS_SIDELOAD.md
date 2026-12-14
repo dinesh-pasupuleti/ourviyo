@@ -1,6 +1,6 @@
 # iOS without the Apple Developer Program (proof of concept)
 
-Status: **experiment, not yet run on a device.** Researched 14 December 2026. It does not replace the store route.
+Status: **experiment.** The GitHub build and the bundle swap work (14 December 2026); installation on a device is not yet tested. It does not replace the store route.
 
 ## How it works
 1. GitHub Actions (`.github/workflows/ios-unsigned.yml`, pushes to the `ios-sideload` branch) builds an unsigned IPA with placeholder configuration. Standard runners are free for public repositories. No repository secrets are used.
@@ -35,6 +35,13 @@ The Mac cannot build the app itself: SDK 58 needs Xcode 26.4 or later, which nee
 ## Friends (not for the proof of concept)
 Each person needs their own free Apple ID, a computer for the first install, and a refresh every 7 days. SideStore (open source; first install with `iloader`, later refreshes on the phone with the LocalDevVPN app and Wi-Fi) avoids the weekly computer visit but takes one of the 3 app slots.
 
+## SideStore (refreshing without a computer), investigated 14 December 2026
+Try it only after the Sideloadly install works. It is not ready to recommend:
+- Its releases say sign-in is broken in 0.6.4 and earlier after an Apple server change. The fix is in **0.7.0-alpha**, described as temporary.
+- iOS 26.4 and later had VPN errors that 0.6.3 asked users to fix by reinstalling with `iloader`. The docs name no iOS 26 or 27 version as supported.
+
+If tried: install with `iloader` (cable, once), connect the LocalDevVPN app on Wi-Fi, then in SideStore use **+** to import the IPA (first AirDrop it to the phone). Refresh with the days counter; background refresh exists but is not guaranteed. A computer is needed again if the pairing file expires (after some iOS updates or resets, or at random). SideStore uses one of the 3 app slots. Moving from a Sideloadly install may create a second app with separate data.
+
 ## Local notifications (evaluation only, not implemented)
 `expo-notifications` can schedule on-device notifications without any push entitlement.
 - **Can:** a daily 8 AM "see whether your memories are ready" and a daily posting reminder, respecting quiet hours.
@@ -47,5 +54,6 @@ Each person needs their own free Apple ID, a computer for the first install, and
 - https://developer.apple.com/support/xcode/
 - https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions
 - https://sideloadly.io/faq
-- https://docs.sidestore.io/docs/installation/prerequisites
+- https://docs.sidestore.io/docs/installation/prerequisites and https://docs.sidestore.io/docs/faq
+- https://github.com/SideStore/SideStore/releases
 - https://faq.altstore.io/altstore-classic/app-ids
