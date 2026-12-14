@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ourviyo: private beta download</title>
+  <meta name="description" content="Ourviyo is a private memories app for close friends. Invite-only beta.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#FBF6EF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#17120F" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Ourviyo: private beta">
+  <meta property="og:description" content="Your day together, revealed at 8 AM. Invite-only.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <main id="main">
+    <header class="hero">
+      <svg class="mark" viewBox="0 0 1024 1024" role="img" aria-label="Ourviyo logo, a sunrise inside a circle">
+        <circle class="ring" cx="512" cy="512" r="343"/>
+        <clipPath id="sky"><rect width="1024" height="614"/></clipPath>
+        <g clip-path="url(#sky)"><path class="sun" d="M358.5 614a153.5 153.5 0 0 1 307 0z"/></g>
+        <rect class="horizon" x="307" y="614" width="410" height="13"/>
+      </svg>
+      <p class="wordmark">Ourviyo</p>
+      <h1>Your day together,<br>revealed at 8&nbsp;AM.</h1>
+      <p class="lead">A private place for close friends to share a few photos a day, then relive them together the next morning.</p>
+      <p class="badge"><span class="dot" aria-hidden="true"></span><span><span id="channel">Private beta</span> · Invite only</span></p>
+    </header>
+
+    <section class="card download" aria-labelledby="get-title">
+      <h2 id="get-title">Get the app</h2>
+      <div class="actions" id="actions">
+        <a class="button" id="android-button" data-for="android">Download for Android</a>
+        <a class="button ios" id="ios-button" data-for="ios"><span id="ios-label">iPhone</span><span class="tag" id="ios-tag">Coming Soon</span></a>
+      </div>
+      <p class="meta" id="android-meta">Loading release details…</p>
+      <p class="hint" id="android-note" hidden></p>
+      <p class="meta" id="ios-meta">iPhone: coming soon through Apple TestFlight.</p>
+      <noscript><p class="hint">Turn on JavaScript to see the download links.</p></noscript>
+    </section>
+
+    <aside class="card invite" aria-labelledby="invite-title">
+      <h2 id="invite-title">Private Beta Access</h2>
+      <p>Ourviyo is currently invite-only. Request early access and sign in with your email using a 6-digit verification code. No password needed.</p>
+    </aside>
+
+    <section aria-labelledby="how-title">
+      <h2 id="how-title" class="section-title">How it works</h2>
+      <ol class="steps">
+        <li class="card"><h3>Make a circle</h3><p>Invite only the people you choose.</p></li>
+        <li class="card"><h3>Share your day</h3><p>Add a few photos. Nobody else sees them yet.</p></li>
+        <li class="card"><h3>Wake up to it</h3><p>From 8&nbsp;AM, everyone gets the day as one highlight.</p></li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="install-title">
+      <h2 id="install-title" class="section-title">Installing</h2>
+      <div class="guides" id="guides">
+        <details class="card guide" data-for="android" open>
+          <summary><h3>Android</h3><span class="sub">Android 7 or later</span></summary>
+          <ol>
+            <li>Open this page in <strong>Chrome</strong> or your usual browser, not inside a chat app.</li>
+            <li>Tap <strong>Download for Android</strong> and wait for the file to finish.</li>
+            <li>Open the downloaded file. If Android asks, allow your browser to <strong>install unknown apps</strong>.</li>
+            <li>This app is not from the Play Store, so Play Protect may warn you. Continue only if you downloaded it from this page.</li>
+            <li>Tap <strong>Install</strong>, open Ourviyo and sign in with your invited email.</li>
+          </ol>
+          <p class="hint">To update, download the newer version here and install it over the old one.</p>
+          <p class="hint checksum" id="checksum" hidden>File check (SHA-256): <code id="sha"></code></p>
+        </details>
+        <details class="card guide" data-for="ios" open>
+          <summary><h3>iPhone</h3><span class="sub">iOS 16.4 or later · TestFlight</span></summary>
+          <p class="hint" id="ios-soon">The iPhone beta is not open yet. These are the steps for when it is.</p>
+          <ol>
+            <li>Install Apple’s <strong>TestFlight</strong> app from the App Store.</li>
+            <li>Come back to this page on your iPhone and tap <strong>Join on TestFlight</strong>.</li>
+            <li>Tap <strong>Accept</strong>, then <strong>Install</strong>.</li>
+            <li>Open Ourviyo and sign in with your invited email.</li>
+          </ol>
+          <p class="hint">TestFlight versions expire after 90 days; update from TestFlight when asked.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p><a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of use</a></p>
+    <p class="hint">For adults (18+). No tracking, no ads.</p>
+  </footer>
+</body>
+</html>

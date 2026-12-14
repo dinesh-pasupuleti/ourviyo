@@ -26,6 +26,9 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Before notifications: make the highlight notification skip stories where everything is hidden from the recipient
 - [ ] Decision: enable production notifications
 
+- [x] Download page (`website/`) and GitHub release `android-v1.0.0-2` published (14 December)
+- [ ] Download page live on Vercel and checked from a phone
+
 ## iOS (parallel)
 - [x] Simulator build compiles (14 December; not yet run on a simulator or iPhone)
 - [ ] Owner decision and purchase: Apple Developer Program
