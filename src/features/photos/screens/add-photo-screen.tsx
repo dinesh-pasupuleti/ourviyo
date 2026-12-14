@@ -25,6 +25,7 @@ import { processPickedPhoto } from '../processing-expo.ts';
 import { usePhotos } from '../provider.tsx';
 import { useAuth } from '@/features/auth/provider';
 import { markFirstShare } from '@/features/notifications/use-ask';
+import { successFeedback } from '@/lib/haptics';
 import { buildDays, momentEndedText, nextTryText, sectionClosedText } from '../sections.ts';
 import { deviceInstant, serverNow } from '../server-clock.ts';
 import { circleStatusText, isInFlight, isSettled, summarize, type CircleSubmission } from '../submission-machine.ts';
@@ -364,6 +365,9 @@ function ProgressStep({ sent, onDone, onStartOver, onCamera }: { sent: ReadonlyM
   const { state: auth } = useAuth();
   const sharedUserId = auth.status === 'signedIn' ? auth.userId : null;
   const sentSomething = state !== null && isSettled(state) && (summarize(state).outcome === 'all_sent' || summarize(state).outcome === 'partial');
+  useEffect(() => {
+    if (sentSomething) successFeedback();
+  }, [sentSomething]);
   useEffect(() => {
     if (sentSomething && sharedUserId) void markFirstShare(sharedUserId);
   }, [sentSomething, sharedUserId]);

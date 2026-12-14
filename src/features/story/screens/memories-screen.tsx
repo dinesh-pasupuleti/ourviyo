@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, SectionList, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -9,9 +9,11 @@ import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LogoMark } from '@/components/ui/logo';
+import { PressableScale } from '@/components/ui/pressable-scale';
 import { ErrorRetry, Loading } from '@/components/ui/status-views';
 import { Layout, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { selectionFeedback } from '@/lib/haptics';
 
 import { useMyCircles } from '../../circles/hooks';
 import { useSignedUrls } from '../../photos/hooks';
@@ -25,6 +27,7 @@ export function MemoriesScreen() {
   const theme = useTheme();
   const [circle, setCircle] = useState<string | null>(null);
   const [jump, setJump] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const { state, reload, loadMore } = useMemories(circle);
   const circles = useMyCircles();
   const circleList = circles.resource.status === 'ready' ? circles.resource.data : [];
@@ -53,7 +56,10 @@ export function MemoriesScreen() {
           {[{ id: null as string | null, name: 'All circles' }, ...circleList.map((c) => ({ id: c.id as string | null, name: c.name }))].map((c) => {
             const on = c.id === circle;
             return (
-              <Pressable key={c.id ?? 'all'} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => setCircle(c.id)}
+              <Pressable key={c.id ?? 'all'} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => {
+                selectionFeedback();
+                setCircle(c.id);
+              }}
                 style={[styles.chip, { borderColor: on ? theme.borderStrong : theme.border, backgroundColor: on ? theme.backgroundSelected : 'transparent' }]}>
                 <ThemedText type="caption">{on ? `✓ ${c.name}` : c.name}</ThemedText>
               </Pressable>
@@ -78,6 +84,17 @@ export function MemoriesScreen() {
         stickySectionHeadersEnabled
         contentContainerStyle={styles.list}
         onEndReachedThreshold={0.5}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+            onRefresh={() => {
+              setRefreshing(true);
+              void reload().finally(() => setRefreshing(false));
+            }}
+          />
+        }
         onEndReached={() => void loadMore()}
         renderSectionHeader={({ section }) => (
           <View style={[styles.month, { backgroundColor: theme.background }]}>
@@ -89,7 +106,8 @@ export function MemoriesScreen() {
           const cover = item.coverPostId ? covers(item.coverPostId) : null;
           const date = storyDateLabel(item.localDate);
           return (
-            <Pressable
+            <PressableScale
+              scaleTo={0.98}
               accessibilityRole="button"
               accessibilityLabel={`${date}, ${item.circleName}, ${item.photoCount} photos by ${item.contributorCount} friend${item.contributorCount === 1 ? '' : 's'}${item.isNew ? ', new' : ''}`}
               accessibilityActions={[{ name: 'browse', label: 'Browse photos' }]}
@@ -97,7 +115,7 @@ export function MemoriesScreen() {
               onPress={() => router.push({ pathname: '/story/[storyId]', params: { storyId: item.storyId } })}
               style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.backgroundSelected }]}>
               <View style={[styles.cover, { backgroundColor: theme.backgroundElement }]}>
-                {cover ? <Image source={{ uri: cover }} cachePolicy="memory" contentFit="cover" transition={180} style={StyleSheet.absoluteFill} accessible={false} /> : null}
+                {cover ? <Image source={{ uri: cover }} recyclingKey={item.storyId} cachePolicy="memory" contentFit="cover" transition={180} style={StyleSheet.absoluteFill} accessible={false} /> : null}
               </View>
               <View style={styles.rowText}>
                 <ThemedText type="bodyStrong">{date}</ThemedText>
@@ -109,7 +127,7 @@ export function MemoriesScreen() {
                   <ThemedText type="micro" style={{ color: theme.onPrimary }}>New</ThemedText>
                 </View>
               ) : null}
-            </Pressable>
+            </PressableScale>
           );
         }}
         ListFooterComponent={state.loadingMore ? <ActivityIndicator accessibilityLabel="Loading earlier memories" /> : undefined}

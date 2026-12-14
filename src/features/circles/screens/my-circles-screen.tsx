@@ -53,7 +53,7 @@ export function MyCirclesScreen() {
   const list = circles.resource.status === 'ready' ? circles.resource.data : null;
 
   return (
-    <Screen backdrop={<DawnBackdrop height={220} />}>
+    <Screen refreshable backdrop={<DawnBackdrop height={220} />}>
       <View style={styles.top}>
         <ThemedText type="heading">Hello{profile ? `, ${profile.display_name}` : ''}</ThemedText>
         {profile ? <Avatar name={profile.display_name} seed={profile.id} /> : null}

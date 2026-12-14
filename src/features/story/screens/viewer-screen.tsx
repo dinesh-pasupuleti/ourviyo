@@ -1,14 +1,17 @@
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { Avatar } from '@/components/ui/avatar';
 import { Banner } from '@/components/ui/banner';
 import { Loading } from '@/components/ui/status-views';
-import { Layout, Spacing } from '@/constants/theme';
+import { Layout, Motion, Spacing } from '@/constants/theme';
+import { useSwipeDismiss } from '@/hooks/use-swipe-dismiss';
 import { useTheme } from '@/hooks/use-theme';
 
 import { useMyId } from '../../circles/hooks.ts';
@@ -26,14 +29,20 @@ export function ViewerScreen({ storyId, postId }: { storyId: string; postId: str
   const { state, reload } = useStory(storyId);
   const covered = usePrivacyCovered();
   const [done, setDone] = useState<string | null>(null);
+  const close = useCallback(() => router.back(), [router]);
+  const swipe = useSwipeDismiss({ onDismiss: close });
   return (
-    <SafeAreaView style={[styles.fill, { backgroundColor: theme.background }]}>
+    <View style={styles.fill}>
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.background }, swipe.backdropStyle]} />
+    <Animated.View style={[styles.fill, swipe.contentStyle]}>
+    <SafeAreaView style={styles.fill}>
       {done ? <Banner kind="success" message={done} /> : null}
       {state.status === 'ready' ? (
         <Pager
           story={state.story}
           startId={postId}
-          onClose={() => router.back()}
+          onClose={close}
+          gesture={swipe.gesture}
           onActed={(message) => {
             setDone(message);
             void reload();
@@ -42,12 +51,14 @@ export function ViewerScreen({ storyId, postId }: { storyId: string; postId: str
       ) : null}
       {state.status === 'loading' ? <Loading label="Loading photo" /> : null}
       {state.status === 'not_available' || state.status === 'error' ? <Banner kind="info" message="This photo is not available." /> : null}
-      {covered ? <PrivacyCover dark={false} background={theme.background} /> : null}
     </SafeAreaView>
+    </Animated.View>
+    {covered ? <PrivacyCover dark={false} background={theme.background} /> : null}
+    </View>
   );
 }
 
-function Pager({ story, startId, onClose, onActed }: { story: StoryView; startId: string; onClose: () => void; onActed: (message: string) => void }) {
+function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView; startId: string; onClose: () => void; onActed: (message: string) => void; gesture: ReturnType<typeof useSwipeDismiss>['gesture'] }) {
   const me = useMyId();
   const { width } = useWindowDimensions();
   const order = useMemo(() => viewerOrder(collageRows(story.posts, story.manifest?.collageOrder ?? null)), [story]);
@@ -62,11 +73,11 @@ function Pager({ story, startId, onClose, onActed }: { story: StoryView; startId
   const current = order[index];
   if (!current) return <Banner kind="info" message="This photo is no longer in the highlight." />;
   const nameOf = (p: StoryPost) => names.get(p.userId) ?? 'A friend';
+  const fade = { opacity: chrome ? 1 : 0, transitionProperty: 'opacity' as const, transitionDuration: Motion.quick };
 
   return (
     <View style={styles.fill}>
-      {chrome ? (
-        <View style={styles.top}>
+      <Animated.View style={[styles.top, fade]} pointerEvents={chrome ? 'auto' : 'none'}>
           <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.icon} hitSlop={8}>
             <ThemedText type="heading">✕</ThemedText>
           </Pressable>
@@ -75,8 +86,9 @@ function Pager({ story, startId, onClose, onActed }: { story: StoryView; startId
             <ChapterMark chapter={current.chapter} size={16} />
             <ThemedText type="caption">{CHAPTER_LABEL[current.chapter]}</ThemedText>
           </View>
-        </View>
-      ) : null}
+      </Animated.View>
+      <GestureDetector gesture={gesture}>
+      <View style={styles.fill} collapsable={false}>
       <FlatList
         data={order}
         horizontal
@@ -89,15 +101,18 @@ function Pager({ story, startId, onClose, onActed }: { story: StoryView; startId
         windowSize={3}
         initialNumToRender={1}
         renderItem={({ item, index: i }) => {
-          const uri = display(item.id) ?? thumb(item.id);
+          const small = thumb(item.id);
+          const uri = display(item.id) ?? small;
           return (
             <Pressable style={{ width }} onPress={() => setChrome((c) => !c)} accessibilityLabel={`Photo ${i + 1} of ${order.length} by ${nameOf(item)}, ${CHAPTER_LABEL[item.chapter].toLowerCase()}`}>
-              {uri ? <Image source={{ uri }} cachePolicy="memory" contentFit="contain" transition={280} style={styles.fill} accessible={false} /> : null}
+              {uri ? <Image source={{ uri }} placeholder={small ? { uri: small } : null} placeholderContentFit="contain" recyclingKey={item.id} cachePolicy="memory" contentFit="contain" transition={Motion.base} style={styles.fill} accessible={false} /> : null}
             </Pressable>
           );
         }}
       />
-      {chrome ? (
+      </View>
+      </GestureDetector>
+      <Animated.View style={fade} pointerEvents={chrome ? 'auto' : 'none'}>
         <ScrollView style={styles.panel} contentContainerStyle={styles.panelBody}>
           <View style={styles.who}>
             <Avatar name={nameOf(current)} seed={current.userId} size={32} />
@@ -106,7 +121,7 @@ function Pager({ story, startId, onClose, onActed }: { story: StoryView; startId
           {current.caption ? <ThemedText type="body">{current.caption}</ThemedText> : null}
           {current.userId !== me ? <PhotoActions key={current.id} postId={current.id} authorId={current.userId} authorName={nameOf(current)} onDone={onActed} /> : null}
         </ScrollView>
-      ) : null}
+      </Animated.View>
     </View>
   );
 }

@@ -2,13 +2,15 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DawnBackdrop } from '@/components/ui/dawn-backdrop';
-import { Radius, Spacing } from '@/constants/theme';
+import { PressableScale } from '@/components/ui/pressable-scale';
+import { Motion, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import { useSignedUrls, useViewerTimeZone } from '../../photos/hooks';
@@ -36,13 +38,13 @@ export function HighlightCards({ circles, names }: { circles: readonly CircleInf
   }, []);
   if (rows.length === 0) return null;
   return (
-    <View style={styles.list}>
+    <Animated.View entering={FadeIn.duration(Motion.base)} style={styles.list}>
       {rows.map((r) => (
         <HighlightCard key={`${r.circleId}-${r.state}`} now={now} row={r} circleName={circleName(r.circleId)} tz={tz} names={names} cover={r.state === 'ready' && r.coverPostId ? covers(r.coverPostId) : null}
           onPlay={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]', params: { storyId: r.storyId } }) : undefined} />
       ))}
       <Button label="Memories" variant="ghost" onPress={() => router.push('/memories')} />
-    </View>
+    </Animated.View>
   );
 }
 
@@ -70,9 +72,10 @@ function HighlightCard({ now, row, circleName, tz, names, cover, onPlay }: { now
   return (
     <Card style={styles.card}>
       <View style={styles.ready}>
-        <View style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}>
+        {/* the picture plays too; screen readers use the Play button beside it */}
+        <PressableScale onPress={onPlay} accessible={false} importantForAccessibility="no" style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}>
           {cover ? <Image source={{ uri: cover }} cachePolicy="memory" contentFit="cover" transition={280} style={StyleSheet.absoluteFill} accessible={false} /> : null}
-        </View>
+        </PressableScale>
         <View style={styles.readyText}>
           <ThemedText type="heading">{title}</ThemedText>
           <Button label="Play" size="sm" onPress={onPlay} accessibilityLabel={`${title}${isNew ? ', new' : ''}. Play`} />

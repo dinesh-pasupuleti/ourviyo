@@ -58,7 +58,7 @@ function Collage({ story, onPlay, onOpen }: { story: StoryView; onPlay: () => vo
       accessibilityHint="Opens full screen"
       onPress={() => onOpen(p.id)}
       style={({ pressed }) => [styles.tile, { width: size, height: size, backgroundColor: theme.backgroundElement, opacity: pressed ? 0.85 : 1 }, style]}>
-      {thumb(p.id) ? <Image source={{ uri: thumb(p.id)! }} cachePolicy="memory" contentFit="cover" transition={180} style={StyleSheet.absoluteFill} accessible={false} /> : null}
+      {thumb(p.id) ? <Image source={{ uri: thumb(p.id)! }} recyclingKey={p.id} cachePolicy="memory" contentFit="cover" transition={180} style={StyleSheet.absoluteFill} accessible={false} /> : null}
       <View style={styles.tileAvatar}>
         <Avatar name={nameOf(p.userId)} seed={p.userId} size={20} />
       </View>

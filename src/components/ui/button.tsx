@@ -1,8 +1,10 @@
-import { ActivityIndicator, Pressable, StyleSheet, View, type PressableProps } from 'react-native';
+import { ActivityIndicator, StyleSheet, View, type PressableProps } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
+import { PressableScale } from '@/components/ui/pressable-scale';
 import { Layout, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { tapFeedback } from '@/lib/haptics';
 
 /** `danger` (filled) is for permanent deletions; `dangerQuiet` (outlined) for hard-to-undo but smaller steps like leaving or removing. */
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerQuiet';
@@ -21,13 +23,20 @@ export function Button({ label, variant = 'primary', size = 'md', loading = fals
   const theme = useTheme();
   const inactive = Boolean(disabled) || loading;
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: loading }}
       hitSlop={size === 'sm' ? (Layout.minTouch - HEIGHT.sm) / 2 : 0}
       disabled={inactive}
-      onPress={inactive ? undefined : onPress}
+      onPress={
+        inactive || !onPress
+          ? undefined
+          : (e) => {
+              if (variant === 'primary' || variant === 'danger') tapFeedback();
+              onPress(e);
+            }
+      }
       style={({ pressed }) => [
         styles.base,
         { height: HEIGHT[size], paddingHorizontal: size === 'sm' ? Spacing.three : Spacing.four },
@@ -48,7 +57,7 @@ export function Button({ label, variant = 'primary', size = 'md', loading = fals
           </ThemedText>
         )}
       </View>
-    </Pressable>
+    </PressableScale>
   );
 }
 

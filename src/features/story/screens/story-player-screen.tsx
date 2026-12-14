@@ -3,14 +3,17 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useReducedMotion as useReanimatedReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useReducedMotion as useReanimatedReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { LogoMark } from '@/components/ui/logo';
-import { Layout, Spacing, StoryMotion, StoryPalette } from '@/constants/theme';
+import { Layout, Motion, Spacing, StoryMotion, StoryPalette } from '@/constants/theme';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { useSwipeDismiss } from '@/hooks/use-swipe-dismiss';
+import { selectionFeedback } from '@/lib/haptics';
 
 import { usePhotos } from '../../photos/provider';
 import { SceneView, type ImageSource } from '../components/scene-view';
@@ -25,6 +28,7 @@ import { buildTimeline, nextStart, previousStart, previousTarget, restOffset, re
 
 const KEEP_AWAKE_TAG = 'ourviyo-story';
 const BOX_ASPECT = 0.5;
+const TAP_SLOP = 12;
 
 /** Full-screen cinematic player (docs/STORY_DESIGN.md sections 3-7, 11). Falls back to the collage when there is no usable manifest. */
 export function StoryPlayerScreen({ storyId }: { storyId: string }) {
@@ -41,10 +45,21 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
     if (story && !story.manifest) toCollage();                     // updating, or an unsupported manifest: browse instead
   }, [story, toCollage]);
 
+  const close = useCallback(() => router.back(), [router]);
+  const sideways = useRef<((direction: 1 | -1) => void) | null>(null);   // set by the player once there is something to step through
+  const step = useCallback((direction: 1 | -1) => sideways.current?.(direction), []);
+  const setStepper = useCallback((fn: (direction: 1 | -1) => void) => {
+    sideways.current = fn;
+  }, []);
+  const swipe = useSwipeDismiss({ onDismiss: close, onSideways: step });
+
   return (
-    <View style={styles.fill}>
+    <View style={styles.root}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, swipe.backdropStyle]} />
+      <GestureDetector gesture={swipe.gesture}>
+      <Animated.View style={[styles.root, swipe.contentStyle]}>
       {state.status === 'ready' && state.story.manifest && manualMode !== null ? (
-        <Player key={state.story.manifest.contentHash} story={state.story} manual={manualMode} resumePost={resumePost} onShow={setResumePost} covered={covered} onBrowse={toCollage} onClose={() => router.back()} onRetry={() => void reload()} />
+        <Player key={state.story.manifest.contentHash} story={state.story} manual={manualMode} resumePost={resumePost} onShow={setResumePost} covered={covered} onBrowse={toCollage} onClose={close} onRetry={() => void reload()} setStepper={setStepper} />
       ) : (
         <SafeAreaView style={[styles.fill, styles.center]}>
           <LogoMark size={48} scheme="dark" />
@@ -59,14 +74,16 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
           ) : null}
         </SafeAreaView>
       )}
+      </Animated.View>
+      </GestureDetector>
       {covered ? <PrivacyCover /> : null}
     </View>
   );
 }
 
-type PlayerProps = { story: StoryView; manual: boolean; resumePost: string | null; onShow: (postId: string | null) => void; covered: boolean; onBrowse: () => void; onClose: () => void; onRetry: () => void };
+type PlayerProps = { story: StoryView; manual: boolean; resumePost: string | null; onShow: (postId: string | null) => void; covered: boolean; onBrowse: () => void; onClose: () => void; onRetry: () => void; setStepper: (fn: (direction: 1 | -1) => void) => void };
 
-function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose, onRetry }: PlayerProps) {
+function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose, onRetry, setStepper }: PlayerProps) {
   const manifest = story.manifest!;
   const reducedNow = useReanimatedReducedMotion();   // synchronous
   const reducedLive = useReducedMotion();             // follows live changes
@@ -107,6 +124,8 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
   const [prefetched, setPrefetched] = useState<ReadonlySet<string>>(() => new Set());
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const requested = useRef(new Set<string>());
+  const [thumbsReady, setThumbsReady] = useState<ReadonlySet<string>>(() => new Set());
+  const requestedThumbs = useRef(new Set<string>());
   const preload = useMemo(() => planPreload(tl, index), [tl, index]);
 
   useEffect(() => {
@@ -142,6 +161,20 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
         .catch(() => requested.current.delete(id));
     }
   }, [preload.load, urls, urlVersion]);
+  useEffect(() => {
+    // thumbnails too, so a scene never starts on an empty frame (STORY_DESIGN 7.4)
+    for (const id of preload.load) {
+      const u = urls.get(id, 'thumb');
+      if (!u || requestedThumbs.current.has(id)) continue;
+      requestedThumbs.current.add(id);
+      void Image.prefetch(u, { cachePolicy: 'memory' })
+        .then((ok) => {
+          if (ok) setThumbsReady((s) => new Set(s).add(id));
+          else requestedThumbs.current.delete(id);
+        })
+        .catch(() => requestedThumbs.current.delete(id));
+    }
+  }, [preload.load, urls, urlVersion]);
   const sourceOf = useCallback(
     // a stale URL keeps an image that is already on screen mounted until its refresh arrives (review M4)
     (id: string): ImageSource => ({ display: prefetched.has(id) ? (urls.get(id, 'display') ?? urls.last(id, 'display')) : null, thumb: urls.get(id, 'thumb') ?? urls.last(id, 'thumb') }),
@@ -157,14 +190,20 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
   const [playing, setPlaying] = useState(!manual);
   const [held, setHeld] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [graceIndex, setGraceIndex] = useState<number | null>(null);   // after a short wait a fresh URL is enough to start
   const step = tl.steps[index];
   const stepReady = useMemo(() => {
     if (!step || step.kind === 'title') return true;
     // readiness needs a FRESH URL (or an image already decoded): an expired last-known URL keeps a mounted image on screen but is
     // never a reason to start a scene, which would then fail and be skipped instead of waiting (review C2)
-    return step.scene.posts.every((id) => failed.has(id) || !posts.has(id) || prefetched.has(id) || urls.get(id, 'thumb') !== null || urls.get(id, 'display') !== null);
+    return step.scene.posts.every((id) => failed.has(id) || !posts.has(id) || prefetched.has(id) || thumbsReady.has(id) || (graceIndex === index && (urls.get(id, 'thumb') !== null || urls.get(id, 'display') !== null)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, failed, posts, prefetched, urls, urlVersion]);
+  }, [step, index, failed, posts, prefetched, thumbsReady, graceIndex, urls, urlVersion]);
+  useEffect(() => {
+    if (stepReady) return;
+    const t = setTimeout(() => setGraceIndex(index), 1500);
+    return () => clearTimeout(t);
+  }, [stepReady, index]);
   const running = playing && !held && !covered && stepReady && !ended;
 
   const starts = useMemo(() => tl.steps.map((s) => s.startMs), [tl]);
@@ -278,6 +317,38 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
     setPlaying(!manual);
   };
 
+  // ----- controls: hidden after a few quiet seconds of playback (STORY_DESIGN 7.1); never in manual mode or while paused -----
+  const [activity, setActivity] = useState(0);
+  const [hiddenAt, setHiddenAt] = useState(-1);
+  const canHide = running && !manual;
+  useEffect(() => {
+    if (!canHide) return;
+    const t = setTimeout(() => setHiddenAt(activity), StoryMotion.chromeHideAfter);
+    return () => clearTimeout(t);
+  }, [canHide, activity]);
+  const chromeHidden = !ended && !manual && (held || (canHide && hiddenAt === activity));
+  const poke = () => setActivity((n) => n + 1);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);   // a touch that travelled is a swipe, never also a tap
+  const goNext = () => {
+    poke();
+    if (!ended) next();
+  };
+  const goPrevious = () => {
+    poke();
+    previous();
+  };
+  useEffect(() => {
+    setStepper((direction) => {
+      selectionFeedback();
+      (direction === 1 ? goNext : goPrevious)();
+    });
+  });
+  const togglePlay = () => {
+    selectionFeedback();
+    poke();
+    setPlaying((p) => !p);
+  };
+
   // ----- layout: a fixed 1:2 box fitted into the stage -----
   const [stage, setStage] = useState({ width: 0, height: 0 });
   const onStage = (e: LayoutChangeEvent) => setStage({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height });
@@ -310,20 +381,20 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
 
   return (
     <SafeAreaView style={styles.fill} edges={['top', 'bottom', 'left', 'right']}>
-      <View style={styles.chrome}>
+      <Pressable style={styles.chrome} onPress={poke} accessible={false}>
         <ProgressSegments elapsed={elapsed} chapters={tl.chapters} manualIndex={ended ? tl.chapters.length : progressIndex} />
-        <View style={styles.row}>
+        <Animated.View style={[styles.row, { opacity: chromeHidden ? 0 : 1, transitionProperty: 'opacity', transitionDuration: Motion.base }]} pointerEvents={chromeHidden ? 'none' : 'auto'}>
           <StoryText type="caption" secondary numberOfLines={1} style={styles.flex}>{dateLine}</StoryText>
           {!ended ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause highlight' : 'Play highlight'} hitSlop={8} style={styles.icon} onPress={() => setPlaying((p) => !p)}>
+            <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause highlight' : 'Play highlight'} hitSlop={8} style={styles.icon} onPress={togglePlay}>
               <StoryText type="heading">{playing ? '❚❚' : '▶'}</StoryText>
             </Pressable>
           ) : null}
           <Pressable accessibilityRole="button" accessibilityLabel="Close highlight" hitSlop={8} style={styles.icon} onPress={onClose}>
             <StoryText type="heading">✕</StoryText>
           </Pressable>
-        </View>
-      </View>
+        </Animated.View>
+      </Pressable>
 
       <View style={styles.stage} onLayout={onStage}>
         {ended ? (
@@ -335,11 +406,20 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
             accessibilityRole="adjustable"
             accessibilityLabel={summary}
             accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-            onAccessibilityAction={(e) => (e.nativeEvent.actionName === 'increment' ? next() : previous())}
+            onAccessibilityAction={(e) => (e.nativeEvent.actionName === 'increment' ? goNext() : goPrevious())}
             delayLongPress={StoryMotion.holdToPause}
             onLongPress={() => setHeld(true)}
+            onPressIn={(e) => {
+              touchStart.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+            }}
             onPressOut={() => setHeld(false)}
-            onPress={(e) => (e.nativeEvent.locationX < stage.width / 3 ? previous() : next())}>
+            onPress={(e) => {
+              const from = touchStart.current;
+              touchStart.current = null;
+              if (from && Math.hypot(e.nativeEvent.pageX - from.x, e.nativeEvent.pageY - from.y) > TAP_SLOP) return;
+              if (e.nativeEvent.locationX < stage.width / 3) goPrevious();
+              else goNext();
+            }}>
             <View style={[styles.box, { width: box.width, height: box.height }]} pointerEvents="none">
               {box.width > 0 ? (
                 <>
@@ -357,7 +437,7 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
         )}
         {stalled ? (
           <View style={styles.stalled}>
-            <Button label="Retry" onPress={() => { setFailed(new Set()); requested.current.clear(); onRetry(); }} />
+            <Button label="Retry" onPress={() => { setFailed(new Set()); requested.current.clear(); requestedThumbs.current.clear(); onRetry(); }} />
             <Button label="Browse photos" variant="secondary" onPress={onBrowse} />
           </View>
         ) : null}
@@ -388,6 +468,8 @@ function EndCard({ story, names, onReplay, onBrowse, onClose }: { story: StoryVi
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: StoryPalette.storyCanvas },
+  root: { flex: 1 },
+  backdrop: { backgroundColor: StoryPalette.storyCanvas },
   flex: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center', gap: Spacing.three },
   chrome: { height: Spacing.six, paddingHorizontal: Spacing.two, paddingTop: Spacing.two, gap: Spacing.one },

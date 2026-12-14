@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { RefreshControl, SectionList, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { BackButton } from '@/components/ui/back-button';
@@ -8,10 +9,12 @@ import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
+import { PressableScale } from '@/components/ui/pressable-scale';
 import { Screen } from '@/components/ui/screen';
 import { ErrorRetry, Loading } from '@/components/ui/status-views';
 import { Layout, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { refreshVisible } from '@/lib/refresh';
 
 import { confirmAction } from '../../circles/confirmations.ts';
 import { PhotoImage } from '../components/photo-image';
@@ -27,7 +30,9 @@ import type { Contribution } from '../types.ts';
 /** My own photos only: every day, every circle, newest first. Other members' content is never requested or shown. */
 export function MyPhotosScreen() {
   const router = useRouter();
+  const theme = useTheme();
   const tz = useViewerTimeZone();
+  const [refreshing, setRefreshing] = useState(false);
   const { replaceIntent } = usePhotos();
   const { state, reload, loadMore } = useMyContributions();
   const [open, setOpen] = useState<Contribution | null>(null);
@@ -47,11 +52,11 @@ export function MyPhotosScreen() {
   const today = localDateIn(serverNow(rows[0], now), tz); // advisory, only to label "Today" and "Yesterday"
 
   const groups = useMemo(() => {
-    const out: { date: string; items: Contribution[] }[] = [];
+    const out: { date: string; data: Contribution[] }[] = [];
     for (const it of state.items) {
       const g = out[out.length - 1];
-      if (g && g.date === it.localDate) g.items.push(it);
-      else out.push({ date: it.localDate, items: [it] });
+      if (g && g.date === it.localDate) g.data.push(it);
+      else out.push({ date: it.localDate, data: [it] });
     }
     return out;
   }, [state.items]);
@@ -106,25 +111,47 @@ export function MyPhotosScreen() {
   }
 
   return (
-    <Screen>
-      <BackButton onPress={() => router.back()} />
-      <ThemedText type="title">My photos</ThemedText>
-      <ThemedText themeColor="textSecondary">Only you can see this list. Photos you shared stay private to each circle until its story opens.</ThemedText>
-      {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
-      {state.status === 'loading' ? <Loading label="Loading your photos" /> : null}
-      {state.status === 'error' && state.failure ? <ErrorRetry message={state.failure.message} onRetry={() => void reload()} /> : null}
-      {state.status === 'ready' && state.items.length === 0 ? <EmptyState title="No photos yet" body="Photos you add to your circles will appear here." /> : null}
-      {groups.map((g) => (
-        <View key={g.date} style={styles.group}>
-          <ThemedText type="heading">{dayLabel(g.date, today)}</ThemedText>
-          {g.items.map((it) => (
-            <ItemRow key={it.postId} item={it} moment={momentLabel(it, rows, tz)} uri={url(it.postId)} tz={tz} onPress={() => { setNotice(null); setOpen(it); }} />
-          ))}
-        </View>
-      ))}
-      {state.hasMore ? <Button label="Show older photos" variant="secondary" loading={state.loadingMore} onPress={() => void loadMore()} /> : null}
-      {state.status === 'ready' && state.failure ? <Banner kind="info" message={state.failure.message} /> : null}
-    </Screen>
+    <SafeAreaView style={[styles.fill, { backgroundColor: theme.background }]}>
+      <SectionList
+        sections={groups}
+        keyExtractor={(it) => it.postId}
+        stickySectionHeadersEnabled={false}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.list}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+            onRefresh={() => {
+              setRefreshing(true);
+              void refreshVisible().finally(() => setRefreshing(false));
+            }}
+          />
+        }
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <BackButton onPress={() => router.back()} />
+            <ThemedText type="title">My photos</ThemedText>
+            <ThemedText themeColor="textSecondary">Only you can see this list. Photos you shared stay private to each circle until its story opens.</ThemedText>
+            {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
+            {state.status === 'loading' ? <Loading label="Loading your photos" /> : null}
+            {state.status === 'error' && state.failure ? <ErrorRetry message={state.failure.message} onRetry={() => void reload()} /> : null}
+            {state.status === 'ready' && state.items.length === 0 ? <EmptyState title="No photos yet" body="Photos you add to your circles will appear here." /> : null}
+          </View>
+        }
+        renderSectionHeader={({ section }) => (
+          <ThemedText type="heading" style={styles.day}>{dayLabel(section.date, today)}</ThemedText>
+        )}
+        renderItem={({ item }) => <ItemRow item={item} moment={momentLabel(item, rows, tz)} uri={url(item.postId)} tz={tz} onPress={() => { setNotice(null); setOpen(item); }} />}
+        ListFooterComponent={
+          <View style={styles.footer}>
+            {state.hasMore ? <Button label="Show older photos" variant="secondary" loading={state.loadingMore} onPress={() => void loadMore()} /> : null}
+            {state.status === 'ready' && state.failure ? <Banner kind="info" message={state.failure.message} /> : null}
+          </View>
+        }
+      />
+    </SafeAreaView>
   );
 }
 
@@ -132,7 +159,8 @@ function ItemRow({ item, moment, uri, tz, onPress }: { item: Contribution; momen
   const theme = useTheme();
   const time = timeOfDay(item.committedAtMs, tz);
   return (
-    <Pressable
+    <PressableScale
+      scaleTo={0.98}
       accessibilityRole="button"
       accessibilityLabel={`Photo in ${item.circleName}${moment ? `, ${moment}` : ''}${time ? `, added at ${time}` : ''}${item.caption ? `, caption: ${item.caption}` : ''}`}
       onPress={onPress}
@@ -144,7 +172,7 @@ function ItemRow({ item, moment, uri, tz, onPress }: { item: Contribution; momen
         {time ? <ThemedText type="caption" themeColor="textSecondary">{`Added at ${time}`}</ThemedText> : null}
         {item.caption ? <ThemedText type="caption" numberOfLines={2}>{item.caption}</ThemedText> : null}
       </View>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -186,8 +214,12 @@ function Viewer(props: {
 }
 
 const styles = StyleSheet.create({
-  group: { gap: Spacing.two },
-  row: { flexDirection: 'row', gap: Spacing.three, borderWidth: 1, borderRadius: Radius.md, padding: Spacing.two, minHeight: Layout.minTouch },
+  fill: { flex: 1 },
+  list: { width: '100%', maxWidth: Layout.maxFormWidth, alignSelf: 'center', padding: Layout.screenPadding },
+  header: { gap: Spacing.four, paddingBottom: Spacing.two },
+  day: { paddingTop: Spacing.three, paddingBottom: Spacing.two },
+  footer: { gap: Spacing.three, paddingTop: Spacing.three },
+  row: { marginBottom: Spacing.two, flexDirection: 'row', gap: Spacing.three, borderWidth: 1, borderRadius: Radius.md, padding: Spacing.two, minHeight: Layout.minTouch },
   thumb: { width: 72, height: 72 },
   rowText: { flex: 1, gap: Spacing.half, justifyContent: 'center' },
 });

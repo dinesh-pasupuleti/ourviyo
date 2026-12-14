@@ -68,3 +68,8 @@ Prefer native patterns (Expo Router native stack and tabs, platform conventions)
 
 ## Phase 5 story language (2026-12-11)
 The full visual and motion specification of the highlight, collage, viewer and memories archive is `docs/STORY_DESIGN.md` (27 layout ids with 78 templates, motion tied to one clock, chapter cards, attribution, controls, accessibility and the privacy cover). Tokens added: `StoryPalette` (`storyCanvas` `#120E0C`, `storyText`, `storyTextSecondary` canvas-only, `storyScrim`, progress track and fill; theme independent, contrast-tested) and `StoryMotion` (reusing the 90/180/280/700 ms scale). `LogoMark`, `DawnBackdrop` and `Avatar` accept an optional `scheme` override so the always-dark player renders correctly under a light system theme. Implemented deviations from the spec: swipe-down-to-close and chrome auto-hide are not built (a Close button and Android back stay; the chrome never overlaps photos).
+
+## Touch feedback
+Cards and buttons give way slightly under the finger (`PressableScale`). Haptics (`src/lib/haptics.ts`) are used only for a
+main or destructive button (light impact), a change of choice or mode (selection) and a finished action such as a sent photo
+(success). Full-screen viewing closes with a downward drag (`useSwipeDismiss`).

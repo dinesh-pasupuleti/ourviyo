@@ -354,6 +354,7 @@ Clutter control for 4 to 6 photo scenes: chips carry no avatar and are text only
 |---|---|
 | Tap, left third | previous scene (title cards are skipped going backward; on the first scene, restart it) |
 | Tap, right two thirds | next scene (on a title card, skip to the chapter's first scene; after the last scene, the end card) |
+| Horizontal swipe (about 64 dp) | left: next scene, right: previous, with the same rules as the taps and a selection haptic. The content follows a quarter of the finger's movement and settles back |
 | Press and hold ≥ 280 ms | pause while held, chrome row hidden for a clean view; release resumes |
 | Vertical pan down | close: the content follows the finger (translateY, plus scale 1.00 to 0.94), close past 96 dp or a fling; otherwise it springs back over 280 ms (timing, not spring) |
 | Pause/Play button | toggles; label changes; keep-awake follows playback (P5-D8) |

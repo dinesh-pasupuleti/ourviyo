@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState } from 'react-native';
 
 import type { AuthFailure } from '../auth/errors.ts';
+import { subscribeRefresh } from '@/lib/refresh';
+
 import { usePhotos } from '../photos/provider';
 import { decideManual, MANUAL_WAIT_MS } from './manual-mode.ts';
 import { getHighlightStatus, getStory, listMemories, listMemoryMonths, type MemoriesCursor } from './api.ts';
@@ -81,7 +83,11 @@ export function useHighlightStatus() {
     useCallback(() => {
       void load();
       const sub = AppState.addEventListener('change', (s) => s === 'active' && void load());
-      return () => sub.remove();
+      const off = subscribeRefresh(load);
+      return () => {
+        sub.remove();
+        off();
+      };
     }, [load]),
   );
   // refresh exactly when the next "arriving" highlight is due (the viewer's own reveal time), so the card flips to ready

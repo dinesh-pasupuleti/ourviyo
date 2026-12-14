@@ -16,6 +16,7 @@ import { setTimeZone } from '@/features/profile/api';
 import { TimeZonePicker } from '@/features/profile/time-zone-picker';
 import { zoneSummary } from '@/features/profile/timezones';
 import { BlockedSection } from '@/features/safety/blocked-section';
+import { successFeedback } from '@/lib/haptics';
 
 export default function Settings() {
   const router = useRouter();
@@ -34,6 +35,7 @@ export default function Settings() {
     const res = await setTimeZone(tz);
     setBusy(false);
     if (res.ok) {
+      successFeedback();
       setMessage({ kind: 'success', text: 'Time zone updated. It applies from your next circle day; days already started keep their original schedule.' });
       reloadProfile();
     } else setMessage({ kind: 'error', text: res.failure.message });

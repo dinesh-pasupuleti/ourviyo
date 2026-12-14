@@ -9,6 +9,7 @@ import { useMyCircles } from '../circles/hooks.ts';
 import { useResource } from '../circles/use-resource.ts';
 import { createRecheckBudget, startBoundaryTimers, type BoundaryPlan, type Timers } from './boundary-refresh.ts';
 import { getSubmissionOptions, getTodaySections, listMyContributions } from './api.ts';
+import { subscribeRefresh } from '@/lib/refresh';
 import { usePhotos } from './provider.tsx';
 import { rememberServerClock, type ClockAnchor } from './server-clock.ts';
 import type { Variant } from './signed-url-cache.ts';
@@ -137,7 +138,11 @@ export function useMyContributions() {
       const sub = AppState.addEventListener('change', (s) => {
         if (s === 'active') void reload();
       });
-      return () => sub.remove();
+      const off = subscribeRefresh(reload);
+      return () => {
+        sub.remove();
+        off();
+      };
     }, [reload]),
   );
   useEffect(() => {
@@ -150,7 +155,8 @@ export function useMyContributions() {
 
 /**
  * Signed URLs for these posts, from the in-memory cache (fetched through the sign-images function, refreshed 30 s before
- * expiry, cleared on sign-out). Returns a lookup function; null means "not available yet".
+ * expiry, cleared on sign-out). Returns a lookup function; null means "not available yet". While a refresh is on its way the
+ * previous URL is kept so a picture on screen does not blink (a refusal or sign-out removes it from the cache).
  */
 export function useSignedUrls(postIds: readonly string[], variant: Variant): (postId: string) => string | null {
   const { urls } = usePhotos();
@@ -177,5 +183,5 @@ export function useSignedUrls(postIds: readonly string[], variant: Variant): (po
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [urls, key, variant]),
   );
-  return useCallback((id: string) => urls.get(id, variant), [urls, variant, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useCallback((id: string) => urls.get(id, variant) ?? urls.last(id, variant), [urls, variant, version]); // eslint-disable-line react-hooks/exhaustive-deps
 }

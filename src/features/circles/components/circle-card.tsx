@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
+import { PressableScale } from '@/components/ui/pressable-scale';
 import { Layout, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -13,7 +14,8 @@ export function CircleCard({ circle, isOwner, onPress }: { circle: CircleSummary
   const theme = useTheme();
   const limits = describeLimits(circle.currentPhotoLimit, circle.pendingLimit);
   return (
-    <Pressable
+    <PressableScale
+      scaleTo={0.98}
       accessibilityRole="button"
       accessibilityLabel={`${circle.name}, ${isOwner ? 'you are the owner' : 'you are a member'}, ${memberCountLabel(circle.memberCount, MEMBER_CAP)}, ${limits}`}
       onPress={onPress}
@@ -30,7 +32,7 @@ export function CircleCard({ circle, isOwner, onPress }: { circle: CircleSummary
       <ThemedText type="caption" themeColor="textSecondary">
         {limits}
       </ThemedText>
-    </Pressable>
+    </PressableScale>
   );
 }
 const styles = StyleSheet.create({
