@@ -96,13 +96,10 @@ def seed(ref, open_days):
     key = getpass.getpass("Secret key, sb_secret_... (hidden): ").strip()
     if not key.startswith("sb_secret_"):
         stop("that is not a secret key")
-    # the allow-list first: the sign-up hook may also apply to accounts created by the admin API
-    import hashlib
-    psql(env, "".join(f"insert into public.signup_allowlist (email_sha256) values (decode('{hashlib.sha256(e.encode()).hexdigest()}', 'hex')) on conflict do nothing;\n" for e, _ in PEOPLE.values()))
     ids, password = {}, secrets.token_urlsafe(18)
     for who, (email, _) in PEOPLE.items():
         found = psql(env, f"select u.id, (d.user_id is not null) from auth.users u left join private.demo_accounts d on d.user_id = u.id where u.email = '{email}';\n").strip()
-        new = {"password": password if who == "reviewer" else secrets.token_urlsafe(32), "email_confirm": True}
+        new = {"password": password if who == "reviewer" else secrets.token_urlsafe(32), "email_confirm": True, "app_metadata": {"ourviyo_demo": True}}
         if found:
             user, ours = found.split("|")
             if ours != "t":   # never adopt an account this script did not create
@@ -115,8 +112,6 @@ def seed(ref, open_days):
             stop(f"could not create the sample account for {who} (HTTP {status})")
         ids[who] = common.uuid_arg(user)
         psql(env, f"insert into private.demo_accounts (user_id) values ('{user}') on conflict (user_id) do nothing;\n")
-    # the invite-list entries were only needed to create the accounts
-    psql(env, "".join(f"delete from public.signup_allowlist where email_sha256 = decode('{hashlib.sha256(e.encode()).hexdigest()}', 'hex');\n" for e, _ in PEOPLE.values()))
     old = psql(env, "select name from storage.objects o where bucket_id = 'photos' and exists (select 1 from public.daily_posts d where d.user_id in (select user_id from private.demo_accounts) and o.name in (d.display_path, d.thumb_path));\n").split()
     circle, days = plan(ids)
     for day in days:

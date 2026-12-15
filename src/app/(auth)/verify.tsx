@@ -8,14 +8,18 @@ import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { OtpInput } from '@/components/ui/otp-input';
 import { Screen } from '@/components/ui/screen';
-import { requestOtp, verifyOtp } from '@/features/auth/api';
+import { verifyOtp } from '@/features/auth/api';
+import { useCodeRequest } from '@/features/auth/use-code-request';
+import { registrationNotice, type RegistrationStatus } from '@/features/auth/request-code';
 import { isValidEmail, maskEmail } from '@/features/auth/email';
 import { isCompleteOtp, OTP_LENGTH, RESEND_COOLDOWN_SECONDS } from '@/features/auth/otp';
 import { formatCountdown, remainingSeconds, shouldShowSlowHint } from '@/features/auth/resend-timer';
 
 export default function Verify() {
   const router = useRouter();
-  const { email: rawEmail } = useLocalSearchParams<{ email?: string }>();
+  const { email: rawEmail, registration: rawRegistration } = useLocalSearchParams<{ email?: string; registration?: string }>();
+  const requestCode = useCodeRequest();
+  const registration: RegistrationStatus = rawRegistration === 'full' || rawRegistration === 'paused' ? rawRegistration : 'open';
   const email = typeof rawEmail === 'string' && isValidEmail(rawEmail) ? rawEmail : '';
   useEffect(() => {
     if (!email) router.replace('/email'); // a deep link with a missing or malformed address starts over
@@ -67,7 +71,7 @@ export default function Verify() {
     setResending(true);
     setFailure(null);
     setInfo(null);
-    const res = await requestOtp(email);
+    const res = await requestCode(email);
     setResending(false);
     if (res.ok) {
       setSeconds(RESEND_COOLDOWN_SECONDS);
@@ -87,6 +91,7 @@ export default function Verify() {
         <ThemedText type="title">Check your email</ThemedText>
         <ThemedText themeColor="textSecondary">Enter the {OTP_LENGTH}-digit code we sent to {maskEmail(email)}. It expires in 10 minutes.</ThemedText>
       </View>
+      {registrationNotice(registration) ? <Banner kind="info" message={registrationNotice(registration) ?? ''} /> : null}
       {failure ? <Banner message={failure} /> : info ? <Banner kind="success" message={info} /> : null}
       {shouldShowSlowHint(sentAt, now, verifying) && seconds > 0 ? (
         <Banner kind="info" message="Taking a while? Email can take a minute or two. Check Spam or Promotions. Please wait for the timer before asking for another code: a new code replaces the old one." />

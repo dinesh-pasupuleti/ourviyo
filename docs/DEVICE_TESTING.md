@@ -8,7 +8,8 @@ Write down the step number of anything that goes wrong and take a screenshot.
 - The demo email and password printed when you seeded the development demo circle.
 - Your own email, and a second email address for a second account.
 - On the Mac, in the project folder: `DEV="$(cat supabase/.temp/project-ref)"`
-- To allow the second account: `python3 -I scripts/ops/admin.py "$DEV" invite <second email>`
+- Registration is open: the second account just signs in with its own email. Dev allows up to 1000 accounts; a quick "full" check is in step 27a.
+- The development app uses Cloudflare's test CAPTCHA: a short "Quick check" sheet appears before each code request and passes by itself.
 
 ## Install (Samsung)
 1. If Ourviyo is already on the phone, uninstall it (your photos are stored online, not in the app).
@@ -49,6 +50,10 @@ Each command starts with `python3 -I scripts/ops/admin.py "$DEV"`.
 24. Turn on airplane mode, try adding a photo and opening Memories: clear messages, no crash.
 25. Turn on dark mode and a large font: everything readable, no cut-off buttons.
 26. On the second account: **Delete account** and follow the emailed code. It signs out.
+
+## Open registration (run on the Mac, then try on the phone)
+27a. `python3 -I scripts/ops/admin.py "$DEV" limits max_accounts 1`: on the email screen a notice says registrations are temporarily full. Request a code for an address that already has an account (it arrives) and for a new address (nothing arrives). **Both must show the same screens and the same wording.** Then `limits max_accounts 1000`.
+27b. `pause registrations` shows a similar notice for everyone; `resume registrations` clears it.
 
 ## Next morning
 27. After 8 AM, the highlight of yesterday's photos is on Home and plays.

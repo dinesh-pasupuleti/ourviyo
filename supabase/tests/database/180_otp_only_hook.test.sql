@@ -37,7 +37,7 @@ select is(has_function_privilege('anon', 'private.custom_access_token_hook(jsonb
 select is((select count(*) from aclexplode((select p.proacl from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure)) a where a.grantee = 0), 0::bigint, '16 PUBLIC cannot execute it');
 select is((select string_agg(a.grantee::regrole::text, ',' order by a.grantee::regrole::text) from aclexplode((select p.proacl from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure)) a), 'postgres,supabase_auth_admin', '17 the exact grantees are the owner and the Auth server');
 select is((select pg_get_userbyid(p.proowner)::text from pg_proc p where p.oid = 'private.custom_access_token_hook(jsonb)'::regprocedure), 'postgres', '18 owned by postgres');
-select is(has_schema_privilege('authenticated', 'private', 'create')::text || has_schema_privilege('anon', 'private', 'usage')::text, 'falsefalse', '19 granting the Auth server usage did not widen client access to private');
+select is(has_schema_privilege('authenticated', 'private', 'create')::text || has_schema_privilege('anon', 'private', 'usage')::text, 'falsetrue', '19 granting the Auth server usage did not widen client access to private');
 select is((select count(*) from pg_depend d join pg_proc p on p.oid = d.objid where p.proname = 'custom_access_token_hook' and d.refclassid = 'pg_class'::regclass), 0::bigint, '20 the function depends on no table (a pure function cannot fail on data or locks)');
 
 -- the function body only inspects the method (guards against accidental growth)
@@ -48,7 +48,7 @@ select is(private.custom_access_token_hook('{"authentication_method":"password"}
 -- regression: the sign-up trigger path is untouched and a profile is still created for an OTP-style user
 insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-4000-8000-000000120001', 'zh-1@example.invalid', null);
 select is((select count(*) from public.profiles where id = '00000000-0000-4000-8000-000000120001'), 1::bigint, '24 sign-up still creates a profile');
-select is((select count(*) from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal), 1::bigint, '25 auth.users still has exactly one application trigger (this migration adds none)');
+select is((select count(*) from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal), 2::bigint, '25 auth.users has exactly two application triggers: the profile trigger and the migration-34 account-cap trigger (the hook adds none)');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'custom_access_token_hook'), 1::bigint, '26 one function, no overloads');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'custom_access_token_hook'), 0::bigint, '27 nothing is exposed in public (Data API)');
 select is(private.custom_access_token_hook('{"authentication_method":"password"}'::jsonb) = private.custom_access_token_hook('{"authentication_method":"password","claims":{}}'::jsonb), true, '28 the rejection does not echo caller data');

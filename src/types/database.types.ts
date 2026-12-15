@@ -1140,22 +1140,6 @@ export type Database = {
           },
         ]
       }
-      signup_allowlist: {
-        Row: {
-          added_at: string
-          email_sha256: string
-        }
-        ComputedFields: never
-        Insert: {
-          added_at?: string
-          email_sha256: string
-        }
-        Update: {
-          added_at?: string
-          email_sha256?: string
-        }
-        Relationships: []
-      }
       storage_cleanup_queue: {
         Row: {
           attempts: number
@@ -1334,6 +1318,7 @@ export type Database = {
       }
       api_gate: { Args: never; Returns: undefined }
       app_status: { Args: never; Returns: Json }
+      registration_status: { Args: never; Returns: string }
       authorize_image_access: {
         Args: { p_post_ids: string[]; p_variant: string }
         Returns: {

@@ -6,7 +6,7 @@ set local search_path = extensions, public, pg_catalog;
 
 select plan(24);
 
-update public.app_config set max_circle_members = 20, max_circles_per_user = 5, registration_mode = 'invite', max_accounts = 100000,
+update public.app_config set max_circle_members = 20, max_circles_per_user = 5, registration_mode = 'open', max_accounts = 100000,
   storage_total_limit_mb = 900, storage_user_limit_mb = 100;
 
 create function pg_temp.zr_u(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000360' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -41,14 +41,13 @@ select is(pg_temp.zr_join(101, 3, 'member'), 'not_available', '9 a demo account 
 select is(pg_temp.zr_join(102, 2, 'member'), 'not_available', '10 a real account cannot join a demo circle');
 
 -- registration
-insert into public.signup_allowlist (email_sha256) values (sha256(convert_to('zr-friend@example.invalid', 'UTF8')));
-select is(pg_temp.zr_signup('ZR-Friend@example.invalid'), 'allowed', '11 invite mode admits a listed address');
-select is(pg_temp.zr_signup('zr-stranger@example.invalid'), 'signup_not_allowed', '12 and refuses others');
+select is(pg_temp.zr_signup('ZR-Friend@example.invalid'), 'allowed', '11 open mode admits any address');
+select is(pg_temp.zr_signup('zr-stranger@example.invalid'), 'allowed', '12 including a stranger');
 update public.app_config set max_accounts = (select count(*) from auth.users u where not private.is_demo_account(u.id));
 select is(pg_temp.zr_signup('zr-friend@example.invalid'), 'signup_full', '13 the account cap applies');
 update public.app_config set max_accounts = max_accounts + 1;
 select is(pg_temp.zr_signup('zr-friend@example.invalid'), 'allowed', '14 demo accounts do not count against it');
-select is(pg_temp.zr_try($$update public.app_config set registration_mode = 'open'$$) like '%check constraint%', true, '15 registration cannot be opened to everyone');
+select is(pg_temp.zr_try($$update public.app_config set registration_mode = 'invite'$$) like '%check constraint%', true, '15 only open or closed can be set');
 update public.app_config set registration_mode = 'closed';
 select is(pg_temp.zr_signup('zr-friend@example.invalid'), 'signup_closed', '16 closed mode admits nobody');
 select is(has_table_privilege('authenticated', 'private.demo_accounts', 'select'), false, '17 clients cannot read the demo list');

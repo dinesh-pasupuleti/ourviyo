@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Owner controls: moderation, invitations, limits, pausing, retention. OWNER-RUN; asks for the database password.
+"""Owner controls: moderation, limits, pausing, retention. OWNER-RUN; asks for the database password.
 
   python3 -I scripts/ops/admin.py <project-ref> <command>
 
@@ -7,9 +7,8 @@
   pause registrations | uploads       stop new accounts, or new photos (memories stay available)
   maintenance [message]               close the app to members (account deletion still works)
   resume                              uploads on, maintenance off
-  resume registrations                accept invited people again
+  resume registrations                accept new accounts again (up to max_accounts)
   limits [<name> <value>]             show or change a limit
-  invite <email> | uninvite <email>
   retention                           show the setting
   retention <30|90|180|365|permanent> change it (photos are permanent unless you set this)
   purge                               delete the photos that are past the retention period
@@ -17,7 +16,7 @@
   audit                               the last 40 owner actions
 
 Nothing is deleted without typing the confirmation shown. The terms promise action on reports within 24 hours."""
-import hashlib, importlib.util, pathlib, sys
+import importlib.util, pathlib, sys
 
 _spec = importlib.util.spec_from_file_location("ourviyo_common", pathlib.Path(__file__).with_name("common.py"))
 common = importlib.util.module_from_spec(_spec)
@@ -38,13 +37,6 @@ STATUS = """select 'registration: ' || registration_mode || E'\\nuploads: ' || c
   || E'\\nfiles waiting to be removed: ' || (select count(*) from public.storage_cleanup_queue where dead_at is null)
   || ', stuck: ' || (select count(*) from public.storage_cleanup_queue where dead_at is not null)
   from public.app_config;"""
-
-
-def email_hex(email):
-    e = email.strip().lower()
-    if "@" not in e or len(e) > 254:
-        stop("that is not an email address")
-    return hashlib.sha256(e.encode()).hexdigest()
 
 
 def audit(action, **detail):
@@ -68,7 +60,7 @@ def plan(command, args):
     if command == "resume" and not args:
         return config("uploads_paused = false, maintenance_mode = false, maintenance_message = null"), None
     if command == "resume" and args == ["registrations"]:
-        return config("registration_mode = 'invite'"), None
+        return config("registration_mode = 'open'"), None
     if command == "maintenance":
         message = " ".join(args).strip()
         if len(message) > 200 or "\\" in message or not message.isprintable():
@@ -110,11 +102,6 @@ def plan(command, args):
     if command == "resolve" and len(args) == 1:
         report = common.uuid_arg(args[0])
         return f"update public.photo_reports set resolved_at = now() where id = '{report}';\n" + audit("resolve", report=report) + "select 'resolved';", None
-    if command in ("invite", "uninvite") and len(args) == 1:
-        digest = email_hex(args[0])
-        change = (f"insert into public.signup_allowlist (email_sha256) values (decode('{digest}', 'hex')) on conflict do nothing;\n" if command == "invite"
-                  else f"delete from public.signup_allowlist where email_sha256 = decode('{digest}', 'hex');\n")
-        return change + audit(command, email_sha256=digest) + f"select '{command} done';", None
     stop("unknown command\n" + __doc__)
 
 

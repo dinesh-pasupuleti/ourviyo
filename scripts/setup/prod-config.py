@@ -5,7 +5,8 @@
   python3 -I scripts/setup/prod-config.py <production-project-ref> --push   # apply, after reading the diff
 
 It derives the production settings from supabase/config.jsonc in a temporary directory, so the development settings are
-never pushed to production by accident. Set up the custom email sender (SMTP) in the dashboard FIRST. The project
+never pushed to production by accident. Set up the custom email sender (SMTP) in the dashboard FIRST, and export SUPABASE_AUTH_CAPTCHA_SECRET (the production Turnstile
+secret, docs/CAPTCHA_SETUP.md) in your own shell. The project
 reference is passed on the command line and written nowhere."""
 import pathlib, re, shutil, subprocess, sys, tempfile
 
@@ -34,8 +35,6 @@ change('"site_url": "http://localhost:3000"', '"site_url": "ourviyo://"')
 change('"email_sent": 2,', '"email_sent": 30,')                                  # the custom sender's allowance for 12 testers
 change('"totp": {\n        "enroll_enabled": true,\n        "verify_enabled": true',
        '"totp": {\n        "enroll_enabled": false,\n        "verify_enabled": false')   # the app has no MFA screen
-change('"hook": {\n      "custom_access_token": {',
-       '"hook": {\n      "before_user_created": {\n        "enabled": true,\n        "uri": "pg-functions://postgres/private/before_user_created_hook"\n      },\n      "custom_access_token": {')
 
 with tempfile.TemporaryDirectory() as tmp:
     work = pathlib.Path(tmp) / "supabase"

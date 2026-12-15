@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemedText } from '@/components/themed-text';
 import { Screen } from '@/components/ui/screen';
 import { AuthProvider, useAuth } from '@/features/auth/provider';
+import { CaptchaProvider } from '@/features/captcha/provider';
 import { NotificationsBridge } from '@/features/notifications/bridge';
 import { ServiceGate } from '@/features/service/provider';
 import { Colors } from '@/constants/theme';
@@ -61,10 +62,12 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ThemeProvider value={navTheme(scheme)}>
         <AuthProvider>
-          <NotificationsBridge />
-          <ServiceGate>
-            <RootNavigator />
-          </ServiceGate>
+          <CaptchaProvider>
+            <NotificationsBridge />
+            <ServiceGate>
+              <RootNavigator />
+            </ServiceGate>
+          </CaptchaProvider>
         </AuthProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

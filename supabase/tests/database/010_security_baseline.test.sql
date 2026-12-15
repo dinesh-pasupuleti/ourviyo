@@ -69,7 +69,9 @@ select is(
   '7 nobody but the owner can execute functions_default_deny (no PUBLIC, no Data API role)'
 );
 
-select ok(not has_schema_privilege('anon', 'private', 'usage'), '8 anon cannot use the private schema');
+-- Migration 34 decision: anon may USE private so the signed-out app can call public.registration_status() (global state only). It still
+-- cannot CREATE there, holds no table privilege (030) and can execute exactly the functions allow-listed in 020.
+select ok(has_schema_privilege('anon', 'private', 'usage') and not has_schema_privilege('anon', 'private', 'create'), '8 anon may use but not create in the private schema (registration status only)');
 -- Migration 3 decision: authenticated may USE private (public RPC wrappers and RLS helpers call private definer
 -- functions) but never CREATE in it; the executable functions are pinned by 020, the schema usage by 030.
 select ok(has_schema_privilege('authenticated', 'private', 'usage') and not has_schema_privilege('authenticated', 'private', 'create'), '9 authenticated may use but not create in the private schema');

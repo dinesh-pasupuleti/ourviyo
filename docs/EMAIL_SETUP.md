@@ -42,7 +42,7 @@ Open the app, request a code to each of: your Gmail, an Outlook or Hotmail addre
 Results (owner-reported 2026-12-01): code delivered through Brevo **without a purchased domain** to the owner's address and to additional providers (provider names and inbox-versus-spam detail were not included in the report; record them here when available). Delivery to the actual tester addresses remains to be confirmed when they are invited.
 
 ## 5. Abuse and operational notes (from the security review)
-- The 30-emails-per-hour project limit is shared: anyone who can request codes for random addresses can exhaust it and block every tester for an hour, and can harm sender reputation. Acceptable for a private invite-only beta; **captcha and stricter limits are a Phase 7 gate before any public launch.**
+- The 30-emails-per-hour project limit is shared: anyone who can request codes for random addresses can exhaust it and block every tester for an hour, and can harm sender reputation. Acceptable for a private beta; **captcha and stricter limits are a Phase 7 gate before any public launch.** Since 15 December registration is open (no invite list), so this now applies: a stranger can use up the hourly limit and delay everyone's code. Pausing registrations does not stop codes for existing accounts. **Mitigation added 15 December: Cloudflare Turnstile on every code request (`docs/CAPTCHA_SETUP.md`).**
 - 6 digits with a 10-minute expiry and Supabase's per-IP verification limits is acceptable for the beta; many-IP guessing is a Phase 7 concern.
 - A secret key wrongly placed in `EXPO_PUBLIC_*` is refused at runtime but would still be bundled by a build: add a build-time check before the first store build.
 

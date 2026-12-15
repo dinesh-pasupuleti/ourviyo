@@ -192,7 +192,7 @@ update public.circles set deleted_at = now() where id = pg_temp.zz_id('cA')::uui
 select is(pg_temp.zz_as(3, format($$select count(*)::text from public.circles where id = %L::uuid$$, pg_temp.zz_id('cA'))) || ':' || pg_temp.zz_as(3, format($$select public.leave_circle(%L::uuid)::text$$, pg_temp.zz_id('cA'))), '0:ERR 42501 not_authorized', '78 a soft-deleted circle is invisible and its RPCs refuse');
 select is((select count(*) from public.circles c where c.owner_id is distinct from (select m.user_id from public.circle_memberships m where m.circle_id = c.id and m.role = 'owner' and m.left_at is null)), 0::bigint, '79 every circle''s owner_id matches its single open owner period');
 select is((select (has_schema_privilege('authenticated', 'private', 'usage'), has_schema_privilege('authenticated', 'private', 'create'),
-                   has_schema_privilege('anon', 'private', 'usage'))::text), '(t,f,f)', '80 authenticated may USE private but not CREATE in it; anon may not use it');
+                   has_schema_privilege('anon', 'private', 'usage'))::text), '(t,f,t)', '80 authenticated may USE private but not CREATE in it; anon may use it only for the registration status (migration 34)');
 
 -- review follow-ups (security-reviewer, migration 3)
 update public.profiles set deletion_requested_at = now() where id = pg_temp.zz_u(25);

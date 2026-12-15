@@ -16,6 +16,8 @@ test('blocked rows are validated at the boundary', () => {
   assert.deepEqual(parseBlockedRows([{ user_id: 'a', display_name: null }, { display_name: 'x' }, 3]), [{ userId: 'a', displayName: 'Member' }]);
 });
 
-test('an uninvited address gets a clear message', () => {
-  assert.match(mapAuthError({ message: 'signup_not_allowed', status: 403 }).message, /invite list/);
+test('full or paused registrations get a friendly message', () => {
+  assert.match(mapAuthError({ message: 'signup_full', status: 403 }).message, /temporarily full/);
+  assert.match(mapAuthError({ message: 'signup_closed', status: 403 }).message, /paused/);
+  assert.equal(mapAuthError({ message: 'signup_email_required', status: 403 }).kind, 'invalid_email');
 });

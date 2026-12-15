@@ -11,13 +11,13 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [x] Account deletion in the app (existing; covers the new tables by cascade)
 - [x] Independent security review: no Critical or High defect in photo access paths
 - [x] Second review of reporting, blocking, sign-up and backup code: no Critical or High; Medium findings fixed (migration 31, restore safeguards)
-- [x] Invite-only sign-up hook written (migration 29; pgTAP 350)
+- [x] Sign-up hook written (migration 29 invite-only; **migration 34 made it open registration with the account cap, 15 December**; pgTAP 350)
 - [x] Production project created (Tokyo); 30 migrations, 3 functions, scheduler and Vault URLs in place (14 December)
 - [x] Production matches development: RLS, grants, functions, policies, bucket, triggers, scheduler (`scripts/setup/prod-verify.py`); notifications off; functions reject anonymous calls
 - [ ] Production Edge secret `EXPO_ACCESS_TOKEN` (needed before notifications) and EAS `production` variables
 - [x] Production sign-in settings applied; an uninvited address is refused with a code and with a password
 - [x] Code delivery, six digits and password refusal checked with the owner's account (14 December); test password and session removed
-- [ ] Tester email addresses added to the allow-list; code delivery checked
+- [ ] Code delivery checked for testers (no allow-list any more: registration is open, up to the account cap)
 - [ ] Restore rehearsed with a development backup, then a first production backup (`scripts/ops/backup.py`)
 - [x] APK built against production and checked (build 1.0.0 (2), commit `0b075c2`, update channel `production`)
 - [ ] Production APK installed on the owner's phone; smoke tests passed
@@ -38,7 +38,7 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Same device checks as Android
 
 ## Accepted for the beta, review before any public release
-- The invite-only sign-up answer lets someone test whether a guessed address is on the list
+- When registrations are full or paused, the sign-up answer reveals that an address has no account yet (an existing address still receives its code)
 - After a restore, deletions made since the backup must be repeated by hand
 - Dependency patch updates reported by `expo-doctor`; three moderate `npm audit` findings in build tooling
 - No captcha; sign-in code guessing is limited per IP address only
@@ -54,11 +54,7 @@ Swipe to close the player, auto-hiding controls, consistent dark player buttons.
 3. Send the production **publishable** key (public; never the secret key).
 4. Before notifications are approved: Edge Functions, Secrets, add `EXPO_ACCESS_TOKEN`.
 
-The owner adds their own address, and later the testers', in the SQL editor:
-
-```sql
-insert into public.signup_allowlist (email_sha256) values (sha256(convert_to(lower(trim('tester@example.com')), 'UTF8')));
-```
+Registration is open (migration 34): there is no list to add testers to. Check the cap with `admin.py <ref> status`.
 
 ## Backup and restore (weekly, owner-run)
 ```sh

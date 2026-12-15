@@ -96,6 +96,9 @@ insert into zz_allowed_execute values ('private.api_get_notification_tag()'::reg
 insert into zz_allowed_execute values ('public.register_push_token(text,text)'::regprocedure, 'authenticated');
 -- owner controls (migration 33): the app's status call, and the request gate every API role runs
 insert into zz_allowed_execute values ('public.app_status()'::regprocedure, 'authenticated');
+-- Migration 34: signed-out registration status (global state only)
+insert into zz_allowed_execute values ('public.registration_status()'::regprocedure, 'anon'), ('public.registration_status()'::regprocedure, 'authenticated'),
+  ('private.api_registration_status()'::regprocedure, 'anon'), ('private.api_registration_status()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.api_gate()'::regprocedure, 'anon');
 insert into zz_allowed_execute values ('public.api_gate()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.api_gate()'::regprocedure, 'service_role');

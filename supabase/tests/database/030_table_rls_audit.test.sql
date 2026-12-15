@@ -15,6 +15,9 @@ create temp table zz_allowed_private_usage (role_name text not null) on commit d
 -- helper predicates call private definer functions. private is not exposed by the Data API; the executable
 -- functions are pinned by the allow-list in 020 and no table in private is granted (test below).
 insert into zz_allowed_private_usage values ('authenticated');
+-- Migration 34: `anon` may USE schema private only so the signed-out app can call public.registration_status() (global state, no
+-- per-address data). It holds no table privilege and no other function grant (audited in 020).
+insert into zz_allowed_private_usage values ('anon');
 
 select plan(6);
 

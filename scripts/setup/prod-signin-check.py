@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Check sign-in on a hosted project using only its PUBLIC key.
 
-  python3 -I scripts/setup/prod-signin-check.py <ref> <sb_publishable_...>               uninvited addresses are refused
+  python3 -I scripts/setup/prod-signin-check.py <ref> <sb_publishable_...>               public sign-in settings (sends no email, creates no account)
   python3 -I scripts/setup/prod-signin-check.py <ref> <sb_publishable_...> --my-email    OWNER-RUN: code delivery, six digits,
                                                                                          and password sign-in refused
 
-The first form sends no email and must create no account. The second sends one code to the address you type. It leaves a random, unknown password on that account
+Registration is open, so there is no safe way to test a refusal: the first form only reads the public Auth settings. The second sends one code to the address you type. It leaves a random, unknown password on that account
 (it cannot be removed with the public key); clear auth.users.encrypted_password by SQL afterwards."""
 import json, re, secrets, sys, urllib.error, urllib.request
 
@@ -40,13 +40,14 @@ def check(name, ok, detail=""):
 
 
 if "--my-email" not in sys.argv:
-    address = f"zz-uninvited-{secrets.token_hex(4)}@example.invalid"
-    status, body = call("POST", "otp", {"email": address, "create_user": True})
-    check("an uninvited address cannot register with a code", status >= 400 and "signup_not_allowed" in why(body), f"{status} {why(body)}")
-    status, body = call("POST", "signup", {"email": address, "password": secrets.token_urlsafe(24)})
-    check("nor with a password", status >= 400 and "access_token" not in body, f"{status} {why(body)}")
+    status, body = call("GET", "settings")
+    check("the public Auth settings can be read", status == 200, str(status))
+    external = body.get("external") or {}
+    check("email sign-in is on", external.get("email") is True)
+    check("phone and social sign-in are off", external.get("phone") is not True and not any(v is True for k, v in external.items() if k not in ("email", "phone")),
+          ", ".join(k for k, v in external.items() if v is True))
 else:
-    email = input("Your email address (on the invite list): ").strip()
+    email = input("Your email address (it creates an account if it has none): ").strip()
     status, body = call("POST", "otp", {"email": email, "create_user": True})
     check("a sign-in code was sent", status == 200, f"{status} {why(body)}")
     if failed:

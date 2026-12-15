@@ -3,19 +3,19 @@
 Started 14 December 2026. Where this differs from `LAUNCH_CHECKLIST.md` (private beta), this wins. Sideloading and PWA work is stopped; the `ios-sideload` and `pwa-poc` branches are kept.
 
 ## Owner decisions (14 December 2026)
-1. Publicly downloadable; **registration stays invitation-only** to control growth and cost.
+1. Publicly downloadable. ~~Registration stays invitation-only.~~ **Superseded 15 December 2026 (owner): registration is open to everyone** with an email code, no prior approval. Circles stay private and are joined only with a circle invitation. The 12-account cap (`max_accounts`) stays for now; when it is reached the app says registrations are temporarily full. The owner can pause and resume registrations. Rate limits, the 18+ declaration, storage caps and privacy protections are unchanged.
 2. App review uses an **isolated demo account** with synthetic data, standard sign-in, server-side limits, expiry and a kill switch.
 3. Support, complaints, moderation and privacy requests: **ourviyo@gmail.com**. It is also to become the sign-in email sender (`EMAIL_SETUP.md` section 6).
 4. **No EU storefronts** at first. USA and India first.
 
-## Is an invitation-only public app allowed?
-Apple's guidelines (read 14 December) do not mention invitation-only registration and no rule found forbids it. The risks are practical: a reviewer who cannot get in is rejected under 2.1, so the demo account must work; 3.2.2(v) forbids "arbitrarily" restricting who may use an app, so the listing and first screen say membership is by invitation and how to ask; and Apple's introduction says apps for family and friends only do not belong on the store. Unlisted distribution (link only) is the fallback if review objects.
+## Registration is open (changed 15 December)
+The earlier invitation-only question no longer applies: anyone may register. The remaining App Store risk is the cap: a reviewer who meets "registrations are temporarily full" is rejected under 2.1, so keep the demo account working (it is not counted against the cap) and **keep a free place while the app is in review**. A cap of 12 is a deliberate, stated limit, not a hidden restriction on who may join; the listing says places are limited.
 
 ## How the controls work (migration `20261215090000_release_controls.sql`)
 | Control | Setting | Change with `scripts/ops/admin.py <ref> …` |
 |---|---|---|
-| Who may register | `registration_mode` = `invite` or `closed` | `invite <email>`, `pause registrations`, `resume` |
-| Accounts | `max_accounts` = 12 (demo accounts not counted) | `limits max_accounts 20` |
+| Who may register | `registration_mode` = `open` (default) or `closed` | `pause registrations`, `resume registrations` |
+| Accounts | `max_accounts` = 12 (demo accounts not counted); at the cap the app shows "registrations are temporarily full" | `limits max_accounts 20` |
 | All photos | `storage_total_limit_mb` = 900 (Free plan is 1 GB) | `limits storage_total_limit_mb 900` |
 | Per account | `storage_user_limit_mb` = 100 | `limits storage_user_limit_mb 100` |
 
@@ -29,11 +29,11 @@ All run as `python3 -I scripts/ops/admin.py <ref> <command>` from your computer.
 | `status` | Storage used against the limit, what is paused, retention, files still waiting to be removed |
 | `pause registrations` / `pause uploads` | No new accounts / no new photo files (one already fully uploaded may still finish). Memories stay |
 | `maintenance "message"` | Members' requests are refused and the app shows the message, with Sign out and the support address for deletion. No notifications |
-| `resume` / `resume registrations` | Uploads on and maintenance off / accept invited people again |
+| `resume` / `resume registrations` | Uploads on and maintenance off / accept new accounts again (up to the cap) |
 | `limits storage_warn_percent 75` | When the app and `status` start warning |
 | `retention 90` (or `30`, `180`, `365`, `permanent`) | **Permanent by default.** Setting it deletes nothing and starts a notice period (30 days, never under 14) |
 | `purge` | Shows how many photos are past the period and deletes them only after you type the count |
-| `audit` | Every setting change, removal, ban, invitation and purge |
+| `audit` | Every setting change, removal, ban and purge |
 
 - Retention deletion never runs by itself. If you set a period, run `purge` when you want the space back (100 photos per run).
 - Do not leave maintenance on during a retention notice period: members cannot save photos then.
@@ -54,7 +54,7 @@ All run as `python3 -I scripts/ops/admin.py <ref> <command>` from your computer.
 | Free moderation APIs, cloud vision | Sends private photos to another company; cloud vision needs a billing account |
 | Server-side model in an Edge Function | Exceeds the free function's processing limits |
 
-**Limits, stated honestly:** the model is from 2020 and makes mistakes both ways; it does not detect violence or other harms; a modified app could skip it. Reporting, blocking, 24-hour removal and invitation-only membership are the backstop. **It has not been tried with real photos on a phone.**
+**Limits, stated honestly:** the model is from 2020 and makes mistakes both ways; it does not detect violence or other harms; a modified app could skip it. Reporting, blocking, 24-hour removal, the account cap and the owner's pause switch are the backstop. **It has not been tried with real photos on a phone.**
 
 ## Moderation
 `python3 -I scripts/ops/admin.py <ref> reports` every day, then `remove <post-id>`, `ban <user-id>`, `resolve <report-id>` (removing and banning ask for confirmation). Nothing alerts you to a new report: set a daily reminder.
@@ -68,6 +68,7 @@ A display photo targets about 120 KB plus a thumbnail, so 900 MB holds roughly 6
 | Report, block, account deletion, terms agreement | Done |
 | Photo screening, word filter | Built; **device test pending** |
 | Demo circle (7 days of drawn pictures, 4 synthetic people) | Seeded on development; not on production |
+| Open registration (migration 34): any address may register; exact cap by trigger; Turnstile CAPTCHA on code requests and password sign-in; same answer for every address when full or paused; invite list archived (not dropped) | **Development only** (15 December): migration applied, Auth hook and test CAPTCHA enabled, pgTAP all files, 8-way race created exactly 2 of 2 places. **Production not deployed (needs owner approval and the checklist in `CAPTCHA_SETUP.md`)** |
 | Limits, demo sign-in, hidden-story push fix | **Deployed to development and production** (15 December); 33 database test files pass on development |
 | Storage monitoring, pause, maintenance, optional retention | **On development and production**; concurrent upload limit verified with two live connections; live controls test passed (15 of 15); **not tried on a phone** |
 | Privacy policy and terms | Rewritten for release; owner to read |
@@ -86,13 +87,13 @@ A display photo targets about 120 KB plus a thumbnail, so 900 MB holds roughly 6
   >
   > Ourviyo is a private photo journal for a few close people. Make a circle, invite your friends, and add a photo or two during your day. Nobody sees anything yet. At 8 the next morning, everyone's moments open together as one gentle, animated story.
   >
-  > - Private circles, joined only by invitation
+  > - Private circles, joined only by invitation from a member
   > - Up to six photos a day, taken at your own pace
   > - A morning highlight story, a collage and a memories archive
   > - Location and camera details removed from photos before upload
   > - No ads, no tracking, no public feed
   >
-  > Membership is by invitation while Ourviyo is small. For people aged 18 and over.
+  > Free to join with your email. Places are limited while Ourviyo is small. For people aged 18 and over.
 
 ## App privacy answers
 Tracking: **no**. Collected, linked to the user, for app functionality only: email address; name; photos; other user content (captions, circle names, reports); user ID; device ID (push token). No location, contacts, advertising, analytics or diagnostics data.
@@ -101,7 +102,7 @@ Tracking: **no**. Collected, linked to the user, for app functionality only: ema
 Answer truthfully: user-generated content **yes**; unrestricted web access, gambling, messaging and mature themes **no**. Set 18+ if a higher rating is offered, matching the terms.
 
 ## Review notes
-> Ourviyo is free to download; new accounts need an invitation. For review, use the demo account: on the email screen tap "Sign in with a password". Email: review@demo.example.invalid. Password: [from demo.py]. It is already in a sample circle with a week of memories: open Memories to play a story, the collage and a photo. Report and Block are under each photo. Photos are screened on the device for explicit content before upload. New photos open for others at 8 AM the next day by design. Account deletion is in Settings.
+> Ourviyo is free to download and anyone can register with an email code (places are limited; there is a free place during review). For review, use the demo account: on the email screen tap "Sign in with a password". Email: review@demo.example.invalid. Password: [from demo.py]. It is already in a sample circle with a week of memories: open Memories to play a story, the collage and a photo. Report and Block are under each photo. Photos are screened on the device for explicit content before upload. New photos open for others at 8 AM the next day by design. Account deletion is in Settings.
 
 If the reviewer deletes the demo account or someone changes its password, run `demo.py seed` again and update the password.
 
@@ -126,12 +127,14 @@ Production reference, without typing or printing it: `PROD="$(cat ~/OurviyoBacku
 
 ### C. Production (deployed 15 December, approved by the owner)
 - [x] Backup taken first (1 account, 35 tables, 0 photos); migrations 32 and 33 applied
-- [x] Surfaces match development; uninvited sign-up refused; owner account intact; registration invite-only, 12 accounts, retention permanent; scheduler and functions healthy; notifications off
+- [x] Surfaces match development; uninvited sign-up refused (invite-only; superseded by open registration, migration 34, development only until approved); owner account intact; 12 accounts, retention permanent; scheduler and functions healthy; notifications off
 - [ ] Owner: sign in on a phone with your own account and add one photo (checks the live upload path)
 - [ ] `python3 -I scripts/ops/demo.py seed "$PROD"` (keep the password for App Store Connect)
-- [ ] `python3 -I scripts/ops/admin.py "$PROD" invite <email>` for each person
 
 If every request ever fails: `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor.
+
+### C2. Open registration on production (NOT done; needs your approval)
+Order matters: CAPTCHA keys first (`docs/CAPTCHA_SETUP.md` checklist), then a production backup (`backup.py save "$PROD"`), then `supabase db push --remote="$PROD" --dry-run --skip-vault` and the push (migration 34), then `prod-config.py "$PROD"` (diff) and `--push` (hook and CAPTCHA), then the production APK with the real site key. The CAPTCHA secret must be exported in your shell first or the push is refused. Until the new APK is installed, old installs cannot request codes (no token). Keep a free place for app review.
 
 ### D. Android release (only after phone testing and your approval)
 The website offers **1.0.0 (2)**: production, no screening model. Candidate: **1.1.0 (4)** at `~/OurviyoBackups/releases/ourviyo-1.1.0-4.apk`, sha256 `1b6b4c8be5556758fdf4f306cec66646020bf90619b9e36f75cd07920e81eb70`, 155737483 bytes, same signing certificate as 1.0.0 (it installs as an update). The development APK has the same version and build numbers, so **identify files by sha256, never by name**.

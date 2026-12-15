@@ -11,7 +11,8 @@ import { OtpInput } from '@/components/ui/otp-input';
 import { Screen } from '@/components/ui/screen';
 import { Spacing } from '@/constants/theme';
 
-import { requestOtp, verifyOtp } from '../auth/api';
+import { verifyOtp } from '../auth/api';
+import { useCodeRequest } from '../auth/use-code-request';
 import { maskEmail } from '../auth/email';
 import { isCompleteOtp, OTP_LENGTH } from '../auth/otp';
 import { useAuth } from '../auth/provider';
@@ -38,6 +39,7 @@ export function DeleteAccountScreen() {
   const { signOut, state } = useAuth();
   const me = state.status === 'signedIn' ? state.userId : '';
   const email = useAccountEmail();
+  const requestCode = useCodeRequest();
   const [step, setStep] = useState<Step>('intro');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -78,7 +80,7 @@ export function DeleteAccountScreen() {
   const sendCode = () =>
     guarded(async () => {
       if (!email) return setFailure("We couldn't read your account email. Please sign out and sign in again.");
-      const res = await requestOtp(email);
+      const res = await requestCode(email, true);
       if (res.ok) {
         setCode('');
         setStep('enter_code');

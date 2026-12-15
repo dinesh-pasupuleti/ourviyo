@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -8,7 +8,10 @@ import { BackButton } from '@/components/ui/back-button';
 import { Button } from '@/components/ui/button';
 import { Screen } from '@/components/ui/screen';
 import { TextField } from '@/components/ui/text-field';
-import { requestOtp, signInWithPassword } from '@/features/auth/api';
+import { fetchRegistrationStatus, signInWithPassword } from '@/features/auth/api';
+import { useCaptcha } from '@/features/captcha/provider';
+import { useCodeRequest } from '@/features/auth/use-code-request';
+import { registrationNotice, type RegistrationStatus } from '@/features/auth/request-code';
 import { isValidEmail, normalizeEmail } from '@/features/auth/email';
 
 export default function EmailEntry() {
@@ -20,7 +23,16 @@ export default function EmailEntry() {
   const [rateLimited, setRateLimited] = useState(false);
   const [usePassword, setUsePassword] = useState(false);
   const [password, setPassword] = useState('');
+  const [registration, setRegistration] = useState<RegistrationStatus>('open');
+  const requestCode = useCodeRequest();
+  const captcha = useCaptcha();
   const inFlight = useRef(false); // duplicate-request guard that does not wait for a re-render
+
+  useEffect(() => {
+    let live = true;
+    void fetchRegistrationStatus().then((s) => live && setRegistration(s));
+    return () => { live = false; };
+  }, []);
 
   async function submit() {
     if (inFlight.current) return;
@@ -34,16 +46,17 @@ export default function EmailEntry() {
     inFlight.current = true;
     setBusy(true);
     if (usePassword) {
-      const signedIn = await signInWithPassword(email, password);
+      const human = await captcha();
+      const signedIn = human.ok ? await signInWithPassword(email, password, human.token ?? undefined) : human;
       inFlight.current = false;
       setBusy(false);
       if (!signedIn.ok) setFailure(signedIn.failure.message); // success needs no navigation: the session event does it
       return;
     }
-    const res = await requestOtp(email);
+    const res = await requestCode(email);
     inFlight.current = false;
     setBusy(false);
-    if (res.ok) router.push({ pathname: '/verify', params: { email: normalizeEmail(email) } });
+    if (res.ok) router.push({ pathname: '/verify', params: { email: normalizeEmail(email), ...(res.registration !== 'open' ? { registration: res.registration } : {}) } });
     else {
       setFailure(res.failure.message);
       setRateLimited(res.failure.kind === 'rate_limited'); // a code was sent a moment ago and is still valid
@@ -57,6 +70,7 @@ export default function EmailEntry() {
         <ThemedText type="title">What&apos;s your email?</ThemedText>
         <ThemedText themeColor="textSecondary">We&apos;ll send you a 6-digit code. No password needed, and it works for new and returning members alike.</ThemedText>
       </View>
+      {registrationNotice(registration) ? <Banner kind="info" message={registrationNotice(registration) ?? ''} /> : null}
       {failure ? <Banner message={failure} /> : null}
       <TextField
         label="Email"

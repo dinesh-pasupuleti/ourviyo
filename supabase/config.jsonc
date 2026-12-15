@@ -241,12 +241,13 @@
       "web3": 30
     },
 
-    // Configure one of the supported captcha providers: `hcaptcha`, `turnstile`.
-    // "captcha": {
-    //   "enabled": true,
-    //   "provider": "hcaptcha",
-    //   "secret": ""
-    // },
+    // Cloudflare Turnstile guards every code request and password sign-in (docs/CAPTCHA_SETUP.md). The secret is read from the
+    // environment when the configuration is pushed and is never written here.
+    "captcha": {
+      "enabled": true,
+      "provider": "turnstile",
+      "secret": "env(SUPABASE_AUTH_CAPTCHA_SECRET)"
+    },
 
     "email": {
       // Allow/disallow the email provider. When false, users can't sign up or sign in with email.
@@ -355,6 +356,11 @@
     // OTP-only enforcement (docs/AUTH_PASSWORD_PATH.md): rejects password token issuance. ENABLED 2026-12-02 (owner-approved).
     // Rollback: set "enabled" to false, run `supabase config diff`, then `supabase config push` (sign-in recovers immediately).
     "hook": {
+      // Open registration (migration 34): refuses new accounts when registrations are paused or full. Rollback: set "enabled" to false.
+      "before_user_created": {
+        "enabled": true,
+        "uri": "pg-functions://postgres/private/before_user_created_hook"
+      },
       "custom_access_token": {
         "enabled": true,
         "uri": "pg-functions://postgres/private/custom_access_token_hook"

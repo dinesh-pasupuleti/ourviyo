@@ -1,4 +1,4 @@
-export type FailureKind = 'network' | 'rate_limited' | 'invalid_email' | 'wrong_or_expired_code' | 'session_invalid' | 'unavailable' | 'unknown';
+export type FailureKind = 'network' | 'rate_limited' | 'invalid_email' | 'wrong_or_expired_code' | 'session_invalid' | 'unavailable' | 'captcha' | 'registration_unavailable' | 'unknown';
 export type AuthFailure = { kind: FailureKind; message: string; retryAfterSeconds?: number };
 
 type ErrorLike = { name?: unknown; code?: unknown; status?: unknown; message?: unknown };
@@ -37,17 +37,22 @@ export function mapAuthError(err: unknown): AuthFailure {
   if (['session_not_found', 'refresh_token_not_found', 'refresh_token_already_used', 'user_not_found', 'bad_jwt', 'session_expired'].includes(code) || /jwt expired|invalid refresh token|refresh token not found/i.test(msg)) {
     return { kind: 'session_invalid', message: 'Your session ended. Please sign in again.' };
   }
-  if (/signup_(full|closed)/.test(msg)) {
-    return { kind: 'unknown', message: 'Ourviyo is not taking new members right now. Please try again later.' };
+  // New accounts cannot be made right now (full, paused) or the address has no account and sign-up was not requested. Callers treat
+  // all of these alike, so the answer never depends on whether an address already has an account.
+  if (/signup_(full|closed)/.test(msg) || code === 'otp_disabled' || /signups? not allowed/i.test(msg)) {
+    return { kind: 'registration_unavailable', message: "Ourviyo's registrations are temporarily full or paused. Please check back soon." };
+  }
+  if (/captcha/i.test(code) || /captcha/i.test(msg)) {
+    return { kind: 'captcha', message: "We couldn't confirm you're a person. Please try again." };
+  }
+  if (/signup_email_required/.test(msg)) {
+    return { kind: 'invalid_email', message: "That doesn't look like an email address we can use." };
   }
   if (code === 'invalid_credentials') {
     return { kind: 'unknown', message: "That email and password don't match. Most people sign in with an emailed code instead." };
   }
   if (/sample account is switched off/i.test(msg)) {
     return { kind: 'unavailable', message: 'This sample account is switched off.' };
-  }
-  if (/signup_not_allowed/.test(msg)) {                                              // the invite-only sign-up hook (migration 29)
-    return { kind: 'unknown', message: "This email isn't on the invite list yet. Ask the person who invited you to add it." };
   }
   if (code === 'signup_disabled' || code === 'email_provider_disabled' || (status !== undefined && status >= 500)) {
     return { kind: 'unavailable', message: 'Sign-in is temporarily unavailable. Please try again in a little while.' };
