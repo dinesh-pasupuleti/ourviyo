@@ -133,8 +133,12 @@ Production reference, without typing or printing it: `PROD="$(cat ~/OurviyoBacku
 
 If every request ever fails: `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor.
 
-### D. Android release (needs approval: it changes the public download)
-- [ ] Phone-check the production APK, attach it to a GitHub release, update `website/release.json`. The page currently offers build 1.0.0 (2), which lacks the screening the privacy policy describes.
+### D. Android release (only after phone testing and your approval)
+The website offers **1.0.0 (2)**: production, no screening model. Candidate: **1.1.0 (4)** at `~/OurviyoBackups/releases/ourviyo-1.1.0-4.apk`, sha256 `1b6b4c8be5556758fdf4f306cec66646020bf90619b9e36f75cd07920e81eb70`, 155737483 bytes, same signing certificate as 1.0.0 (it installs as an update). The development APK has the same version and build numbers, so **identify files by sha256, never by name**.
+
+1. `python3 -I scripts/setup/check-release-apk.py <file>` must pass (it refuses a development build). If app code changed during testing, build again and check the new file.
+2. `gh release create android-v1.1.0-4 <file> --title "Ourviyo 1.1.0 (4) for Android"`
+3. Update `website/release.json` (version, build, releaseDate, sizeBytes, sha256, url) and push: that publishes it.
 
 ### E. Apple and TestFlight (enrolment blocked; Apple Support contacted)
 1. Finish enrolment (US$99 a year; your legal name is shown).
