@@ -3,8 +3,12 @@
 account (every request below is refused before a message could be sent). Needs the development project to use Cloudflare's
 published test secret for Turnstile (docs/CAPTCHA_SETUP.md), whose dummy token always passes.
 
-  set -a; source .env.local; set +a; python3 -I scripts/integration/registration-e2e.py      (OWNER-RUN)
+  set -a; source .env.local; set +a; python3 -I scripts/integration/registration-e2e.py            (OWNER-RUN, test keys)
+  set -a; source .env.local; set +a; python3 -I scripts/integration/registration-e2e.py --real     (OWNER-RUN, real Turnstile secret)
 
+Always: every Auth endpoint that can create an account or send mail refuses a request with no CAPTCHA token (no direct-API bypass).
+Test keys: also the full and paused answers. --real: Cloudflare's dummy token must be REFUSED (proves the real secret is in use);
+the full and paused checks need a passing token, so they run only with test keys.
 The publishable key (public) comes from the environment: the owner loads .env.local into their own shell. The project
 reference is read from supabase/.temp/project-ref. max_accounts and registration_mode are restored in `finally`."""
 import importlib.util, json, os, sys, urllib.error, urllib.request
@@ -58,6 +62,30 @@ def users():
 
 
 stranger = "zz-reg-e2e-stranger@example.invalid"
+REAL = "--real" in sys.argv
+
+# no direct-API bypass: no token, no account and no mail, on every endpoint that could do either
+ENDPOINTS = [("POST", "auth/v1/otp", {"email": stranger, "create_user": True}),
+             ("POST", "auth/v1/signup", {"email": stranger, "password": "Zz-" + "x" * 24}),
+             ("POST", "auth/v1/signup", {"data": {}}),                                  # anonymous sign-in
+             ("POST", "auth/v1/magiclink", {"email": stranger}),
+             ("POST", "auth/v1/recover", {"email": stranger}),
+             ("POST", "auth/v1/resend", {"type": "signup", "email": stranger}),
+             ("POST", "auth/v1/token?grant_type=password", {"email": stranger, "password": "Zz-" + "x" * 24})]
+users_before = run.must("select count(*) as n from auth.users")[0]["n"]
+for method, path, payload in ENDPOINTS:
+    st, body = call(method, path, payload)
+    check(f"no token, {path}{' (anonymous)' if payload == {'data': {}} else ''}: refused by CAPTCHA", st >= 400 and "captcha" in words(body).lower(), f"{st} {words(body)}")
+st, settings = call("GET", "auth/v1/settings")
+ext = (settings or {}).get("external", {}) if isinstance(settings, dict) else {}
+check("anonymous, phone and social sign-in are off", not any(v is True for k, v in ext.items() if k != "email") and not (settings or {}).get("anonymous_users", False), str(ext))
+check("no account was created by those requests", run.must("select count(*) as n from auth.users")[0]["n"] == users_before)
+if REAL:
+    st, body = otp(stranger, True)
+    check("the Cloudflare dummy token is refused (the real secret is in use)", st >= 400 and "captcha" in words(body).lower(), f"{st} {words(body)}")
+    print("FAILED" if failed else "ALL PASSED (real keys). Now request a real code from a phone build with the real site key.")
+    sys.exit(1 if failed else 0)
+
 saved = run.must("select registration_mode as m, max_accounts as a from public.app_config", readonly=True)[0]
 try:
     before = users()

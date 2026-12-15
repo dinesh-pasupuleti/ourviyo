@@ -31,7 +31,7 @@ STATUS = """select 'registration: ' || registration_mode || E'\\nuploads: ' || c
   || E'\\nphoto storage: ' || (private.photo_bytes() / 1048576) || ' of ' || storage_total_limit_mb || ' MB (warning at ' || storage_warn_percent || '%)'
   || case when private.photo_bytes() >= storage_total_limit_mb::bigint * 1048576 then '  FULL: uploads are refused'
           when private.photo_bytes() >= storage_total_limit_mb::bigint * 1048576 * storage_warn_percent / 100 then '  WARNING: running low' else '' end
-  || E'\\naccounts: ' || (select count(*) from auth.users u where not private.is_demo_account(u.id)) || ' of ' || max_accounts
+  || E'\\naccounts: ' || (select count(*) from auth.users u where u.email_confirmed_at is not null and not private.is_demo_account(u.id)) || ' confirmed of ' || max_accounts
   || E'\\nper account: ' || storage_user_limit_mb || ' MB'
   || E'\\nretention: ' || coalesce(retention_days || ' days, deletions allowed from ' || retention_effective_at::date, 'permanent')
   || E'\\nfiles waiting to be removed: ' || (select count(*) from public.storage_cleanup_queue where dead_at is null)

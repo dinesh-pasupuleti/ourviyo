@@ -4,7 +4,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(24);
+select plan(29);
 
 update public.app_config set registration_mode = 'open', max_accounts = 100000;
 
@@ -12,9 +12,9 @@ create function pg_temp.zo_hook(p text) returns text language sql as $$
   select coalesce(private.before_user_created_hook(jsonb_build_object('user', jsonb_build_object('email', p))) -> 'error' ->> 'message', 'allowed') $$;
 create function pg_temp.zo_try(p_sql text) returns text language plpgsql as $f$
 begin execute p_sql; return 'ok'; exception when others then if sqlstate in ('57014', '40P01', '40001') then raise; end if; return sqlerrm; end $f$;
-create function pg_temp.zo_user(n int, p_demo boolean default false) returns text language sql as $$
-  select pg_temp.zo_try(format($q$insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data) values (%L, %L, '{"timezone":"UTC"}', %L)$q$,
-    '00000000-0000-4000-8000-0000035' || lpad(n::text, 5, '0'), 'zo-' || n || '@example.invalid', case when p_demo then '{"ourviyo_demo": true}' else '{}' end)) $$;
+create function pg_temp.zo_user(n int, p_demo boolean default false, p_confirmed boolean default true) returns text language sql as $$
+  select pg_temp.zo_try(format($q$insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data, email_confirmed_at) values (%L, %L, '{"timezone":"UTC"}', %L, %s)$q$,
+    '00000000-0000-4000-8000-0000035' || lpad(n::text, 5, '0'), 'zo-' || n || '@example.invalid', case when p_demo then '{"ourviyo_demo": true}' else '{}' end, case when p_confirmed then 'now()' else 'null' end)) $$;
 
 select is(pg_temp.zo_hook('anyone@example.invalid'), 'allowed', '1 any address may sign up when registration is open');
 select is(pg_temp.zo_hook(' Anyone@Example.invalid '), 'allowed', '2 case and spaces do not matter');
@@ -24,7 +24,7 @@ select is(pg_temp.zo_hook('   '), 'signup_email_required', '4 so is a blank one'
 -- the cap: demo accounts do not count, real ones fill it exactly
 insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-4000-8000-000003500001', 'zo-demo@example.invalid', '{"timezone":"UTC"}'::jsonb);
 insert into private.demo_accounts (user_id, login_until) values ('00000000-0000-4000-8000-000003500001', null);
-update public.app_config set max_accounts = (select count(*) from auth.users u where not private.is_demo_account(u.id)) + 2;
+update public.app_config set max_accounts = (select count(*) from auth.users u where u.email_confirmed_at is not null and not private.is_demo_account(u.id)) + 2;
 select is(public.registration_status(), 'open', '5 two places free: open');
 select is(pg_temp.zo_user(10), 'ok', '6 the first new account is created');
 select is(pg_temp.zo_user(11), 'ok', '7 the second fills the cap exactly');
@@ -55,6 +55,15 @@ select is(has_function_privilege('anon', 'private.registration_state()', 'execut
 select is((select column_default from information_schema.columns where table_schema = 'public' and table_name = 'app_config' and column_name = 'registration_mode'),
           '''open''::text', '23 registration is open by default');
 select is((select count(*)::int from pg_trigger where tgrelid = 'auth.users'::regclass and tgname = 'auth_users_enforce_cap'), 1, '24 the cap trigger is installed');
+
+-- only confirmed accounts count (migration 35): unconfirmed sign-ups cannot fill the cap, and the cap is exact at confirmation
+update public.app_config set max_accounts = (select count(*) from auth.users u where u.email_confirmed_at is not null and not private.is_demo_account(u.id) and coalesce(u.raw_app_meta_data ->> 'ourviyo_demo', '') <> 'true') + 1;
+select is(pg_temp.zo_user(20, false, false) || ',' || pg_temp.zo_user(21, false, false) || ',' || pg_temp.zo_user(22, false, false), 'ok,ok,ok', '25 unconfirmed sign-ups do not use up places');
+select is(public.registration_status(), 'open', '26 so registration stays open');
+select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-20@example.invalid'$$), 'ok', '27 the first to confirm takes the last place');
+select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-21@example.invalid'$$), 'signup_full', '28 the next confirmation is refused at the cap');
+update public.app_config set max_accounts = 100000, registration_mode = 'closed';
+select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-22@example.invalid'$$), 'signup_closed', '29 a pending sign-up cannot be confirmed while registrations are paused');
 
 select * from finish();
 rollback;

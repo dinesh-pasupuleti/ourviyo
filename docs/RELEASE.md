@@ -133,11 +133,21 @@ Production reference, without typing or printing it: `PROD="$(cat ~/OurviyoBacku
 
 If every request ever fails: `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor.
 
-### C2. Open registration on production (NOT done; needs your approval)
-Order matters: CAPTCHA keys first (`docs/CAPTCHA_SETUP.md` checklist), then a production backup (`backup.py save "$PROD"`), then `supabase db push --remote="$PROD" --dry-run --skip-vault` and the push (migration 34), then `prod-config.py "$PROD"` (diff) and `--push` (hook and CAPTCHA), then the production APK with the real site key. The CAPTCHA secret must be exported in your shell first or the push is refused. Until the new APK is installed, old installs cannot request codes (no token). Keep a free place for app review.
+### C2. Open registration on production (NOT done; every step needs your approval)
+**The hazard:** CAPTCHA is global in Supabase Auth. The moment it is enabled on production, an installed app that sends no token (every build before 1.2.0) can no longer request a code. Migration 34 also makes registration open the moment it is applied. So the order is: keep sign-up shut, ship the new app, then enable CAPTCHA, then open.
+
+Production today: one account, invitation-only. Existing installs keep working through steps 1 to 5.
+1. **Back up** (`backup.py save "$PROD"`) and confirm `admin.py "$PROD" status`.
+2. **Pause registrations** (`admin.py "$PROD" pause registrations`) so migration 34 leaves the mode `closed` (it only converts `invite` to `open`). Nobody new can register; existing accounts sign in as before (the hook never runs for them).
+3. **Migrations 34 and 35:** `supabase db push --remote="$PROD" --dry-run --skip-vault` (lists both), then the push (adds the cap triggers, archive, `registration_status`, the hourly purge of unconfirmed sign-ups; the invite list is archived, not dropped). Hook stays enabled. Verify with `scripts/setup/prod-verify.py "$PROD"`.
+4. **Build and test the production APK 1.2.0** against production with the real Turnstile site key. While CAPTCHA is still off on the server, this app works exactly like 1.1.0 (the token is simply ignored). Install it over the old one on your phone (same signing certificate) and sign in with a code. Publish it on the website only after your approval (`D`).
+5. **Wait until every tester has updated.** Anyone left on an older build will get "We couldn't confirm you're a person"-style failures from step 6. With at most 12 people, tell them directly.
+6. **Enable CAPTCHA:** export the secret (`CAPTCHA_SETUP.md` step 10), `prod-config.py "$PROD"`, read the diff, `--push`. Check on your phone: code request, Resend, sign-out and in.
+7. **Open registration:** flip `REGISTRATION_OPEN` in `src/constants/release.ts`, regenerate the legal pages and docs, update `website/index.html` and `support.html` (open wording), rebuild the app if its text changed, then `admin.py "$PROD" resume registrations`. Keep a free place while the app is in review.
+8. **Rollback at any point:** `resume`/`pause registrations` for the mode; set `captcha.enabled` to false and `prod-config.py --push` if CAPTCHA misbehaves (old and new apps both work then); the migration itself is undone by `supabase/rollback/20261217090000_open_registration_down.sql`; the emergency undo for the maintenance gate is unchanged.
 
 ### D. Android release (only after phone testing and your approval)
-The website offers **1.0.0 (2)**: production, no screening model. Candidate: **1.1.0 (4)** at `~/OurviyoBackups/releases/ourviyo-1.1.0-4.apk`, sha256 `1b6b4c8be5556758fdf4f306cec66646020bf90619b9e36f75cd07920e81eb70`, 155737483 bytes, same signing certificate as 1.0.0 (it installs as an update). The development APK has the same version and build numbers, so **identify files by sha256, never by name**.
+The website offers **1.0.0 (2)**: production, no screening model. Candidate: **1.1.0 (4)** at `~/OurviyoBackups/releases/ourviyo-1.1.0-4.apk`, sha256 `1b6b4c8be5556758fdf4f306cec66646020bf90619b9e36f75cd07920e81eb70`, 155737483 bytes, same signing certificate as 1.0.0 (it installs as an update). The first open-registration development build was also 1.1.0 (4). **From version 1.2.0 both the `preview` and `production` profiles auto-increment the shared remote build number, so every build has its own number (development and production candidates alternate); still identify files by sha256.** The production candidate for open registration is 1.2.0, built only in step 4 of C2.
 
 1. `python3 -I scripts/setup/check-release-apk.py <file>` must pass (it refuses a development build). If app code changed during testing, build again and check the new file.
 2. `gh release create android-v1.1.0-4 <file> --title "Ourviyo 1.1.0 (4) for Android"`

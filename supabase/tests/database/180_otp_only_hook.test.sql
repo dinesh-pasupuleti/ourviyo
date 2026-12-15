@@ -48,7 +48,7 @@ select is(private.custom_access_token_hook('{"authentication_method":"password"}
 -- regression: the sign-up trigger path is untouched and a profile is still created for an OTP-style user
 insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-4000-8000-000000120001', 'zh-1@example.invalid', null);
 select is((select count(*) from public.profiles where id = '00000000-0000-4000-8000-000000120001'), 1::bigint, '24 sign-up still creates a profile');
-select is((select count(*) from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal), 2::bigint, '25 auth.users has exactly two application triggers: the profile trigger and the migration-34 account-cap trigger (the hook adds none)');
+select is((select count(*) from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal), 3::bigint, '25 auth.users has exactly three application triggers: the profile trigger and the two account-cap triggers of migrations 34 and 35 (the hook adds none)');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'custom_access_token_hook'), 1::bigint, '26 one function, no overloads');
 select is((select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'custom_access_token_hook'), 0::bigint, '27 nothing is exposed in public (Data API)');
 select is(private.custom_access_token_hook('{"authentication_method":"password"}'::jsonb) = private.custom_access_token_hook('{"authentication_method":"password","claims":{}}'::jsonb), true, '28 the rejection does not echo caller data');

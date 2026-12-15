@@ -1,9 +1,15 @@
 -- Rollback of migration 34 (owner-run, in the SQL editor or with supabase db query). It restores invite-only sign-up from the
 -- archived list. Existing accounts are untouched. Also disable CAPTCHA only if you want to (it is independent of this).
 -- The before-user-created hook stays enabled in the Auth configuration; it reads the restored list.
+-- After rolling back, revert the guard-test edits of migration 34 as well (010 #8, 020, 030, 120 #80, 180 #19 and #25) and delete test 350 and delete test 350.
 begin;
 set local role postgres;
+drop trigger if exists auth_users_enforce_cap_on_confirm on auth.users;   -- migration 35
 drop trigger if exists auth_users_enforce_cap on auth.users;
+drop function if exists private.auth_users_enforce_cap_on_confirm();
+drop function if exists private.auth_users_enforce_cap();
+select cron.unschedule('ourviyo_purge_unconfirmed') where exists (select 1 from cron.job where jobname = 'ourviyo_purge_unconfirmed');
+drop function if exists private.purge_unconfirmed_signups();
 drop function if exists public.registration_status();
 drop function if exists private.api_registration_status();
 revoke usage on schema private from anon;

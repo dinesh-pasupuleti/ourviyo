@@ -43,7 +43,7 @@ select is(pg_temp.zr_join(102, 2, 'member'), 'not_available', '10 a real account
 -- registration
 select is(pg_temp.zr_signup('ZR-Friend@example.invalid'), 'allowed', '11 open mode admits any address');
 select is(pg_temp.zr_signup('zr-stranger@example.invalid'), 'allowed', '12 including a stranger');
-update public.app_config set max_accounts = (select count(*) from auth.users u where not private.is_demo_account(u.id));
+update public.app_config set max_accounts = (select count(*) from auth.users u where u.email_confirmed_at is not null and not private.is_demo_account(u.id));
 select is(pg_temp.zr_signup('zr-friend@example.invalid'), 'signup_full', '13 the account cap applies');
 update public.app_config set max_accounts = max_accounts + 1;
 select is(pg_temp.zr_signup('zr-friend@example.invalid'), 'allowed', '14 demo accounts do not count against it');
