@@ -58,3 +58,23 @@ Nothing changes until step 3 passes. The working OTP setup stays as it is meanwh
 **What recipients see:** Brevo cannot authenticate a `gmail.com` address, so it sends from its own `brevosend.com` address under the name Ourviyo, and replies will probably not reach the new mailbox. Showing your own address needs a domain you own (paid; not approved). Also check [Brevo's status page](https://status.brevo.com) before testing.
 
 **Before public launch:** anyone can request a code for an invited or existing address. The invite hook stops mail to strangers, and Auth limits repeats to one per address per minute with 30 per hour for the whole project. A determined person who knows a member's address could still use up that hour's allowance. A CAPTCHA would close this and is not yet built.
+
+## 7. Gmail SMTP from the official address (owner's choice to evaluate, 2026-12-15; development first)
+Replaces the plan in section 6 if it passes. Free, no domain: Google sends the mail, so recipients see `ourviyo@gmail.com`.
+
+**Fit and risks.** Gmail Help describes errors above [500 emails a day](https://support.google.com/mail/answer/22839?hl=en); Supabase allows 30 an hour by default. Neither Supabase nor Google documents a personal Gmail account as an SMTP sender for an app, so it works on tolerance, not on a promise: if Google blocks the account, sign-in mail and the support mailbox stop together. Changing the Google password [revokes the app password](https://support.google.com/accounts/answer/185833?hl=en). The app password gives access to the mailbox: store it only in the Supabase SMTP password field. Revisit before growing past the beta.
+
+**Rollback first.** `~/OurviyoBackups/smtp-rollback.txt` holds the Brevo settings. Supabase cannot show the saved Brevo key again, so have it, or be able to generate a new one in Brevo. Keep the Brevo account and sender.
+
+1. Google account `ourviyo@gmail.com`: turn on 2-Step Verification (an authenticator or phone, not security keys only), then create an app password named `Supabase dev` at https://myaccount.google.com/apppasswords.
+2. Supabase dashboard, project `ourviyo-dev`, Authentication, Emails, SMTP Settings: sender email `ourviyo@gmail.com`, sender name `Ourviyo`, host `smtp.gmail.com`, port `587`, username `ourviyo@gmail.com`, password = the 16 characters without spaces. Save. Leave rate limits and templates alone.
+3. Test (below). Do not change production until every row passes and the owner approves. Use a separate app password (`Supabase prod`) there.
+
+| Test | Pass |
+|---|---|
+| Returning user: sign out, request a code, sign in (3 times, more than a minute apart) | Code arrives and signs in |
+| Invited new address signs up | Same |
+| Delivery to Gmail, Outlook and iCloud or Yahoo | Inbox, not spam |
+| Time from tapping Send code to arrival | Under 30 seconds typically, never over 60 |
+| Message header | From `ourviyo@gmail.com`; SPF, DKIM and DMARC pass |
+
