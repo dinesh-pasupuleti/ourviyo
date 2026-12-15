@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Writes src/features/profile/timezone-list.ts from the live database's zone list (read-only query).
   python3 -I scripts/gen-timezone-list.py   (uses the linked project; no credentials are read or printed)"""
-import json, os, subprocess
+import json, os, re, subprocess
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ref = open(os.path.join(root, "supabase", ".temp", "project-ref"), encoding="utf-8").read().strip()
-out = subprocess.run(["supabase", "db", "query", f"--remote={ref}", "--read-only", "-f", os.path.join(root, "supabase", "verification", "timezone_list.sql")], capture_output=True, text=True, timeout=120)
+out = subprocess.run(["supabase", "db", "query", f"--remote={ref}", "--agent", "no", "--output-format", "json", "--read-only", "-f", os.path.join(root, "supabase", "verification", "timezone_list.sql")], capture_output=True, text=True, timeout=120)
 text = out.stdout + out.stderr
-d, _ = json.JSONDecoder().raw_decode(text[text.find("{"):])
-zones = d["rows"][0]["zones"]
+start = re.search(r"^[\[{]", text, re.M)
+d, _ = json.JSONDecoder().raw_decode(text[start.start():])
+rows = d if isinstance(d, list) else d["rows"]
+zones = rows[0]["zones"]
 assert len(zones) > 300 and "Europe/London" in zones and "UTC" in zones
 body = ",\n".join(f"  {json.dumps(z)}" for z in zones)
 open(os.path.join(root, "src", "features", "profile", "timezone-list.ts"), "w", encoding="utf-8").write(

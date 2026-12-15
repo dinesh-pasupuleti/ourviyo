@@ -2,7 +2,7 @@
 """Wrap pgTAP test files (optionally preceded by migrations) into ONE rollback-only SQL request.
 
   python3 -I scripts/pgtap-wrap.py [--migration FILE ...] test.sql [test2.sql ...]  > wrapped.sql
-  supabase db query --remote=<ref> --yes -f wrapped.sql 2>&1 | python3 -I scripts/pgtap-result.py
+  supabase db query --remote=<ref> --agent no --output-format json --yes -f wrapped.sql 2>&1 | python3 -I scripts/pgtap-result.py
 
 Why: `supabase test db --remote` needs Docker. A multi-statement `supabase db query -f` request runs in ONE session
 and ONE transaction (verified 2026-12-01), so the wrapper opens a transaction, applies the migrations (rehearsal),

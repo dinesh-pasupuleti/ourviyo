@@ -48,15 +48,21 @@ def query(sql, readonly=False):
     _seq += 1
     path = os.path.join(TMP, f"q{_seq}.sql")
     open(path, "w", encoding="utf-8").write(sql)
-    cmd = ["supabase", "db", "query", f"--remote={REF}", "-f", path]
+    # The CLI prints a box-drawing TABLE in an ordinary terminal and JSON only when it detects an agent, so the format is requested
+    # explicitly (scripts/lib/db-query.mjs): success is a bare JSON array of rows, failure is {"_tag":"Error","error":{"message":...}}.
+    cmd = ["supabase", "db", "query", f"--remote={REF}", "--agent", "no", "--output-format", "json", "-f", path]
     cmd += ["--read-only"] if readonly else ["--yes"]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
     out = p.stdout + p.stderr
-    i = out.find("{")
+    start = re.search(r"^[\[{]", out, re.M)      # banner lines come before the JSON and a version notice after it
     try:
-        d, _ = json.JSONDecoder().raw_decode(out[i:])
+        d, _ = json.JSONDecoder().raw_decode(out[start.start():]) if start else (None, 0)
     except Exception:
+        d = None
+    if d is None:
         return None, "unparseable: " + out[:300].replace("\n", " ")
+    if isinstance(d, list):
+        return d, None
     if "rows" in d:
         return d["rows"], None
     msg = (d.get("error") or {}).get("message", "")

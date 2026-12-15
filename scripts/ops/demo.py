@@ -148,7 +148,7 @@ def rehearse():
     with tempfile.NamedTemporaryFile("w", suffix=".sql") as f:
         f.write("\n".join(script))
         f.flush()
-        p = subprocess.run(["supabase", "db", "query", "--linked", "--yes", "-f", f.name], cwd=ROOT, capture_output=True, text=True, timeout=300)
+        p = subprocess.run(["supabase", "db", "query", "--linked", "--agent", "no", "--output-format", "json", "--yes", "-f", f.name], cwd=ROOT, capture_output=True, text=True, timeout=300)
     text = (p.stdout + p.stderr).replace((ROOT / "supabase/.temp/project-ref").read_text().strip(), "<ref>")
     found = re.search(r'(REHEARSAL memories=\d+ highlight=[a-z,]* finalized=\d+|ERROR:[^"\\]{0,300})', text)
     print(found.group(1) if found else text[-600:])
