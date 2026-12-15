@@ -1,65 +1,85 @@
-# Physical-device testing (Android, about an hour)
+# Physical-device testing: development build 1.2.0 (5), about 90 minutes
 
-Use the **development** app (build profile `preview`): it uses development data only. Never publish that file.
+This is the one checklist for everything not yet tried on a phone. Use the **development** app (build profile `preview`): it talks to development data only and uses the **real** Cloudflare Turnstile keys. Never publish its file.
 
-Write down the step number of anything that goes wrong and take a screenshot.
+**The build:** version 1.2.0, build number 5, built from commit `1844bf5` on 16 December 2026. Identify it by checksum, never by name.
+- Download: https://expo.dev/artifacts/eas/YLo9qISSzlevPqfMJaSSUlNN56UTVh1McdqREJGF_L8.apk
+- Size 156,520,928 bytes; sha256 `cda02aac90c5a9239e9f496482291d7a20323ccd8e3c5dad762cb478eee43e1e` (check with `shasum -a 256` on the Mac before copying it to the phone).
+
+Write down the step number of anything that goes wrong and take a screenshot. Mark each step Pass, Fail or Skipped.
 
 ## Before you start
+- Mac, in the project folder: `DEV="$(cat supabase/.temp/project-ref)"`. Every `admin` command below is `python3 -I scripts/ops/admin.py "$DEV" ...` (it asks for the database password at a hidden prompt).
 - The demo email and password printed when you seeded the development demo circle.
-- Your own email, and a second email address for a second account.
-- On the Mac, in the project folder: `DEV="$(cat supabase/.temp/project-ref)"`
-- Registration is open: the second account just signs in with its own email. Dev allows up to 1000 accounts; a quick "full" check is in step 27a.
-- The development app uses Cloudflare's test CAPTCHA: a short "Quick check" sheet appears before each code request and passes by itself.
+- Your own email address, and a **second email address** you can read (for a brand-new account).
+- A second phone or a second sign-in on the same phone for the two-account steps.
+- Development has 12 places; five real accounts exist. Check with `admin status` (it shows `confirmed of 12`).
 
-## Install (Samsung)
-1. If Ourviyo is already on the phone, uninstall it (your photos are stored online, not in the app).
-2. Open the development APK link on the phone and download the file.
-3. Tap the file. Allow "Install unknown apps" for the browser when asked.
-4. If installation is blocked: Settings, Security and privacy, Auto Blocker, off. **Turn it back on after installing.**
+## A. Install (Samsung)
+1. Uninstall any earlier Ourviyo (your photos are stored online, not in the app).
+2. Open the download link on the phone, tap the file, allow "Install unknown apps" for the browser when asked.
+3. If installation is blocked: Settings, Security and privacy, Auto Blocker, off. **Turn it back on afterwards.**
+4. Open the app. The first screen says circles are joined only by invitation (it no longer says membership is by invitation).
 
-## Sign in
-5. Open Ourviyo, tap **Continue with email**, then **Sign in with a password**. Use the demo sign-in. You should see the sample circle.
-6. Open **Memories**. Play a story, open the collage, open one photo.
-7. Open **Settings**, **Sign out**. Sign in with your own email and the emailed code.
+## B. Real CAPTCHA and sign-in
+5. **Continue with email**, enter **your own address that already has an account**, **Send code**. A "Quick check" sheet appears (it may finish by itself in a second or two, or ask you to tick a box). Then the code screen. Pass: a code arrives within a minute or two.
+6. Enter the code. You reach Home. **Settings, Sign out.**
+7. **Returning-user login again** with the same address: the check appears again (every request needs a fresh one), a new code arrives, sign in works.
+8. On the code screen, wait for the timer, tap **Resend code**: the check appears again, a new code arrives, and only the newest code works.
+9. **Sign in with a password** (demo account): the check appears, you see the sample circle. Sign out.
+10. Airplane mode, then **Send code**: a clear "check your connection" message, no crash. Turn airplane mode off.
+11. Cancel the check sheet (Cancel, or the back button): you see "The check was cancelled", not a crash.
 
-## Add photos (the most important part)
-8. Add an ordinary photo with **Take a photo**. It must be accepted. **If you see "We couldn't check this photo", stop and tell Claude.**
-9. Add an ordinary photo with **Choose from library**. It must be accepted.
-10. Try a beach photo, a close-up of an arm and a face. None should be refused.
-11. Type an offensive word as a caption. It should ask you to remove it.
+## C. New registration (the second email address)
+12. **Continue with email**, enter the **second address**, send, pass the check, enter the code. You reach onboarding (name, time zone, **18+ confirmation required**). Finish it.
+13. Home shows no circles and a friendly empty state. On the Mac, `admin status`: confirmed accounts went up by one.
+14. Sign out and in again with this address: it goes straight to Home (no second onboarding).
 
-## Two accounts (second account on another phone, or sign out and in)
-12. From account two, join your circle with an invitation code.
-13. Add a photo from account one. Account two must **not** see it before 8 AM.
-14. After 8 AM, account two: open the photo, tap **Report photo**. It disappears for you.
-15. In the circle, **Block** the other person, then unblock.
-16. On the Mac: `python3 -I scripts/ops/admin.py "$DEV" reports` lists your report.
+## D. Registration full and paused (same answer for everyone)
+15. Mac: `admin limits max_accounts 1`. On the phone sign out, open **Continue with email**: a notice says registrations are temporarily full.
+16. Request a code for an address **that has an account**: a code arrives and signing in works.
+17. Request a code for a **new address you can read**: the same screens and the same wording as step 16 appear, and **no code arrives and no account is created** (`admin status` unchanged). **Both cases must look identical to the person asking.**
+18. Mac: `admin limits max_accounts 12`, then `admin pause registrations`: the notice changes to "paused". Steps 16 and 17 behave the same way. Then `admin resume registrations`; the notice disappears.
 
-## Owner controls (run on the Mac, then reopen the app)
-Each command starts with `python3 -I scripts/ops/admin.py "$DEV"`.
+## E. Circles and invitations
+19. As the new account: **Create a circle**, choose a photo limit, open **Invite** and create an invitation.
+20. As the other account (your main one): **Join with a code**. Try a wrong code (clear message), then the right one.
+21. Try an expired or revoked invitation (revoke one in the app, then use it): refused with a clear message.
 
-17. `pause uploads`: adding a photo says uploads are paused; Memories still open.
-18. `maintenance "Back soon"` (it asks you to type MAINTENANCE): a full-screen notice appears.
-19. `resume`, then tap **Check again**: the app returns.
-20. `retention 30` (it asks you to confirm): Home warns about your photos.
-21. **My photos**, **Save my photos to this phone**: the pictures appear in Gallery.
-22. `retention permanent`: the warning goes. **Do not run `purge`.**
+## F. Photos and stories (the most important part)
+22. Add an ordinary photo with **Take a photo**: accepted. **If you see "We couldn't check this photo", stop and tell Claude.**
+23. Add one with **Choose from library**: accepted.
+24. Try a beach photo, a close-up of an arm and a face: none refused.
+25. Type an offensive word as a caption: it asks you to remove it.
+26. Share one photo to **two circles**, and one to only one circle.
+27. From the other account: it must **not** see anything before 8 AM local time.
+28. **Next morning, after 8 AM:** the highlight story is on Home and plays; open the collage; open one photo; **Memories** lists the day.
+29. Delete one of your photos: it disappears for everyone and the story regenerates.
 
-## Settings, errors, appearance
-23. **Settings**: storage used is shown; privacy and terms open; **Contact support** opens an email to ourviyo@gmail.com.
-24. Turn on airplane mode, try adding a photo and opening Memories: clear messages, no crash.
-25. Turn on dark mode and a large font: everything readable, no cut-off buttons.
-26. On the second account: **Delete account** and follow the emailed code. It signs out.
+## G. Moderation and safety
+30. After 8 AM, on the other account open a photo, **Report photo**: it disappears for you.
+31. In a circle, **Block** the other person, then unblock.
+32. Mac: `admin reports` lists your report; `admin remove <post-id>` (confirm the prompt) removes it; `admin resolve <report-id>`.
+33. Mac: `admin ban <user-id>` for the second account (confirm), then try to sign in with it: refused. `admin unban <user-id>`.
 
-## Open registration (run on the Mac, then try on the phone)
-27a. `python3 -I scripts/ops/admin.py "$DEV" limits max_accounts 1`: on the email screen a notice says registrations are temporarily full. Request a code for an address that already has an account (it arrives) and for a new address (nothing arrives). **Both must show the same screens and the same wording.** Then `limits max_accounts 1000`.
-27b. `pause registrations` shows a similar notice for everyone; `resume registrations` clears it.
+## H. Owner controls, storage and retention (run on the Mac, then reopen the app)
+34. `admin pause uploads`: adding a photo says uploads are paused; Memories still open.
+35. `admin maintenance "Back soon"` (type MAINTENANCE): a full-screen notice appears. `admin resume`, tap **Check again**: the app returns.
+36. `admin limits storage_user_limit_mb 1`, add a photo: it says your space is full. Then `admin limits storage_user_limit_mb 100`.
+37. `admin retention 30` (confirm): Home warns about your photos. **My photos, Save my photos to this phone**: pictures appear in Gallery. `admin retention permanent`. **Do not run `purge`.**
 
-## Next morning
-27. After 8 AM, the highlight of yesterday's photos is on Home and plays.
+## I. Settings, errors, appearance, account deletion
+38. **Settings**: storage used is shown; privacy and terms open (they say invitation-only until open registration is deployed; that is expected); **Contact support** opens an email to ourviyo@gmail.com.
+39. Airplane mode, then try adding a photo and opening Memories: clear messages, no crash.
+40. Dark mode and a large font: everything readable, no cut-off buttons.
+41. On the **new** account: **Delete account**. The check appears, a code arrives, enter it: the account closes and you are signed out. `admin status` shows the account gone after a few minutes.
+
+## J. Notifications (do NOT start until you have approved a notification window)
+Production and development notifications are off (`app_config.notifications_enabled` is false, and the Expo access token secret is not set). Skip this part until you approve a short window and say so; then Claude will prepare it, and you will test: opting in on the phone, the capture reminder, the morning highlight notification, quiet hours, each toggle off, and sign-out stopping delivery.
+
+## K. Confirm and report
+42. After the whole pass, on the Mac: `admin status` shows 12 places, registrations open, uploads on, maintenance off, retention permanent.
+43. Send Claude the list of step numbers that failed, with screenshots. Do not send codes, passwords or keys.
 
 ## Not part of this pass
-Push notifications are switched off. They are tested in a short window that you approve first.
-
-## Later, after phone testing
-Install the production app, sign in as yourself, add one photo, check it uploads, then delete it.
+Apple (TestFlight, iPhone) testing is blocked on enrolment (`docs/RELEASE.md` E). Production is not deployed, and the website still offers the old APK.
