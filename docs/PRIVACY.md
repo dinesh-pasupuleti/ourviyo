@@ -4,7 +4,7 @@ Last updated: 14 December 2026
 
 ## Who runs Ourviyo
 
-Ourviyo is a small private photo journal run by an individual developer. To ask a question or make a request, email ourviyo@gmail.com.
+Ourviyo is a small invitation-only photo journal run by an individual developer. To ask a question or make a request, email ourviyo@gmail.com.
 
 ## What we store
 
@@ -34,7 +34,7 @@ The developer can access stored data to run the service, handle reports and fix 
 
 ## Services we rely on and where data is kept
 
-Supabase (database, sign-in and photo storage, on servers in Japan), Brevo (sign-in emails), Cloudflare Turnstile (a bot check when you ask for a sign-in code, which sees your IP address and basic device signals but no photos or account data), Expo, and Google or Apple (notifications and app delivery).
+Supabase (database, sign-in and photo storage, on servers in Japan), Brevo (sign-in emails), Expo, and Google or Apple (notifications and app delivery).
 
 We do not sell your data, share it for advertising, or use analytics or tracking.
 

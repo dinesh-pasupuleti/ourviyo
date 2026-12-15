@@ -1,5 +1,6 @@
 // The privacy policy and terms shown in the app. docs/PRIVACY.md and docs/TERMS.md are generated from these (tests/legal.test.ts).
 // Plain statements of what the app does; not legal advice.
+import { REGISTRATION_OPEN } from '../../constants/release.ts';
 import { SUPPORT_EMAIL } from '../../constants/support.ts';
 
 export type LegalDoc = { title: string; updated: string; sections: { heading: string; body: string[] }[] };
@@ -10,7 +11,7 @@ export const PRIVACY: LegalDoc = {
   title: 'Privacy policy',
   updated: '14 December 2026',
   sections: [
-    { heading: 'Who runs Ourviyo', body: [`Ourviyo is a small private photo journal run by an individual developer. To ask a question or make a request, ${CONTACT}.`] },
+    { heading: 'Who runs Ourviyo', body: [`Ourviyo is a small ${REGISTRATION_OPEN ? 'private' : 'invitation-only'} photo journal run by an individual developer. To ask a question or make a request, ${CONTACT}.`] },
     {
       heading: 'What we store',
       body: [
@@ -39,7 +40,7 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'Services we rely on and where data is kept',
       body: [
-        'Supabase (database, sign-in and photo storage, on servers in Japan), Brevo (sign-in emails), Cloudflare Turnstile (a bot check when you ask for a sign-in code, which sees your IP address and basic device signals but no photos or account data), Expo, and Google or Apple (notifications and app delivery).',
+        `Supabase (database, sign-in and photo storage, on servers in Japan), Brevo (sign-in emails), ${REGISTRATION_OPEN ? 'Cloudflare Turnstile (a bot check when you ask for a sign-in code, which sees your IP address and basic device signals but no photos or account data), ' : ''}Expo, and Google or Apple (notifications and app delivery).`,
         'We do not sell your data, share it for advertising, or use analytics or tracking.',
       ],
     },
@@ -60,7 +61,10 @@ export const TERMS: LegalDoc = {
   title: 'Terms of use',
   updated: '14 December 2026',
   sections: [
-    { heading: 'Who can use Ourviyo', body: ['Ourviyo is free, for people aged 18 or older. Anyone can create an account with an email code, while places are available. Circles are private: you join one only with an invitation from a member.'] },
+    { heading: 'Who can use Ourviyo', body: [REGISTRATION_OPEN
+      ? 'Ourviyo is free, for people aged 18 or older. Anyone can create an account with an email code, while places are available. Circles are private: you join one only with an invitation from a member.'
+      : 'Ourviyo is free, for people aged 18 or older who have been invited. Anyone can download the app, but creating an account needs an invitation.',
+    ] },
     { heading: 'Your account', body: ['Use your own email address. Keep sign-in codes to yourself, and invite only people you know.'] },
     {
       heading: 'What you share',

@@ -4,7 +4,7 @@ Last updated: 14 December 2026
 
 ## Who can use Ourviyo
 
-Ourviyo is free, for people aged 18 or older. Anyone can create an account with an email code, while places are available. Circles are private: you join one only with an invitation from a member.
+Ourviyo is free, for people aged 18 or older who have been invited. Anyone can download the app, but creating an account needs an invitation.
 
 ## Your account
 
