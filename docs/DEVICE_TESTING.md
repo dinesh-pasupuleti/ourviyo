@@ -1,46 +1,60 @@
-# Physical-device testing (one pass, about an hour)
+# Physical-device testing (Android, about an hour)
 
-Test the **development APK** (build profile `preview`) before production changes. It uses development data only. Note each failure with the step number and a screenshot.
+Use the **development** app (build profile `preview`): it uses development data only. Never publish that file.
 
-**You need:** an Android phone; your own development account; the demo sign-in printed by `demo.py seed <dev>`; a second email address for a second account. Owner commands below use `DEV="$(cat supabase/.temp/project-ref)"`.
+Write down the step number of anything that goes wrong and take a screenshot.
 
-No Android phone? An iPhone with Expo Go (`npx expo start`) covers most steps, but **not** photo screening (step 5 onward must be repeated on a real build) or push.
+## Before you start
+- The demo email and password printed when you seeded the development demo circle.
+- Your own email, and a second email address for a second account.
+- On the Mac, in the project folder: `DEV="$(cat supabase/.temp/project-ref)"`
+- To allow the second account: `python3 -I scripts/ops/admin.py "$DEV" invite <second email>`
 
-## Start
-| # | Do | Pass |
-|---|---|---|
-| 1 | Install the APK | Opens to the welcome screen, which says membership is by invitation |
-| 2 | "Sign in with a password" using the demo sign-in | Lands on Home in the sample circle |
-| 3 | Memories: play a story, open the collage and one photo | Plays smoothly; pictures load |
-| 4 | Sign out; sign in with your own email code | Code arrives; you are in |
+## Install (Samsung)
+1. If Ourviyo is already on the phone, uninstall it (your photos are stored online, not in the app).
+2. Open the development APK link on the phone and download the file.
+3. Tap the file. Allow "Install unknown apps" for the browser when asked.
+4. If installation is blocked: Settings, Security and privacy, Auto Blocker, off. **Turn it back on after installing.**
 
-## Photos and safety
-| 5 | Add an ordinary photo (camera), then one from the library | **Both are accepted.** If every photo says "We couldn't check this photo", stop and report: the screening model did not load |
-| 6 | Try several harmless but skin-heavy photos (beach, close-up of an arm, a face) | Not refused |
-| 7 | Optional: an explicit adult image you are lawfully allowed to have (never anyone under 18). Delete it afterwards | Refused with the nudity message; nothing is sent |
-| 8 | Caption or circle name with an offensive word | "Please remove offensive language." |
-| 9 | Two accounts in one circle: report a photo, then block its owner | Hidden at once for you; unblock in the circle restores |
-| 10 | `python3 -I scripts/ops/admin.py "$DEV" reports` | Your report is listed; `resolve <id>` clears it |
-| 11 | Before 8 AM of the next day, look from the second account | New photos are not visible |
+## Sign in
+5. Open Ourviyo, tap **Continue with email**, then **Sign in with a password**. Use the demo sign-in. You should see the sample circle.
+6. Open **Memories**. Play a story, open the collage, open one photo.
+7. Open **Settings**, **Sign out**. Sign in with your own email and the emailed code.
 
-## Owner controls (app open; reopen it after each command)
-| 12 | `admin.py "$DEV" pause uploads` | Add photo says uploads are paused; Memories still open |
-| 13 | `admin.py "$DEV" maintenance "Back soon"` | Full-screen notice with your message, Sign out and the support address |
-| 14 | `admin.py "$DEV" resume`, then "Check again" | Normal app returns |
-| 15 | `admin.py "$DEV" retention 30` | Home warns about your photos; Settings shows 30 days |
-| 16 | My photos, "Save my photos to this phone" | Pictures appear in the gallery and look right |
-| 17 | `admin.py "$DEV" retention permanent` | Warning disappears. **Do not run `purge`** |
+## Add photos (the most important part)
+8. Add an ordinary photo with **Take a photo**. It must be accepted. **If you see "We couldn't check this photo", stop and tell Claude.**
+9. Add an ordinary photo with **Choose from library**. It must be accepted.
+10. Try a beach photo, a close-up of an arm and a face. None should be refused.
+11. Type an offensive word as a caption. It should ask you to remove it.
 
-## Account and support
-| 18 | Settings: your storage line, Privacy and terms, Contact support | Figures shown; pages open; email app opens to ourviyo@gmail.com |
-| 19 | Delete the second (throwaway) account | Signed out; it cannot sign in as before |
-| 20 | Airplane mode, then add a photo and open Memories | Clear messages; no crash |
-| 21 | Dark mode and a large system font | Readable; no cut-off buttons |
+## Two accounts (second account on another phone, or sign out and in)
+12. From account two, join your circle with an invitation code.
+13. Add a photo from account one. Account two must **not** see it before 8 AM.
+14. After 8 AM, account two: open the photo, tap **Report photo**. It disappears for you.
+15. In the circle, **Block** the other person, then unblock.
+16. On the Mac: `python3 -I scripts/ops/admin.py "$DEV" reports` lists your report.
+
+## Owner controls (run on the Mac, then reopen the app)
+Each command starts with `python3 -I scripts/ops/admin.py "$DEV"`.
+
+17. `pause uploads`: adding a photo says uploads are paused; Memories still open.
+18. `maintenance "Back soon"` (it asks you to type MAINTENANCE): a full-screen notice appears.
+19. `resume`, then tap **Check again**: the app returns.
+20. `retention 30` (it asks you to confirm): Home warns about your photos.
+21. **My photos**, **Save my photos to this phone**: the pictures appear in Gallery.
+22. `retention permanent`: the warning goes. **Do not run `purge`.**
+
+## Settings, errors, appearance
+23. **Settings**: storage used is shown; privacy and terms open; **Contact support** opens an email to ourviyo@gmail.com.
+24. Turn on airplane mode, try adding a photo and opening Memories: clear messages, no crash.
+25. Turn on dark mode and a large font: everything readable, no cut-off buttons.
+26. On the second account: **Delete account** and follow the emailed code. It signs out.
 
 ## Next morning
-| 22 | After 8 AM local time | The highlight for yesterday's photos is on Home and plays |
+27. After 8 AM, the highlight of yesterday's photos is on Home and plays.
 
-## After production is deployed (production APK, 10 minutes)
-Sign in with your own account, add one ordinary photo, open Memories, check `admin.py <prod> status`, then delete the test photo yourself.
+## Not part of this pass
+Push notifications are switched off. They are tested in a short window that you approve first.
 
-Push notifications are tested separately and only after you approve enabling them.
+## Later, after phone testing
+Install the production app, sign in as yourself, add one photo, check it uploads, then delete it.
