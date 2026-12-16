@@ -32,6 +32,9 @@ def main():
         'does not point at development': dev not in bundle,
         'includes the photo screening model': has_model,
         'no secret or private key found': not secret,
+        'includes a real Turnstile site key': re.search(rb'0x4AAAAAA[A-Za-z0-9_-]{10,}', bundle) is not None,
+        'no Turnstile test key': re.search(rb'[123]x0{15,}[A-F]{2}', bundle) is None,
+        'includes the Turnstile origin': b'https://ourviyo-website.vercel.app' in bundle,
     }
     for name, ok in checks.items():
         print('PASS ' if ok else 'FAIL ', name)
