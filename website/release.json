@@ -1,12 +1,12 @@
 {
   "channel": "Out now on Android",
   "android": {
-    "version": "1.0.0",
-    "build": 2,
-    "releaseDate": "2026-12-14",
-    "sizeBytes": 103108472,
-    "sha256": "eac070a1d865a0255b9289a666f5736bc86eb2e39075c370f3915db8f9d5a123",
-    "url": "https://github.com/dinesh-pasupuleti/ourviyo/releases/download/android-v1.0.0-2/ourviyo-1.0.0-2.apk",
+    "version": "1.2.0",
+    "build": 9,
+    "releaseDate": "2026-12-16",
+    "sizeBytes": 156523148,
+    "sha256": "0c0077731c710fd1e2849fafe268a8c6eddd3539c3b95ac8892fb82496feeb2c",
+    "url": "https://github.com/dinesh-pasupuleti/ourviyo/releases/download/android-v1.2.0-9/ourviyo-1.2.0-9.apk",
     "published": true
   },
   "ios": {
