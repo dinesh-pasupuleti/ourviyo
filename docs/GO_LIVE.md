@@ -21,7 +21,7 @@ The download page for build 9 is staged on the local branch `release/1.2.0`. **P
 Three approvals: **A** production deployment, **B** publication, **C** opening registration. **You** = your terminal or phone. **Claude** = Claude does it once you have given that approval.
 
 ### A. Production deployment (nothing public changes)
-- [ ] **1. You: back up and pause.**
+- [x] **1. You: back up and pause.** Done 16 December.
   ```sh
   # backup.py asks for: session pooler host (dashboard, Connect), database password, secret key
   # https://supabase.com/dashboard/project/_/settings/database  https://supabase.com/dashboard/project/_/settings/api-keys
@@ -30,7 +30,7 @@ Three approvals: **A** production deployment, **B** publication, **C** opening r
   python3 -I scripts/ops/admin.py "$PROD" status
   ```
   Continue only if the backup printed `SAVED` and status shows registrations paused. **Pause before step 2:** migration 34 opens registration on a project that is not paused.
-- [ ] **2. Claude: migrations.** Dry run, which must list exactly migrations 34, 35 and 36; apply them; run `prod-verify.py`; confirm registrations are still paused and notifications still off.
+- [x] **2. Claude: migrations.** Done 16 December, verified with `prod-verify.py`. Dry run, which must list exactly migrations 34, 35 and 36; apply them; run `prod-verify.py`; confirm registrations are still paused and notifications still off.
 - [ ] **3. You: set the limit to 25 confirmed accounts.** Registrations stay paused.
   ```sh
   python3 -I scripts/ops/admin.py "$PROD" limits max_accounts 25
