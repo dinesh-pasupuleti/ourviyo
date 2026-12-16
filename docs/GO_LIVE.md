@@ -9,7 +9,7 @@ Type passwords, keys and secrets only at hidden prompts or into the vendor's web
 PROD="$(cat ~/OurviyoBackups/.prod-ref)"
 ```
 
-**Launched 16 December 2026.** Build 9 is published, the website serves it and public registration is open (25 confirmed accounts, notifications off). Remaining: steps 8, 9 and 10.
+**Launched 16 December 2026.** Build 9 is published, the website serves it and public registration is open (25 confirmed accounts, notifications off). Remaining: step 9. The 1.0.0 (2) APK was withdrawn from GitHub Releases on 16 December (copy kept in `~/OurviyoBackups/releases/`).
 
 **The Android production APK is ready: Ourviyo 1.2.0, build 9.** Built 16 December from `release/1.2.0` at `e292db6`. File: `~/OurviyoBackups/releases/ourviyo-1.2.0-9.apk`, 156,523,148 bytes, sha256 `0c0077731c710fd1e2849fafe268a8c6eddd3539c3b95ac8892fb82496feeb2c`.
 
@@ -58,9 +58,9 @@ Three approvals: **A** production deployment, **B** publication, **C** opening r
   python3 -I scripts/ops/admin.py "$PROD" resume registrations
   python3 -I scripts/ops/admin.py "$PROD" status
   ```
-- [ ] **8. You: register one new address** from the published app. If it works, invite people about 10 an hour (the project sends at most 30 emails an hour).
+- [x] **8. You: register one new address** (passed 16 December, owner-reported) from the published app. If it works, invite people about 10 an hour (the project sends at most 30 emails an hour).
 - [ ] **9. You, next morning after 8:** play the story made from the photo in step 5. If it does not appear, `admin.py "$PROD" pause registrations` and tell Claude.
-- [ ] **10. Claude, on your separate yes:** delete the old 1.0.0 APK from GitHub Releases. It stays downloadable by direct link otherwise, and it has no photo screening. Done last because until then it is the rollback file.
+- [x] **10. Claude, on your separate yes:** delete the old 1.0.0 APK from GitHub Releases. It stays downloadable by direct link otherwise, and it has no photo screening. Done last because until then it is the rollback file.
 
 ## If something goes wrong
 Mildest first. Stop at the first one that fixes it.
@@ -72,7 +72,7 @@ Mildest first. Stop at the first one that fixes it.
 | Everything misbehaves | `admin.py "$PROD" maintenance "Back soon"`; undo with `admin.py "$PROD" resume` |
 | Every request fails, including yours | Dashboard SQL editor: `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` |
 | CAPTCHA blocks real people | Switch CAPTCHA off in [Attack Protection](https://supabase.com/dashboard/project/_/auth/protection) (production project). No new app needed |
-| The new APK is bad | Revert the `website/release.json` commit and push: the page offers the previous file again. With CAPTCHA on, also do the row above, or the previous app cannot sign in |
+| The new APK is bad | Set `"published": false` in `website/release.json` and push: the page stops offering the download. Older APKs are not offered as a fallback (1.0.0 has no photo screening; 1.1.0 and 1.2.0 (7) cannot upload photos). Fix forward with a new build |
 | Open registration must be undone | Pause first. Run `supabase/rollback/20261217090000_open_registration_down.sql`, then the `migration repair` command in its header. Rehearsed on development 16 December |
 | Data is lost or damaged | Restore the step 1 backup, below |
 
