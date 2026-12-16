@@ -124,7 +124,7 @@ def seed(ref, open_days):
     psql(env, "begin;\n" + seed_sql(ids, circle, days, open_days) + "commit;\n")
     for path in old:
         api(ref, key, "DELETE", f"storage/v1/object/photos/{urllib.parse.quote(path)}")
-    print(f"\nSample circle ready.\n  Sign in with a password (on the email screen)\n  Email:    {PEOPLE['reviewer'][0]}\n  Password: {password}\n  Valid for {open_days} days. Switch off with: python3 -I scripts/ops/demo.py disable {ref}")
+    print(f"\nSample circle ready.\n  Enter this email on the sign-in screen and a password field appears.\n  Email:    {PEOPLE['reviewer'][0]}\n  Password: {password}\n  Valid for {open_days} days. Switch off with: python3 -I scripts/ops/demo.py disable {ref}")
 
 
 def rehearse():

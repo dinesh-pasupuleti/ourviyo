@@ -8,6 +8,17 @@ export function isValidEmail(raw: string): boolean {
   return e.length <= 254 && /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(e);
 }
 
+/** The app-store review sample account (scripts/ops/demo.py). Not a secret: `.invalid` can never be a real mailbox. */
+const REVIEWER_EMAIL = 'review@demo.example.invalid';
+
+/**
+ * Whether the sign-in screen asks for a password instead of sending a code. Display only: who may actually get a password
+ * session is decided by the database (supabase/migrations/20261215090000_release_controls.sql).
+ */
+export function usesPasswordSignIn(raw: string): boolean {
+  return normalizeEmail(raw) === REVIEWER_EMAIL;
+}
+
 /** a***@mail.com (never show the full address back on screen sharing). */
 export function maskEmail(raw: string): string {
   const e = normalizeEmail(raw);

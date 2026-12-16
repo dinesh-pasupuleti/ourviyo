@@ -121,7 +121,7 @@ Tracking: **no**. Collected, linked to the user, for app functionality only: ema
 Answer truthfully: user-generated content **yes**; unrestricted web access, gambling, messaging and mature themes **no**. Set 18+ if a higher rating is offered, matching the terms.
 
 ## Review notes
-> Ourviyo is free to download and anyone can register with an email code (places are limited; there is a free place during review). For review, use the demo account: on the email screen tap "Sign in with a password". Email: review@demo.example.invalid. Password: [from demo.py]. It is already in a sample circle with a week of memories: open Memories to play a story, the collage and a photo. Report and Block are under each photo. Photos are screened on the device for explicit content before upload. New photos open for others at 8 AM the next day by design. Account deletion is in Settings.
+> Ourviyo is free to download and anyone can register with an email code (places are limited; there is a free place during review). For review, use the demo account: on the email screen enter the address below and a password field appears. Email: review@demo.example.invalid. Password: [from demo.py]. It is already in a sample circle with a week of memories: open Memories to play a story, the collage and a photo. Report and Block are under each photo. Photos are screened on the device for explicit content before upload. New photos open for others at 8 AM the next day by design. Account deletion is in Settings.
 
 If the reviewer deletes the demo account or someone changes its password, run `demo.py seed` again and update the password.
 
