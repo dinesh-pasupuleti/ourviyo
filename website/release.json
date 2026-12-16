@@ -1,12 +1,12 @@
 {
   "channel": "Private beta",
   "android": {
-    "version": "1.2.0",
-    "build": 7,
-    "releaseDate": "2026-12-16",
-    "sizeBytes": 156521036,
-    "sha256": "190efd3eda1fcbb774a2364a7b8e1ad6445cfeacb88aa744953a44711ef540a5",
-    "url": "https://github.com/dinesh-pasupuleti/ourviyo/releases/download/android-v1.2.0-7/ourviyo-1.2.0-7.apk",
+    "version": "1.0.0",
+    "build": 2,
+    "releaseDate": "2026-12-14",
+    "sizeBytes": 103108472,
+    "sha256": "eac070a1d865a0255b9289a666f5736bc86eb2e39075c370f3915db8f9d5a123",
+    "url": "https://github.com/dinesh-pasupuleti/ourviyo/releases/download/android-v1.0.0-2/ourviyo-1.0.0-2.apk",
     "published": true
   },
   "ios": {
