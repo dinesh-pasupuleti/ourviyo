@@ -3,6 +3,10 @@
 //   EXPO_PUBLIC_SUPABASE_URL=... EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=... EXPO_PUBLIC_TURNSTILE_SITE_KEY=... \
 //   EXPO_PUBLIC_VAPID_PUBLIC_KEY=... node scripts/pwa/build.mjs
 //   (or: node --env-file=<file> scripts/pwa/build.mjs). Only the four public values are read; none is printed.
+//
+// It builds only against the DEVELOPMENT project: the backend hostname must be <ref>.supabase.co for the project ref stored in
+// the main checkout's supabase/.temp/project-ref (another file: OURVIYO_DEV_PROJECT_REF_FILE). The ref is never printed.
+// The output is made for Cloudflare Pages: _headers is applied, and SPA fallback is automatic because there is no top-level 404.html.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,6 +32,16 @@ try {
   fail('EXPO_PUBLIC_SUPABASE_URL is not a URL');
 }
 if (supabase.protocol !== 'https:' || supabase.username || supabase.password || !/^[a-z0-9.-]+$/i.test(supabase.hostname)) fail('EXPO_PUBLIC_SUPABASE_URL must be a plain https origin');
+// The main checkout is `ourviyo`, next to this worktree (or this very directory once the branch is merged).
+const refFile = process.env.OURVIYO_DEV_PROJECT_REF_FILE || join(root, '..', 'ourviyo', 'supabase', '.temp', 'project-ref');
+let devRef = '';
+try {
+  devRef = readFileSync(refFile, 'utf8').trim();
+} catch {
+  fail('the development project ref file cannot be read, so the backend cannot be confirmed as the development project');
+}
+if (!/^[a-z0-9]{10,40}$/.test(devRef)) fail('the development project ref file does not hold a project ref');
+if (supabase.hostname !== `${devRef}.supabase.co` || supabase.port !== '') fail('EXPO_PUBLIC_SUPABASE_URL is not the development project; the web app is only built against development');
 const key = env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const jwtRole = () => {
   try {
@@ -90,21 +104,29 @@ const marker = '<!-- ourviyo:head -->';
 if (!html.includes(marker)) fail('index.html has no head marker');
 html = html.replace(marker, `<meta http-equiv="Content-Security-Policy" content="${csp}">\n  <meta name="ourviyo-build" content="${version}">`);
 if (/<script(?![^>]*\bsrc=)[^>]*>/i.test(html)) fail('index.html contains an inline script, which the Content-Security-Policy would block');
+// The app's scripts are not loaded by the page itself: public/start.js loads them, and only in a top-level window.
+const appScripts = [];
+html = html.replace(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>\s*<\/script>\s*/gi, (_tag, src) => {
+  appScripts.push(src);
+  return '';
+});
+if (appScripts.length === 0 || !appScripts.every((src) => /^\/_expo\/[^"\s]+\.js$/.test(src))) fail('index.html does not reference the app scripts in the expected form');
+if (!html.includes('</body>')) fail('index.html has no </body>');
+html = html.replace('</body>', `<script src="/start.js" data-app="${appScripts.join(' ')}"></script>\n</body>`);
 writeFileSync(indexPath, html);
 
-// SPA fallback for hosts that serve 404.html (GitHub Pages) and for hosts that read _redirects (Cloudflare Pages, Netlify).
-writeFileSync(join(out, '404.html'), html);
-writeFileSync(join(out, '_redirects'), '/*    /index.html   200\n');
-writeFileSync(join(out, '.nojekyll'), '');
+// No 404.html and no _redirects, on purpose. Cloudflare Pages serves index.html for unknown paths only while there is no
+// top-level 404.html, and it applies _redirects even where a file exists, so a catch-all rule would shadow the assets.
 writeFileSync(join(out, '_headers'), [
   '/*',
   `  Content-Security-Policy: ${csp}; frame-ancestors 'none'`,
   '  X-Content-Type-Options: nosniff',
   '  Referrer-Policy: no-referrer',
-  '/version.json',
-  '  Cache-Control: no-store',
-  '/sw.js',
-  '  Cache-Control: no-cache',
+  '  Strict-Transport-Security: max-age=31536000',
+  // the camera is used only through a file input (the system camera), which this policy does not govern
+  '  Permissions-Policy: camera=(), microphone=(), geolocation=()',
+  '  Cross-Origin-Opener-Policy: same-origin',
+  ...['/', '/index.html', '/version.json', '/sw.js'].flatMap((path) => [path, '  Cache-Control: no-cache']),
   '',
 ].join('\n'));
 writeFileSync(join(out, 'version.json'), JSON.stringify({ v: version }) + '\n');

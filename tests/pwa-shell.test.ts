@@ -1,3 +1,8 @@
+import { runInNewContext } from 'node:vm';
+import { after } from 'node:test';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 // The service worker (run in a sandbox with a fake worker global) and the build script's refusal to build without its variables.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -68,14 +73,19 @@ test('service worker: without a window the app is opened at Home with the data i
   assert.deepEqual(w.opened, ['/#ovn=' + encodeURIComponent(JSON.stringify(data)), '/']);
 });
 
+const refDir = mkdtempSync(join(tmpdir(), 'ourviyo-pwa-test-'));
+const refFile = join(refDir, 'project-ref');
+writeFileSync(refFile, 'fakedevelopmentref00\n');
+after(() => rmSync(refDir, { recursive: true, force: true }));
 const build = (env: Record<string, string>) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/pwa/build.mjs', import.meta.url))], { env, encoding: 'utf8' });
 const good = {
-  EXPO_PUBLIC_SUPABASE_URL: 'https://backend.example.test',
+  OURVIYO_DEV_PROJECT_REF_FILE: refFile,
+  EXPO_PUBLIC_SUPABASE_URL: 'https://fakedevelopmentref00.supabase.co',
   EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_placeholder_for_tests',
   EXPO_PUBLIC_TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
   EXPO_PUBLIC_VAPID_PUBLIC_KEY: Buffer.from([4, ...new Array<number>(64).fill(9)]).toString('base64url'),
 };
-for (const name of Object.keys(good)) {
+for (const name of Object.keys(good).filter((key) => key.startsWith('EXPO_PUBLIC_'))) {
   test(`build: refuses without ${name}`, () => {
     const r = build({ ...good, [name]: '' });
     assert.equal(r.status, 1);
@@ -88,4 +98,42 @@ test('build: refuses a secret key, a non-https backend and a malformed VAPID key
     assert.equal(r.status, 1);
     assert.doesNotMatch(r.stdout + r.stderr, /do.not.print/);
   }
+});
+
+test('build: refuses a backend that is not the development project, and a missing or empty ref file, without printing the ref', () => {
+  const empty = join(refDir, 'empty');
+  writeFileSync(empty, '');
+  const cases: Record<string, string>[] = [
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://someotherproject0000.supabase.co' },
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://fakedevelopmentref00.supabase.co.evil.test' },
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://fakedevelopmentref00.example.test' },
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://fakedevelopmentref00.supabase.co:8443' },
+    { OURVIYO_DEV_PROJECT_REF_FILE: join(refDir, 'absent') },
+    { OURVIYO_DEV_PROJECT_REF_FILE: empty },
+  ];
+  for (const override of cases) {
+    const r = build({ ...good, ...override });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /development project/);
+    assert.doesNotMatch(r.stdout + r.stderr, /fakedevelopmentref00|someotherproject0000/);
+  }
+});
+
+/** Runs public/start.js against a minimal window: the scripts it would load. */
+function started(framed: boolean): string[] {
+  const appended: string[] = [];
+  const self = {};
+  runInNewContext(readFileSync(new URL('../public/start.js', import.meta.url), 'utf8'), {
+    window: { self, top: framed ? {} : self },
+    document: {
+      currentScript: { dataset: { app: '/_expo/a.js /_expo/b.js' } },
+      createElement: () => ({ src: '', async: true }),
+      body: { append: (el: { src: string }) => appended.push(el.src) },
+    },
+  });
+  return appended;
+}
+test('frame guard: the app scripts are loaded in a top-level window and not at all inside a frame', () => {
+  assert.deepEqual(started(false), ['/_expo/a.js', '/_expo/b.js']);
+  assert.deepEqual(started(true), []);
 });

@@ -20,7 +20,18 @@ if (!process.env.OURVIYO_WEB) {
   config.resolver.blockList = [config.resolver.blockList ?? []].flat().concat(/[\\/]src[\\/]app[\\/].*\.web\.tsx?$/);
 }
 
+/**
+ * The sign-in routes get an `expo-router` that keeps the email address out of the URL. Matched by directory, not by file:
+ * Metro caches a resolution per directory and specifier, so a rule that told two files of one directory apart would depend
+ * on which of them was resolved first. For the same reason a `.web.ts` file imports its base file as `../<dir>/name.ts`.
+ */
+const authRoutes = path.join(own, 'app', '(auth)');
+const webRouter = path.join(own, 'features', 'auth', 'router-web.ts');
+
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (platform === 'web' && moduleName === 'expo-router' && path.dirname(context.originModulePath) === authRoutes) {
+    return { type: 'sourceFile', filePath: webRouter };
+  }
   if (platform === 'web' && Object.hasOwn(webModules, moduleName) && context.originModulePath.startsWith(own)) {
     return { type: 'sourceFile', filePath: webModules[moduleName] };
   }

@@ -1,4 +1,5 @@
 // Checks for a newer build on launch and whenever the app comes back to the screen, and reloads at a moment when nothing can be lost.
+import { photoWorkPending } from './photo-work.ts';
 import { mayReload, parseVersion } from './update-rule.ts';
 
 const TRIED = 'ourviyo.update.tried';
@@ -36,6 +37,7 @@ export function watchForUpdates(): void {
     const ok = mayReload({
       path: window.location.pathname,
       writesInFlight,
+      photoWork: photoWorkPending(),
       dialogOpen: document.querySelector('[data-ourviyo-dialog], [aria-modal="true"]') !== null,
       editing: active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement,
       visible: document.visibilityState === 'visible',

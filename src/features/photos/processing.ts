@@ -31,7 +31,7 @@ export type Encoded = { uri: string; width: number; height: number };
 export type Encoder = (req: EncodeRequest) => Promise<Encoded>;
 export type ByteReader = (uri: string) => Promise<Uint8Array>;
 /** `screen` checks the prepared photo for explicit content on the device; the app always supplies it. */
-export type ProcessingDeps = { encode: Encoder; readBytes: ByteReader; files: TempGroup; screen?: (uri: string) => Promise<ScreenResult> };
+export type ProcessingDeps = { encode: Encoder; readBytes: ByteReader; files: TempGroup; screen: (uri: string) => Promise<ScreenResult> };
 
 export type Variant = { bytes: Uint8Array; width: number; height: number };
 export type ProcessedPhoto = { display: Variant; thumb: Variant; dispose(): void };
@@ -120,7 +120,7 @@ export async function processPhoto(source: { uri: string; width: number; height:
   if (!(source.width > 0 && source.height > 0) || !Number.isFinite(source.width) || !Number.isFinite(source.height)) return refuse('unsupported_or_malformed_image');
   try {
     const display = await encodeVariant('display', source.uri, { width: source.width, height: source.height }, deps);
-    const verdict = deps.screen ? await deps.screen(display.uri) : 'clear';
+    const verdict = await deps.screen(display.uri);
     if (verdict !== 'clear') return refuse(verdict === 'explicit' ? 'explicit_content' : 'screening_unavailable');
     const thumb = await encodeVariant('thumb', display.uri, { width: display.width, height: display.height }, deps);
     let disposed = false;

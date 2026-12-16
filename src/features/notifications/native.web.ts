@@ -9,7 +9,17 @@ import { REFRESH_MS } from './registration.ts';
 import { registerWebPushSubscription, unregisterWebPushSubscription } from './web-push/api';
 import { parseSubscription, parseVapidKey, webPushSupported } from './web-push/logic.ts';
 
-const askKey = (userId: string) => `ourviyo.notif.ask.${userId}`;
+const ASK_PREFIX = 'ourviyo.notif.ask.';
+const askKey = (userId: string) => ASK_PREFIX + userId;
+
+/** The ask history is keyed by account id: nothing of it stays behind for the next person who uses this browser. */
+function removeAskKeys(): void {
+  try {
+    for (const key of Object.keys(window.localStorage)) if (key.startsWith(ASK_PREFIX)) window.localStorage.removeItem(key);
+  } catch {
+    // storage is unavailable: there is nothing to remove
+  }
+}
 const VAPID = parseVapidKey(process.env.EXPO_PUBLIC_VAPID_PUBLIC_KEY);
 
 function computeSupport(): boolean {
@@ -135,6 +145,7 @@ export async function unregisterThisDevice(): Promise<void> {
   blocked = true;
   generation += 1;
   last = null;
+  removeAskKeys();
   await within(chain, 3000).catch(() => undefined);
   const subscription = await currentSubscription();
   if (!subscription) return;
@@ -148,6 +159,7 @@ export function forgetLocalRegistration(): void {
   blocked = true;
   generation += 1;
   last = null;
+  removeAskKeys();
   const gen = generation;
   void currentSubscription().then((s) => {
     if (s && gen === generation && blocked) void s.unsubscribe().catch(() => undefined);

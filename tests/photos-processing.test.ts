@@ -18,6 +18,7 @@ function setup(produce: (req: EncodeRequest, call: number) => Encoding, opts: { 
   let n = 0;
   const deps: ProcessingDeps = {
     files: group,
+    screen: async () => 'clear',
     async encode(req) {
       requests.push(req);
       const out = produce(req, requests.length);

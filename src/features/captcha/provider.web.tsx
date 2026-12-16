@@ -1,5 +1,6 @@
 // Web variant: Cloudflare Turnstile runs in the page, on this site's own origin. Same contract as provider.tsx: a fresh
 // single-use token per request, or a failure the caller shows.
+import { usePathname } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Modal, StyleSheet, useColorScheme, View } from 'react-native';
 
@@ -7,7 +8,10 @@ import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useAuth } from '@/features/auth/provider';
 import type { CaptchaResult } from '@/features/auth/request-code';
+
+import { freshPageTarget } from './reload-rule';
 
 import { Context } from './web-context';
 import { parseTurnstileMessage } from './turnstile';
@@ -31,8 +35,11 @@ function isTurnstile(v: unknown): v is Turnstile {
 }
 
 let loading: Promise<Turnstile> | null = null;
+/** True from the moment the script is put into the page, and for the rest of the page's life: removing the tag undoes nothing. */
+let scriptLoaded = false;
 function loadTurnstile(): Promise<Turnstile> {
   loading ??= new Promise<Turnstile>((resolve, reject) => {
+    scriptLoaded = true;
     const script = document.createElement('script');
     script.src = SCRIPT;
     script.async = true;
@@ -114,6 +121,14 @@ export function CaptchaProvider({ children }: { children: ReactNode }) {
   }, [finish]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  const { state } = useAuth();
+  const path = usePathname();
+  const signedIn = state.status === 'signedIn';
+  useEffect(() => {
+    const target = freshPageTarget({ scriptLoaded, signedIn, challengeOpen: open, path });
+    if (target !== null) window.location.replace(target);
+  }, [signedIn, open, path]);
 
   return (
     <Context.Provider value={ask}>

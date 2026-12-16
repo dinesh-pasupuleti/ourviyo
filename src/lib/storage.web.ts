@@ -1,16 +1,10 @@
 import '@/features/web/boot';
 
-import { createChunkedStore, type AsyncKV } from './chunked-store.ts';
+import { createSessionStore } from '@/features/web/session-store';
 
 /**
- * Web session storage. There is no Keychain: localStorage is readable by any script on this origin, so the page loads no
- * third-party script except Cloudflare Turnstile and is built with a strict Content-Security-Policy (scripts/pwa/build.mjs).
+ * There is no Keychain in a browser: localStorage is readable by any script on this origin, so the app is built with a strict
+ * Content-Security-Policy (scripts/pwa/build.mjs) and a signed-in session leaves any page that loaded Turnstile (captcha/reload-rule.ts).
  */
-const webKv: AsyncKV = {
-  get: async (key) => window.localStorage.getItem(key),
-  set: async (key, value) => window.localStorage.setItem(key, value),
-  del: async (key) => window.localStorage.removeItem(key),
-};
-
-export const sessionStorage = createChunkedStore(webKv);
+export const sessionStorage = createSessionStore(() => window.localStorage);
 export const SESSION_STORAGE_KEY = 'ourviyo-auth';
