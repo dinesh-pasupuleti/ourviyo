@@ -1,5 +1,7 @@
 # Public release (App Store, plus a free Android APK)
 
+**To launch, follow `GO_LIVE.md`. Feature freeze from 16 December 2026.**
+
 Started 14 December 2026. Where this differs from `LAUNCH_CHECKLIST.md` (private beta), this wins. Sideloading and PWA work is stopped; the `ios-sideload` and `pwa-poc` branches are kept.
 
 ## Owner decisions (14 December 2026)
@@ -9,7 +11,7 @@ Started 14 December 2026. Where this differs from `LAUNCH_CHECKLIST.md` (private
 4. **No EU storefronts** at first. USA and India first.
 
 ## Registration is open (changed 15 December)
-The earlier invitation-only question no longer applies: anyone may register. The remaining App Store risk is the cap: a reviewer who meets "registrations are temporarily full" is rejected under 2.1, so keep the demo account working (it is not counted against the cap) and **keep a free place while the app is in review**. A cap of 12 is a deliberate, stated limit, not a hidden restriction on who may join; the listing says places are limited.
+The earlier invitation-only question no longer applies: anyone may register. The remaining App Store risk is the cap: a reviewer who meets "registrations are temporarily full" is rejected under 2.1, so keep the demo account working (it is not counted against the cap) and **keep a free place while the app is in review**. The cap of 25 is a deliberate, stated limit, not a hidden restriction on who may join; the listing says places are limited.
 
 ## How the controls work (migration `20261215090000_release_controls.sql`)
 | Control | Setting | Change with `scripts/ops/admin.py <ref> …` |
@@ -92,7 +94,7 @@ Also on the Free plan: no automatic backups, and a project can be paused after 7
 | Support address `ourviyo@gmail.com` | In the app, privacy policy, terms and `website/support.html`; site published |
 | Production push | Off; needs `EXPO_ACCESS_TOKEN` and approval |
 | Backup and restore | Verified on development, including photo restore; production backed up before deployment (15 December) |
-| Device verification | **Not done for this build** |
+| Device verification | Real CAPTCHA and code sign-in passed on Android (16 December); the rest is in `DEVICE_TESTING.md` |
 
 ## Store listing (draft)
 - Name: **Ourviyo** (availability unchecked). Subtitle: **Shared memories, opened at 8**
@@ -150,25 +152,8 @@ Production reference, without typing or printing it: `PROD="$(cat ~/OurviyoBacku
 
 If every request ever fails: `alter role authenticator reset pgrst.db_pre_request; notify pgrst, 'reload config';` in the dashboard SQL editor.
 
-### C2. Open registration on production (NOT done; every step needs your approval)
-**The hazard:** CAPTCHA is global in Supabase Auth. The moment it is enabled on production, an installed app that sends no token (every build before 1.2.0) can no longer request a code. Migration 34 also makes registration open the moment it is applied. So the order is: keep sign-up shut, ship the new app, then enable CAPTCHA, then open.
-
-Production today: one account, invitation-only. Existing installs keep working through steps 1 to 5.
-1. **Back up** (`backup.py save "$PROD"`) and confirm `admin.py "$PROD" status`.
-2. **Pause registrations** (`admin.py "$PROD" pause registrations`) so migration 34 leaves the mode `closed` (it only converts `invite` to `open`). Nobody new can register; existing accounts sign in as before (the hook never runs for them).
-3. **Migrations 34, 35 and 36:** `supabase db push --remote="$PROD" --dry-run --skip-vault` (lists all three; 36 only changes the default for new projects, so production still says 12 until step 7), then the push (adds the cap triggers, archive, `registration_status`, the hourly purge of unconfirmed sign-ups; the invite list is archived, not dropped). Hook stays enabled. Verify with `scripts/setup/prod-verify.py "$PROD"`.
-4. **Build and test the production APK 1.2.0** against production with the real Turnstile site key. While CAPTCHA is still off on the server, this app works exactly like 1.1.0 (the token is simply ignored). Install it over the old one on your phone (same signing certificate) and sign in with a code. Publish it on the website only after your approval (`D`).
-5. **Wait until every tester has updated.** Anyone left on an older build will get "We couldn't confirm you're a person"-style failures from step 6. With at most 25 people, tell them directly.
-6. **Enable CAPTCHA:** export the secret (`CAPTCHA_SETUP.md` step 10), `prod-config.py "$PROD"`, read the diff, `--push`. Check on your phone: code request, Resend, sign-out and in.
-7. **Open registration:** flip `REGISTRATION_OPEN` in `src/constants/release.ts`, regenerate the legal pages and docs, update `website/index.html` and `support.html` (open wording), rebuild the app if its text changed. While registrations are still paused, set the limit: `admin.py "$PROD" limits max_accounts 25`, and check that `admin.py "$PROD" status` shows `confirmed of 25`, 900 MB total and 100 MB per account. Only then `admin.py "$PROD" resume registrations`. Keep a free place while the app is in review.
-8. **Rollback at any point:** `resume`/`pause registrations` for the mode; set `captcha.enabled` to false and `prod-config.py --push` if CAPTCHA misbehaves (old and new apps both work then); the migration itself is undone by `supabase/rollback/20261217090000_open_registration_down.sql`; the emergency undo for the maintenance gate is unchanged.
-
-### D. Android release (only after phone testing and your approval)
-The website offers **1.0.0 (2)**: production, no screening model. Candidate: **1.1.0 (4)** at `~/OurviyoBackups/releases/ourviyo-1.1.0-4.apk`, sha256 `1b6b4c8be5556758fdf4f306cec66646020bf90619b9e36f75cd07920e81eb70`, 155737483 bytes, same signing certificate as 1.0.0 (it installs as an update). The first open-registration development build was also 1.1.0 (4). **From version 1.2.0 both the `preview` and `production` profiles auto-increment the shared remote build number, so every build has its own number (development and production candidates alternate); still identify files by sha256.** The production candidate for open registration is 1.2.0, built only in step 4 of C2.
-
-1. `python3 -I scripts/setup/check-release-apk.py <file>` must pass (it refuses a development build). If app code changed during testing, build again and check the new file.
-2. `gh release create android-v1.1.0-4 <file> --title "Ourviyo 1.1.0 (4) for Android"`
-3. Update `website/release.json` (version, build, releaseDate, sizeBytes, sha256, url) and push: that publishes it.
+### C2 and D. Open registration and the Android release (NOT done; needs your approval)
+Moved to **`GO_LIVE.md`**, which is the only copy of the steps, their order and the rollback. Why the order matters: CAPTCHA is global in Supabase Auth, so builds before 1.2.0 cannot request a code once it is on; migration 34 opens registration unless it is paused first; and the Turnstile disclosure must be published before CAPTCHA is enabled. The open-registration text for the app, legal pages and website is on the local branch `release/1.2.0`, which must not reach `main` before step 9.
 
 ### E. Apple and TestFlight (enrolment blocked; Apple Support contacted)
 1. Finish enrolment (US$99 a year; your legal name is shown).
