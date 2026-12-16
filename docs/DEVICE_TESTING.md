@@ -2,9 +2,10 @@
 
 This is the one checklist for everything not yet tried on a phone. Use the **development** app (build profile `preview`): it talks to development data only and uses the **real** Cloudflare Turnstile keys. Never publish its file.
 
-**The build:** version 1.2.0, build number 5, built from commit `1844bf5` on 16 December 2026. Identify it by checksum, never by name.
-- Download: https://expo.dev/artifacts/eas/YLo9qISSzlevPqfMJaSSUlNN56UTVh1McdqREJGF_L8.apk
-- Size 156,520,928 bytes; sha256 `cda02aac90c5a9239e9f496482291d7a20323ccd8e3c5dad762cb478eee43e1e` (check with `shasum -a 256` on the Mac before copying it to the phone).
+**The build:** version 1.2.0, build number 6, commit `d976b35` (16 December 2026). It replaces build 5, which showed "You're offline" for a server-side email failure. Identify it by checksum, never by name.
+- Download: https://expo.dev/artifacts/eas/rlEn0utIHGSYnSzA0aFvTN4w86U4OK3QaEzsaP5F6nI.apk
+- Size 156,521,144 bytes; sha256 `627ad07252f307b8ae2f7f1c62b1877b8a46a88991e32c50cc00b5563310747e` (check with `shasum -a 256` on the Mac before copying it to the phone).
+- **Before step 5 the sign-in email sender must work** (`docs/EMAIL_SETUP.md` section 8: the stored Brevo SMTP key is rejected, so no code can be sent until you generate a new key and save it in the Supabase dashboard).
 
 Write down the step number of anything that goes wrong and take a screenshot. Mark each step Pass, Fail or Skipped.
 
