@@ -12,7 +12,7 @@ import { fetchRegistrationStatus, signInWithPassword } from '@/features/auth/api
 import { useCaptcha } from '@/features/captcha/provider';
 import { useCodeRequest } from '@/features/auth/use-code-request';
 import { registrationNotice, type RegistrationStatus } from '@/features/auth/request-code';
-import { isValidEmail, normalizeEmail } from '@/features/auth/email';
+import { isValidEmail, normalizeEmail, usesPasswordSignIn } from '@/features/auth/email';
 
 export default function EmailEntry() {
   const router = useRouter();
@@ -21,7 +21,7 @@ export default function EmailEntry() {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
-  const [usePassword, setUsePassword] = useState(false);
+  const usePassword = usesPasswordSignIn(email);
   const [password, setPassword] = useState('');
   const [registration, setRegistration] = useState<RegistrationStatus>('open');
   const requestCode = useCodeRequest();
@@ -77,6 +77,7 @@ export default function EmailEntry() {
         value={email}
         onChangeText={(t) => {
           setEmail(t);
+          if (!usesPasswordSignIn(t)) setPassword('');
           if (fieldError) setFieldError(null);
         }}
         error={fieldError}
@@ -94,7 +95,6 @@ export default function EmailEntry() {
         <TextField label="Password" value={password} onChangeText={setPassword} editable={!busy} secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="password" returnKeyType="go" onSubmitEditing={submit} />
       ) : null}
       <Button label={usePassword ? 'Sign in' : 'Send code'} size="lg" loading={busy} disabled={usePassword && password.length === 0} onPress={submit} />
-      <Button label={usePassword ? 'Email me a code instead' : 'Sign in with a password'} variant="ghost" size="sm" disabled={busy} onPress={() => { setUsePassword(!usePassword); setPassword(''); setFailure(null); }} />
       {rateLimited && isValidEmail(email) ? (
         <Button label="I already have a code" variant="secondary" onPress={() => router.push({ pathname: '/verify', params: { email: normalizeEmail(email) } })} />
       ) : null}
