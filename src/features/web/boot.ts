@@ -2,6 +2,7 @@
 import { installWebAccessibility } from './accessibility.ts';
 import { installWebAlert } from './dialog.ts';
 import { showInstallScreen } from './install-screen.ts';
+import { watchForReconnect } from './reconnect.ts';
 import { watchForUpdates } from './updates.ts';
 
 /**
@@ -32,6 +33,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   installWebAccessibility();
   followVisualViewport();
   watchForUpdates();
+  watchForReconnect();
   if (document.body) showInstallScreen();
   else document.addEventListener('DOMContentLoaded', showInstallScreen);
 }

@@ -12,6 +12,7 @@ import { useAuth } from '@/features/auth/provider';
 import type { CaptchaResult } from '@/features/auth/request-code';
 
 import { freshPageTarget } from './reload-rule';
+import { createSettler } from './settle-after-close';
 
 import { Context } from './web-context';
 import { parseTurnstileMessage } from './turnstile';
@@ -101,20 +102,33 @@ export function CaptchaProvider({ children }: { children: ReactNode }) {
   const pending = useRef<((r: CaptchaResult) => void) | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const finish = useCallback((result: CaptchaResult) => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    const resolve = pending.current;
-    pending.current = null;
-    setOpen(false);
-    resolve?.(result);
-  }, []);
+  const [settler] = useState(() =>
+    createSettler<{ result: CaptchaResult; resolve: (r: CaptchaResult) => void }>({
+      close: () => setOpen(false),
+      deliver: ({ result, resolve }) => resolve(result),
+      setTimer: (fn, ms) => {
+        const t = setTimeout(fn, ms);
+        return () => clearTimeout(t);
+      },
+    }),
+  );
+  const finish = useCallback(
+    (result: CaptchaResult) => {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      if (pending.current) settler.finish({ result, resolve: pending.current });
+    },
+    [settler],
+  );
 
   const ask = useCallback(() => {
     if (!SITE_KEY) return Promise.resolve(failed(CANNOT)); // a web build always has a site key (scripts/pwa/build.mjs)
     if (pending.current) return Promise.resolve(failed(CANNOT)); // never two at once
     return new Promise<CaptchaResult>((resolve) => {
-      pending.current = resolve;
+      pending.current = (result) => {
+        pending.current = null;
+        resolve(result);
+      };
       setOpen(true);
       timer.current = setTimeout(() => finish(failed(CANNOT)), TIMEOUT_MS);
     });
@@ -133,7 +147,7 @@ export function CaptchaProvider({ children }: { children: ReactNode }) {
   return (
     <Context.Provider value={ask}>
       {children}
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => finish(failed(CANCELLED))}>
+      <Modal visible={open} transparent animationType="fade" onDismiss={settler.closed} onRequestClose={() => finish(failed(CANCELLED))}>
         <View style={[styles.scrim, { backgroundColor: theme.overlay }]}>
           <View style={[styles.sheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
             <ThemedText type="bodyStrong">Quick check</ThemedText>

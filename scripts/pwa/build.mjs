@@ -61,9 +61,13 @@ rmSync(out, { recursive: true, force: true });
 const result = spawnSync('npx', ['expo', 'export', '--platform', 'web', '--clear', '--output-dir', out], {
   cwd: root,
   stdio: 'inherit',
-  env: { ...childEnv, ...env, EXPO_NO_DOTENV: '1', OURVIYO_WEB: '1' },
+  // One bundle: a route chunk fetched on demand is gone after the next deployment (or unreachable offline), which leaves an
+  // app that is already open on a blank screen.
+  env: { ...childEnv, ...env, EXPO_NO_DOTENV: '1', OURVIYO_WEB: '1', EXPO_NO_BUNDLE_SPLITTING: '1' },
 });
 if (result.status !== 0) fail('expo export failed');
+const bundles = readdirSync(join(out, '_expo', 'static', 'js', 'web')).filter((name) => name.endsWith('.js'));
+if (bundles.length !== 1 || !bundles[0].startsWith('entry-')) fail(`expected one app bundle, found ${bundles.length}: route chunks must not be loaded on demand`);
 
 const copy = (from, to) => {
   mkdirSync(dirname(join(out, to)), { recursive: true });
