@@ -79,5 +79,5 @@ Replaces the plan in section 6 if it passes. Free, no domain: Google sends the m
 | Message header | From `ourviyo@gmail.com`; SPF, DKIM and DMARC pass |
 
 
-## 8. Runbook: "We couldn't send your sign-in code" (Auth answers 500, SMTP 535)
+## 8. Runbook (resolved on development 16 December: new key saved, real CAPTCHA and code sign-in confirmed on a phone): "We couldn't send your sign-in code" (Auth answers 500, SMTP 535)
 Found 16 December on development: every code request, after CAPTCHA had passed, failed with `535 5.7.8 Authentication failed` in the Auth log (first seen 15 December 16:38 UTC, before the CAPTCHA work), so the stored SMTP login or key is no longer accepted. Check with `supabase logs --remote --service auth --since 3h` and look for `unexpected_failure` on `/otp`. Fix (owner, dashboard, nothing typed in chat): Brevo, SMTP & API, **Generate a new SMTP key**; Supabase `ourviyo-dev`, Authentication, Emails, SMTP Settings: keep host `smtp-relay.brevo.com`, port 587, the Brevo login as user, paste the new key as the password, save; request a code. The app now says this is a problem on our side instead of "you're offline" (every 5xx answer was previously shown as offline: supabase-js wraps all 5xx in `AuthRetryableFetchError`).

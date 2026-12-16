@@ -1,7 +1,11 @@
 -- Rollback of migration 34 (owner-run, in the SQL editor or with supabase db query). It restores invite-only sign-up from the
 -- archived list. Existing accounts are untouched. Also disable CAPTCHA only if you want to (it is independent of this).
 -- The before-user-created hook stays enabled in the Auth configuration; it reads the restored list.
--- After rolling back, revert the guard-test edits of migration 34 as well (010 #8, 020, 030, 120 #80, 180 #19 and #25) and delete test 350 and delete test 350.
+-- It undoes migrations 34 and 35 (36 is only a column default and may stay). It does not edit the migration history, so straight
+-- after it run:  supabase migration repair --status reverted 20261217090000 20261218090000 20261219090000 --remote="$REF"
+-- or the CLI will believe they are still applied and `db push` will not put them back.
+-- Rehearsed on development 16 December 2026 (down, assertions, up 34 to 36, assertions, aborted).
+-- After rolling back, revert the guard-test edits of migration 34 as well (010 #8, 020, 030, 120 #80, 180 #19 and #25) and delete test 350.
 begin;
 set local role postgres;
 drop trigger if exists auth_users_enforce_cap_on_confirm on auth.users;   -- migration 35

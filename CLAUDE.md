@@ -7,7 +7,7 @@ Ourviyo is a private social memories app for close friends. Users create private
 Status: Phase 0 (foundations). See `docs/ROADMAP.md`. Product decisions are in the `docs/PRD.md` Decisions Register: only **[Approved]** items are decided. **[Default]** and **[Unresolved]** items (D13, D14, D16 and the listed unresolved items) must not be implemented or assumed without owner approval.
 
 ## Stack
-React Native + Expo SDK 58 + TypeScript (strict), Expo Router, Supabase (Auth, Postgres, Storage, Edge Functions), Expo Notifications, Reanimated. Target: Android + iOS, low-cost MVP for a beta of at most 12 users (circle cap 20, 5 circles per user). Web is out of scope. npm project (`package-lock.json`): use `npx`.
+React Native + Expo SDK 58 + TypeScript (strict), Expo Router, Supabase (Auth, Postgres, Storage, Edge Functions), Expo Notifications, Reanimated. Target: Android + iOS, low-cost MVP with an initial production limit of 25 confirmed accounts, configurable by the owner (circle cap 20, 5 circles per user). Web is out of scope. npm project (`package-lock.json`): use `npx`.
 
 Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touching any Expo/RN API, and install packages only with `npx expo install`.
 
@@ -18,7 +18,7 @@ Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touchin
 - Strict TypeScript: no `any`, no unchecked casts; validate external data (API, deep links, push payloads) at the boundary.
 - Routes in `src/app/` stay thin; feature code goes in `src/features/<name>/` (components, hooks, `api.ts`, types). Only `api.ts` files talk to Supabase.
 - Use the `@/` alias. Reuse `src/constants/theme.ts` tokens; no hardcoded colors/spacing.
-- Keep it simple: no abstractions for hypothetical needs (beta of at most 12 users).
+- Keep it simple: no abstractions for hypothetical needs (initially at most 25 users).
 - Stories are rendered **on-device** from a server-produced manifest. No server-side video processing.
 
 ## Security requirements
