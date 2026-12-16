@@ -9,13 +9,13 @@ Type passwords, keys and secrets only at hidden prompts or into the vendor's web
 PROD="$(cat ~/OurviyoBackups/.prod-ref)"
 ```
 
+**Launched 16 December 2026.** Build 9 is published, the website serves it and public registration is open (25 confirmed accounts, notifications off). Remaining: steps 8, 9 and 10.
+
 **The Android production APK is ready: Ourviyo 1.2.0, build 9.** Built 16 December from `release/1.2.0` at `e292db6`. File: `~/OurviyoBackups/releases/ourviyo-1.2.0-9.apk`, 156,523,148 bytes, sha256 `0c0077731c710fd1e2849fafe268a8c6eddd3539c3b95ac8892fb82496feeb2c`.
 
 Verified on that file: production backend and no development backend, real Turnstile key, no secrets, not debuggable, signed with the same key as the app already published (installs as an update), no password button on the login screen, and on-device photo screening runs and accepts an ordinary photo. Development device tests on build 8 all passed on 16 December and are not repeated.
 
 **Never distribute 1.2.0 (7) or 1.1.0 (4):** photo uploads are broken in both.
-
-The download page for build 9 is staged on the local branch `release/1.2.0`. **Pushing that branch's `website/` to `main` is what publishes it.**
 
 ## Launch, in order
 Three approvals: **A** production deployment, **B** publication, **C** opening registration. **You** = your terminal or phone. **Claude** = Claude does it once you have given that approval.
@@ -31,29 +31,29 @@ Three approvals: **A** production deployment, **B** publication, **C** opening r
   ```
   Continue only if the backup printed `SAVED` and status shows registrations paused. **Pause before step 2:** migration 34 opens registration on a project that is not paused.
 - [x] **2. Claude: migrations.** Done 16 December, verified with `prod-verify.py`. Dry run, which must list exactly migrations 34, 35 and 36; apply them; run `prod-verify.py`; confirm registrations are still paused and notifications still off.
-- [ ] **3. You: set the limit to 25 confirmed accounts.** Registrations stay paused.
+- [x] **3. You: set the limit to 25 confirmed accounts.** Registrations stay paused.
   ```sh
   python3 -I scripts/ops/admin.py "$PROD" limits max_accounts 25
   python3 -I scripts/ops/admin.py "$PROD" status           # confirmed of 25, registrations paused
   ```
-- [ ] **4. You: switch CAPTCHA on.** The secret is the one of the existing `Ourviyo` widget in [Cloudflare Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile). From now until step 6 the old 1.0.0 app cannot request a code; people already signed in are unaffected.
+- [x] **4. You: switch CAPTCHA on.** The secret is the one of the existing `Ourviyo` widget in [Cloudflare Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile). From now until step 6 the old 1.0.0 app cannot request a code; people already signed in are unaffected.
   ```sh
   read -rs SUPABASE_AUTH_CAPTCHA_SECRET; export SUPABASE_AUTH_CAPTCHA_SECRET   # paste the secret, Enter
   python3 -I scripts/setup/prod-config.py "$PROD"          # only auth.captcha may say update/local_only; SMTP lines marked remote_only are expected
   python3 -I scripts/setup/prod-config.py "$PROD" --push
   unset SUPABASE_AUTH_CAPTCHA_SECRET
   ```
-- [ ] **5. You: verify on your phone, before anything is published.** Uninstall the development app, install build 9, then:
+- [x] **5. You: verify on your phone, before anything is published.** Uninstall the development app, install build 9, then:
   1. sign in with the email you already use on production. The "Quick check" appears (**CAPTCHA**) and the code arrives (**OTP**, which also proves the existing `ourviyo-prod` SMTP key);
   2. add one photo (**photo upload**). Keep it for step 9.
 
   If either fails, stop and tell Claude; nothing is public yet. Do not create a new Brevo key unless the production Auth log shows `535 Authentication failed`.
 
 ### B. Publication
-- [ ] **6. Claude:** create the GitHub release `android-v1.2.0-9` with the verified file; set `releaseDate` to the day of publication; merge `release/1.2.0` into `main` and push, which publishes the website, privacy policy and terms; then download the APK through the live website button and confirm its sha256, version, build and signature match the above.
+- [x] **6. Claude:** create the GitHub release `android-v1.2.0-9` with the verified file; set `releaseDate` to the day of publication; merge `release/1.2.0` into `main` and push, which publishes the website, privacy policy and terms; then download the APK through the live website button and confirm its sha256, version, build and signature match the above.
 
 ### C. Open registration
-- [ ] **7. You: open.**
+- [x] **7. You: open.**
   ```sh
   python3 -I scripts/ops/admin.py "$PROD" resume registrations
   python3 -I scripts/ops/admin.py "$PROD" status
