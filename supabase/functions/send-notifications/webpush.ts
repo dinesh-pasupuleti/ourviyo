@@ -12,17 +12,15 @@ export type WebOutcome =
   | 'ok'                // the push service accepted it
   | 'gone'              // 404 or 410, or stored keys that can never be used: the subscription is removed
   | 'not_accepted'      // provably not accepted and a retry is safe (HTTP 429, or the request was never made)
-  | 'credentials'       // 401 or 403: nothing was accepted; the owner may have to act
+  | 'credentials'       // 401 or 403: refused for THIS subscription (it may belong to another VAPID key), never retried; an alarm only across accounts
   | 'rejected'          // a definitive refusal: never retried
   | 'ambiguous';        // timeout, connection loss, 5xx, redirect, anything else: NEVER retried
 
 const MAX_ENDPOINT_LENGTH = 2048;
-const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
-// the same allow-list as the database check (private.is_web_push_endpoint)
-const ENDPOINT = new RegExp(
-  `^https://(?:(?:${HOST_LABEL}\\.)+push\\.apple\\.com|fcm\\.googleapis\\.com|(?:${HOST_LABEL}\\.)+push\\.services\\.mozilla\\.com|(?:${HOST_LABEL}\\.)+notify\\.windows\\.com)/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]+$`,
-);
-const HOSTS = /(?:\.push\.apple\.com|^fcm\.googleapis\.com|\.push\.services\.mozilla\.com|\.notify\.windows\.com)$/;
+// the same allow-list as the database check (private.is_web_push_endpoint): three exact hosts, and one regional label for Windows
+const HOST = '(?:web\\.push\\.apple\\.com|fcm\\.googleapis\\.com|updates\\.push\\.services\\.mozilla\\.com|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.notify\\.windows\\.com)';
+const ENDPOINT = new RegExp(`^https://${HOST}/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]+$`);
+const HOSTS = new RegExp(`^${HOST}$`);
 
 /** The push service origin of a permitted endpoint, or null. Checked immediately before every fetch (SSRF), whatever the database holds. */
 export function pushOrigin(endpoint: string): string | null {

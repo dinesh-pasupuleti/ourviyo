@@ -27,6 +27,9 @@ if [ "$answer" != "yes" ]; then echo "Nothing was changed."; exit 1; fi
 
 env_file=$(mktemp)
 trap 'rm -f "$env_file"' EXIT
+trap 'exit 129' HUP   # a signal exits, and the EXIT trap removes the file
+trap 'exit 130' INT
+trap 'exit 143' TERM
 public_key=$(node -e '
 const { webcrypto, createECDH } = require("node:crypto");
 const e = createECDH("prime256v1");

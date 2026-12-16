@@ -16,6 +16,7 @@ export type Recheck = {
   platforms: string[];
   ttl_seconds: number;
   web: WebTarget[];                    // Web Push subscriptions (docs/PWA.md); always empty from `notify_recheck`
+  user_id: string | null;              // only read from `notify_recheck_targets`, to count how many accounts a refusal affects; never logged
 };
 
 export type ExpoMessage = {
@@ -80,6 +81,8 @@ function parseRecheckRow(r: unknown, withWeb: boolean): Recheck | null {
   const { claim_id, kind, story_id, tag, tokens, platforms, ttl_seconds } = r;
   const web = withWeb ? parseWebTargets(r.web) : [];
   if (web === null) return null;
+  const user_id = withWeb && typeof r.user_id === 'string' && UUID.test(r.user_id) ? r.user_id : null;
+  if (withWeb && user_id === null) return null;
   if (typeof claim_id !== 'string' || !UUID.test(claim_id)) return null;
   if (kind !== 'capture' && kind !== 'highlight') return null;
   if (story_id !== null && (typeof story_id !== 'string' || !UUID.test(story_id))) return null;
@@ -88,7 +91,7 @@ function parseRecheckRow(r: unknown, withWeb: boolean): Recheck | null {
   if (!tokens.every((t) => typeof t === 'string' && TOKEN.test(t))) return null;
   if (!platforms.every((p) => p === 'ios' || p === 'android')) return null;
   if (typeof ttl_seconds !== 'number' || !Number.isInteger(ttl_seconds) || ttl_seconds < 60 || ttl_seconds > 86_400) return null;
-  return { claim_id, kind, story_id: story_id ?? null, tag, tokens: tokens as string[], platforms: platforms as string[], ttl_seconds, web };
+  return { claim_id, kind, story_id: story_id ?? null, tag, tokens: tokens as string[], platforms: platforms as string[], ttl_seconds, web, user_id };
 }
 
 /**
@@ -195,9 +198,9 @@ export function addWebOutcome(t: ClaimTotals, subscriptionId: string, o: WebOutc
   switch (o) {
     case 'ok': t.web.push({ sub: subscriptionId, status: 'ok' }); break;
     case 'gone': t.web.push({ sub: subscriptionId, status: 'gone' }); break;      // the database removes that subscription
+    case 'credentials':                                                          // a user can register an endpoint that answers 401/403 for ever: never retried
     case 'rejected': t.web.push({ sub: subscriptionId, status: 'error' }); t.rejected += 1; break;
-    case 'not_accepted':
-    case 'credentials': t.notAccepted += 1; break;                               // whether a credential alarm is due is decided per run, not per subscription
+    case 'not_accepted': t.notAccepted += 1; break;
     case 'ambiguous': t.ambiguous += 1; break;
   }
 }

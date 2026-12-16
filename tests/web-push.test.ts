@@ -149,6 +149,8 @@ test('only the four push services are ever contacted', () => {
     ['https://db5p.notify.windows.com/w/?token=AbC%2b1', 'https://db5p.notify.windows.com'],
   ]) assert.equal(pushOrigin(url), origin);
   for (const url of [
+    'https://api.push.apple.com/3/device/x', 'https://api.sandbox.push.apple.com/a', 'https://other.web.push.apple.com/a', 'https://push.services.mozilla.com/a',
+    'https://autopush.push.services.mozilla.com/a', 'https://x.updates.push.services.mozilla.com/a', 'https://notify.windows.com/a', 'https://a.b.notify.windows.com/a',
     'http://web.push.apple.com/a', 'https://push.apple.com/a', 'https://evilpush.apple.com/a', 'https://web.push.apple.com.evil.example/a', 'https://fcm.googleapis.com.evil.example/a',
     'https://evil.fcm.googleapis.com/a', 'https://user@web.push.apple.com/a', 'https://user:pw@fcm.googleapis.com/a', 'https://fcm.googleapis.com:8443/a', 'https://fcm.googleapis.com:443/a',
     'https://127.0.0.1/a', 'https://[::1]/a', 'https://localhost/a', 'https://169.254.169.254/latest', 'https://evil.example/?u=https://fcm.googleapis.com/a',
@@ -217,11 +219,15 @@ const C = '11111111-1111-4111-8111-111111111111';
 const SUB = '33333333-3333-4333-8333-333333333333';
 const TOK = 'ExponentPushToken[abcdefghij0001]';
 const target: WebTarget = { id: SUB, endpoint: ENDPOINT, p256dh: 'k', auth: 'a' };
-const row = (over: Record<string, unknown> = {}) => ({ claim_id: C, kind: 'highlight', story_id: S, tag: TAG, tokens: [], platforms: [], web: [target], ttl_seconds: 3600, ...over });
+const U1 = '44444444-4444-4444-8444-444444444444';
+const U2 = '55555555-5555-4555-8555-555555555555';
+const row = (over: Record<string, unknown> = {}) => ({ claim_id: C, user_id: U1, kind: 'highlight', story_id: S, tag: TAG, tokens: [], platforms: [], web: [target], ttl_seconds: 3600, ...over });
 
 test('recheck rows with web targets are validated; a row from the original recheck still needs an Expo token', () => {
   assert.deepEqual(parseRecheckRows([row()], true)?.rows[0].web, [target]);
   assert.deepEqual(parseRecheckRows([row({ tokens: [TOK], platforms: ['ios'], web: [] })], true)?.rows[0].web, []);
+  assert.equal(parseRecheckRows([row()], true)?.rows[0].user_id, U1);
+  assert.deepEqual(parseRecheckRows([row({ user_id: undefined })], true)?.badClaimIds, [C]);
   assert.deepEqual(parseRecheckRows([row()])?.badClaimIds, [C], 'without withWeb a web list is ignored, so no token means a bad row');
   assert.deepEqual(parseRecheckRows([row({ tokens: [TOK], platforms: ['ios'] })])?.rows[0].web, []);
   for (const web of [undefined, null, 'x', [], [{}], [{ ...target, id: 'nope' }], [{ ...target, auth: 1 }], new Array<WebTarget>(6).fill(target)]) {
@@ -242,7 +248,8 @@ test('one claim, several transports: the at-most-once decision', () => {
   assert.deepEqual(run(['rejected']), complete([{ sub: SUB, status: 'error' }]));
   assert.deepEqual(run(['ambiguous']), complete([], true));
   assert.deepEqual(run(['not_accepted']), { action: 'release' });
-  assert.deepEqual(run(['credentials']), { action: 'release' });
+  assert.deepEqual(run(['credentials']), complete([{ sub: SUB, status: 'error' }]), '401/403 belongs to that subscription: never retried');
+  assert.deepEqual(run(['credentials', 'ok']), complete([{ sub: SUB, status: 'error' }, { sub: SUB, status: 'ok' }]));
   assert.deepEqual(run(['not_accepted', 'ok']), complete([{ sub: SUB, status: 'ok' }]), 'one device got it: never retried');
   assert.deepEqual(run(['not_accepted', 'ambiguous']), complete([], true), 'ambiguous beats not accepted');
   assert.deepEqual(run(['not_accepted', 'gone']), { action: 'release' }, 'a dead subscription does not cancel the retry of a live one');
@@ -315,7 +322,7 @@ async function webEnv() {
   const s = await vapidSecrets();
   return { WEB_PUSH_VAPID_PUBLIC_KEY: s.publicKey, WEB_PUSH_VAPID_PRIVATE_KEY: s.privateKey, WEB_PUSH_SUBJECT: 'mailto:push@example.invalid' };
 }
-const expoRow = { claim_id: C, kind: 'highlight', story_id: S, tag: TAG, tokens: [TOK], platforms: ['ios'], ttl_seconds: 3600 };
+const expoRow = { claim_id: C, user_id: U1, kind: 'highlight', story_id: S, tag: TAG, tokens: [TOK], platforms: ['ios'], ttl_seconds: 3600 };
 
 test('dispatcher without VAPID secrets: the original calls, the original request, the original log line', async () => {
   const r = await dispatch({ env: { EXPO_ACCESS_TOKEN: 'synthetic' }, rows: [expoRow] });
@@ -368,7 +375,7 @@ test('dispatcher with both: one claim goes to the phone and to the browser', asy
   assert.deepEqual(r.requests.map((q) => q.url), ['https://exp.host/--/api/v2/push/send', ENDPOINT]);
 });
 
-test('dispatcher outcomes: 410 is reported for removal, 429 releases, 503 is never retried, 403 raises the credential alarm', async () => {
+test('dispatcher outcomes: 410 is reported for removal, 429 releases, 503 and 401/403 are never retried', async () => {
   const ua = await browser();
   const rows = [{ ...expoRow, tokens: [], platforms: [], web: [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }] }];
   const env = await webEnv();
@@ -378,8 +385,25 @@ test('dispatcher outcomes: 410 is reported for removal, 429 releases, 503 is nev
   assert.deepEqual(busy.rpc.at(-1), { name: 'notify_release', args: { p_claim: C } });
   const down = await dispatch({ env, rows, push: () => 503 });
   assert.deepEqual(down.rpc.at(-1), { name: 'notify_complete', args: { p_claim: C, p_results: [], p_unconfirmed: true } });
-  const refused = await dispatch({ env, rows, push: () => 403 });
-  assert.deepEqual(refused.rpc.map((c) => c.name), ['notify_claim_transports', 'notify_recheck_targets', 'notify_release', 'notify_note_credential_error']);
+  for (const status of [401, 403]) {
+    const refused = await dispatch({ env, rows, push: () => status });
+    assert.deepEqual(refused.rpc.map((c) => c.name), ['notify_claim_transports', 'notify_recheck_targets', 'notify_complete'], 'one account: no release and no alarm');
+    assert.deepEqual(refused.rpc.at(-1), { name: 'notify_complete', args: { p_claim: C, p_results: [{ sub: SUB, status: 'error' }], p_unconfirmed: false } });
+  }
+});
+
+test('the credential alarm for Web Push needs refusals from two accounts and no web success', async () => {
+  const ua = await browser();
+  const env = await webEnv();
+  const C2 = '66666666-6666-4666-8666-666666666666';
+  const at = (claim: string, user: string, path: string) => ({
+    ...expoRow, claim_id: claim, user_id: user, tokens: [], platforms: [], web: [{ id: SUB, endpoint: `${ENDPOINT}-${path}`, p256dh: ua.p256dh, auth: ua.auth }],
+  });
+  const alarmed = async (rows: unknown[], push: (url: string) => number) => (await dispatch({ env, rows, push })).rpc.some((c) => c.name === 'notify_note_credential_error');
+  assert.equal(await alarmed([at(C, U1, 'a'), at(C2, U1, 'b')], () => 403), false, 'two claims of ONE account');
+  assert.equal(await alarmed([{ ...at(C, U1, 'a'), web: [...at(C, U1, 'a').web, ...at(C, U1, 'b').web] }], () => 403), false, 'two subscriptions of ONE account');
+  assert.equal(await alarmed([at(C, U1, 'a'), at(C2, U2, 'b')], () => 403), true, 'two accounts, nothing got through');
+  assert.equal(await alarmed([at(C, U1, 'a'), at(C2, U2, 'b'), at('77777777-7777-4777-8777-777777777777', U2, 'ok')], (url) => (url.endsWith('-ok') ? 201 : 403)), false, 'a web success: the key works');
 });
 
 test('dispatcher logs carry counts and classes only: no endpoint, key, id, tag or token', async () => {

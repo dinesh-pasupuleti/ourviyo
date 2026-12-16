@@ -6,7 +6,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 do $lock$ begin perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick')); end $lock$;
 
-select plan(98);
+select plan(104);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00', reminder_lead_minutes = 30, notifications_enabled = true, daily_notification_cap = 10, maintenance_mode = false;
 
@@ -66,11 +66,12 @@ select is(pg_temp.zw_reg(1, pg_temp.zw_ep(1)), 'null', '9 a member registers a s
 select is((select user_id::text || '/' || session_id::text || '/' || p256dh || '/' || auth from public.web_push_subscriptions where endpoint = pg_temp.zw_ep(1)), pg_temp.zw_u(1) || '/' || pg_temp.zw_s(1) || '/' || pg_temp.zw_key() || '/' || pg_temp.zw_auth(), '10 stored for the caller, bound to the session in the token');
 select is(pg_temp.zw_role('anon', $$select public.register_web_push_subscription('https://web.push.apple.com/a', 'x', 'y')::text$$), 'ERR 42501 permission denied for function register_web_push_subscription', '11 anon cannot register');
 select is(pg_temp.zw_role('anon', $$select public.unregister_web_push_subscription('https://web.push.apple.com/a')::text$$), 'ERR 42501 permission denied for function unregister_web_push_subscription', '12 anon cannot unregister');
-select is((select array_agg(e order by e) from unnest(array['https://web.push.apple.com/QAbc_1-2', 'https://api.push.apple.com/3/x', 'https://fcm.googleapis.com/fcm/send/abc:DEF_1-2', 'https://fcm.googleapis.com/wp/abc',
+select is((select array_agg(e order by e) from unnest(array['https://web.push.apple.com/QAbc_1-2', 'https://fcm.googleapis.com/fcm/send/abc:DEF_1-2', 'https://fcm.googleapis.com/wp/abc',
                   'https://updates.push.services.mozilla.com/wpush/v2/gAAA=', 'https://db5p.notify.windows.com/w/?token=AbC%2b1']) e where private.is_web_push_endpoint(e)),
-          (select array_agg(e order by e) from unnest(array['https://web.push.apple.com/QAbc_1-2', 'https://api.push.apple.com/3/x', 'https://fcm.googleapis.com/fcm/send/abc:DEF_1-2', 'https://fcm.googleapis.com/wp/abc',
+          (select array_agg(e order by e) from unnest(array['https://web.push.apple.com/QAbc_1-2', 'https://fcm.googleapis.com/fcm/send/abc:DEF_1-2', 'https://fcm.googleapis.com/wp/abc',
                   'https://updates.push.services.mozilla.com/wpush/v2/gAAA=', 'https://db5p.notify.windows.com/w/?token=AbC%2b1']) e), '13 Apple, FCM, Mozilla and Windows endpoints are accepted');
 select is((select coalesce(string_agg(e, ' '), 'none') from unnest(array[
+    'https://api.push.apple.com/3/device/x', 'https://api.sandbox.push.apple.com/a', 'https://other.web.push.apple.com/a', 'https://autopush.push.services.mozilla.com/a', 'https://x.updates.push.services.mozilla.com/a', 'https://a.b.notify.windows.com/a',
     'http://web.push.apple.com/a', 'https://push.apple.com/a', 'https://evilpush.apple.com/a', 'https://web.push.apple.com.evil.example/a', 'https://fcm.googleapis.com.evil.example/a', 'https://evil.fcm.googleapis.com/a',
     'https://user@web.push.apple.com/a', 'https://user:pw@fcm.googleapis.com/a', 'https://fcm.googleapis.com:8443/a', 'https://fcm.googleapis.com:443/a', 'https://127.0.0.1/a', 'https://localhost/a', 'https://169.254.169.254/latest',
     'https://evil.example/?u=https://fcm.googleapis.com/a', 'https://evil.example\@fcm.googleapis.com/a', 'https://evil.example#.push.apple.com/a', 'https://fcm.googleapis.com/a b', 'https://fcm.googleapis.com/a#frag',
@@ -324,16 +325,50 @@ update public.app_config set web_push_enabled = true;
 select is(pg_temp.zw_claims(timestamptz '2026-06-15 10:02:00+00'), '6:capture', '92 switch on: it is');
 select is((select jsonb_array_length(web) from private.notify_recheck_core(timestamptz '2026-06-15 10:02:05+00', array[pg_temp.zw_claim_of(6)])), 1, '93 and the recheck hands out the subscription');
 
+-- ===== a run only picks rows it can send: Expo-only reminders do not use up the limit of a web-only run =======================================
+select pg_temp.zw_circle(3, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[7]);
+select pg_temp.zw_circle(4, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[8]);
+insert into public.push_tokens (token, user_id, platform, session_id, updated_at) values (pg_temp.zw_tok(7), pg_temp.zw_u(7), 'ios', pg_temp.zw_s(7), timestamptz '2026-06-14 00:00+00');
+insert into public.web_push_subscriptions (user_id, endpoint, p256dh, auth, session_id, updated_at) values (pg_temp.zw_u(8), pg_temp.zw_ep(8), pg_temp.zw_key(), pg_temp.zw_auth(), pg_temp.zw_s(8), timestamptz '2026-06-14 00:00+00');
+-- the Expo-only member's reminder sorts first
+update public.capture_reminders set send_at = timestamptz '2026-06-15 09:50:00+00' where story_id = pg_temp.zw_story(3) and user_id = pg_temp.zw_u(7) and k = 1;
+update public.capture_reminders set send_at = timestamptz '2026-06-15 09:55:00+00' where story_id = pg_temp.zw_story(4) and user_id = pg_temp.zw_u(8) and k = 1;
+select private.use_push_transports(array['web']);
+select is((select coalesce(string_agg(user_id::text, ','), 'none') from private.claim_section_reminders(timestamptz '2026-06-15 10:03:00+00', 1)), pg_temp.zw_u(8)::text, '94 a web-only run with room for one row takes the web member, not the earlier Expo-only one');
+select is((select status from public.capture_reminders where story_id = pg_temp.zw_story(3) and user_id = pg_temp.zw_u(7) and k = 1), 'pending', '95 and never touches the Expo-only reminder');
+select private.use_push_transports(null);
+
+-- ===== a dispatcher without VAPID secrets, while browsers are waiting, raises the alarm ======================================================
+create function pg_temp.zw_alarm() returns text language plpgsql as $f$
+declare v_nonce text;
+begin
+  update public.notification_state set credential_error_at = null where singleton;
+  delete from public.notify_nonces where true;   -- a nonce the live scheduler left behind would block this one (rolled back)
+  v_nonce := private.notify_issue_nonce(pg_catalog.clock_timestamp());
+  perform private.api_notify_claim(v_nonce);
+  return (select case when credential_error_at is null then 'quiet' else 'alarm' end from public.notification_state);
+end $f$;
+delete from public.web_push_subscriptions where user_id::text not like '00000000-0000-4000-8000-00000380%';   -- only this file's rows decide (rolled back)
+update public.web_push_subscriptions set updated_at = clock_timestamp() - interval '15 days' where user_id::text like '00000000-0000-4000-8000-00000380%';   -- relative to the real clock, which api_notify_claim uses
+select is(pg_temp.zw_alarm(), 'quiet', '96 switch on, but no subscription is live now: no alarm');
+update public.web_push_subscriptions set updated_at = clock_timestamp() where endpoint = pg_temp.zw_ep(8);
+select is(pg_temp.zw_alarm(), 'alarm', '97 switch on and a live, opted-in subscription: the Expo-pinned claim raises the alarm');
+update public.app_config set web_push_enabled = false;
+select is(pg_temp.zw_alarm(), 'quiet', '98 switch off: no alarm');
+update public.app_config set web_push_enabled = true;
+update public.notification_prefs set push_opt_in_at = null where user_id = pg_temp.zw_u(8);
+select is(pg_temp.zw_alarm(), 'quiet', '99 a subscription without the in-app opt-in: no alarm');
+
 -- ===== the original entry points stay Expo-only; monitoring; the maintenance gate ==============================================================
 select private.use_push_transports(array['web']);
-select is((select count(*) from private.api_notify_recheck(array[]::uuid[])) || '/' || coalesce(nullif(current_setting('ourviyo.push_transports', true), ''), 'default'), '0/default', '94 notify_recheck pins Expo for its own run and leaves no setting behind');
-select ok(pg_get_functiondef('private.api_notify_claim(text)'::regprocedure) like '%use_push_transports(array[''expo''])%', '95 notify_claim is pinned to Expo (a dispatcher that does not know Web Push never claims web-only work)');
-select ok((select s ->> 'web_push_enabled' = 'true' and (s ->> 'web_subscriptions')::int >= 1 and s ? 'tokens' from private.notify_status_core(clock_timestamp()) s), '96 status reports the switch and a count of subscriptions, nothing else about them');
+select is((select count(*) from private.api_notify_recheck(array[]::uuid[])) || '/' || coalesce(nullif(current_setting('ourviyo.push_transports', true), ''), 'default'), '0/default', '100 notify_recheck pins Expo for its own run and leaves no setting behind');
+select ok(pg_get_functiondef('private.api_notify_claim(text)'::regprocedure) like '%use_push_transports(array[''expo''])%', '101 notify_claim is pinned to Expo (a dispatcher that does not know Web Push never claims web-only work)');
+select ok((select s ->> 'web_push_enabled' = 'true' and (s ->> 'web_subscriptions')::int >= 1 and s ? 'tokens' from private.notify_status_core(clock_timestamp()) s), '102 status reports the switch and a count of subscriptions, nothing else about them');
 update public.app_config set maintenance_mode = true;
 select set_config('request.path', '/rpc/unregister_web_push_subscription', true);
-select is(pg_temp.zw_try('select private.refuse_in_maintenance()::text'), '', '97 signing out of web push still works in maintenance');
+select is(pg_temp.zw_try('select private.refuse_in_maintenance()::text'), '', '103 signing out of web push still works in maintenance');
 select set_config('request.path', '/rpc/register_web_push_subscription', true);
-select is(pg_temp.zw_try('select private.refuse_in_maintenance()::text'), 'ERR PT503 maintenance', '98 registering does not');
+select is(pg_temp.zw_try('select private.refuse_in_maintenance()::text'), 'ERR PT503 maintenance', '104 registering does not');
 
 select * from finish();
 rollback;

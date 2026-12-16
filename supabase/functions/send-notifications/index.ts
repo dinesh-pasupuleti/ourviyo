@@ -75,6 +75,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
 
   let sent = 0, released = 0, skipped = 0, accepted = 0, ticketErrors = 0, credentialErrors = 0;
   const web: Record<WebOutcome, number> = { ok: 0, gone: 0, not_accepted: 0, credentials: 0, rejected: 0, ambiguous: 0 };
+  const webRefusedAccounts = new Set<string>();                                      // in memory for this run only
   for (const group of chunk(claims, 50)) {
     if (Date.now() - started > TIME_BUDGET_MS) break;                                // out of time: the rest stay claimed and are released by the tick (never handed out)
     const re = transports
@@ -126,6 +127,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
           : await Promise.all(part.map((j) => sendWebPush(j.target, j.row, vapid, (u, init) => fetch(u, init), WEB_TIMEOUT_MS, Date.now())));
         part.forEach((j, i) => {
           web[outcomes[i]] += 1;
+          if (outcomes[i] === 'credentials' && j.row.user_id) webRefusedAccounts.add(j.row.user_id);
           addWebOutcome(totals.get(j.row.claim_id)!, j.target.id, outcomes[i]);
         });
       }
@@ -165,7 +167,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
       else settled = typeof s.data === 'number' ? s.data : 0;
     }
   }
-  if (web.credentials > 0 && web.ok === 0) credentialErrors += 1;                    // one refused subscription among working ones is not a credential problem
+  if (webRefusedAccounts.size >= 2 && web.ok === 0) credentialErrors += 1;           // one account can cause 401/403 by itself; several with no success point at our VAPID key
   if (credentialErrors > 0) await admin.rpc('notify_note_credential_error');         // the heartbeat goes red until the credential works again
   const webCounts = vapid ? ` web_ok=${web.ok} web_gone=${web.gone} web_not_accepted=${web.not_accepted} web_refused=${web.credentials + web.rejected} web_ambiguous=${web.ambiguous}` : '';
   console.log(`send-notifications: claims=${claims.length} sent=${sent} released=${released} skipped=${skipped} accepted=${accepted} ticket_errors=${ticketErrors} credential_errors=${credentialErrors} receipts_settled=${settled}${webCounts}`);

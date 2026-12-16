@@ -1634,6 +1634,10 @@ export type Database = {
         Args: { p_platform: string; p_token: string }
         Returns: undefined
       }
+      register_web_push_subscription: {
+        Args: { p_auth: string; p_endpoint: string; p_p256dh: string }
+        Returns: undefined
+      }
       remove_member: {
         Args: { p_circle: string; p_user: string }
         Returns: undefined
@@ -1673,6 +1677,10 @@ export type Database = {
       set_timezone: { Args: { p_time_zone: string }; Returns: string }
       unblock_member: { Args: { p_user: string }; Returns: undefined }
       unregister_push_token: { Args: { p_token: string }; Returns: undefined }
+      unregister_web_push_subscription: {
+        Args: { p_endpoint: string }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never

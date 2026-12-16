@@ -16,7 +16,7 @@ alter table public.app_config add column web_push_enabled boolean not null defau
 create function private.is_web_push_endpoint(p_endpoint text) returns boolean
 language sql immutable set search_path = ''
 as $$ select p_endpoint is not null and pg_catalog.length(p_endpoint) <= 2048
-         and p_endpoint ~ '^https://((([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+(push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com))|fcm\.googleapis\.com)/[A-Za-z0-9._~!$&''()*+,;=:@%/?-]+$' $$;
+         and p_endpoint ~ '^https://(web\.push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.notify\.windows\.com)/[A-Za-z0-9._~!$&''()*+,;=:@%/?-]+$' $$;
 
 create table public.web_push_subscriptions (
   id uuid primary key default gen_random_uuid(),                                          -- what dispatch results refer to; replaced whenever the row changes owner or keys
@@ -186,7 +186,7 @@ begin
          and exists (select 1 from public.circle_memberships m where m.circle_id = s.circle_id and m.user_id = r.user_id
                         and m.left_at is null and m.first_eligible_date <= s.local_date)
          and coalesce(np.capture_reminders_enabled, true)
-         and (exists (select 1 from public.push_tokens t where t.user_id = r.user_id)
+         and ((private.push_transport_on('expo') and exists (select 1 from public.push_tokens t where t.user_id = r.user_id))
               or (private.push_transport_on('web') and exists (select 1 from public.web_push_subscriptions ws where ws.user_id = r.user_id)))
          and np.push_opt_in_at is not null                                             -- never claim for an account that has not opted in inside the app (it stays pending, untouched, eligible if it opts in before the section ends)
          and not exists (select 1 from public.daily_posts d where d.circle_id = s.circle_id and d.user_id = r.user_id
@@ -312,6 +312,14 @@ language plpgsql security definer set search_path = ''
 as $$
 begin
   perform private.notify_consume_nonce(pg_catalog.clock_timestamp(), p_nonce);
+  -- this is the entry point of a dispatcher without VAPID secrets: with Web Push switched on and browsers waiting, the heartbeat must say so
+  if exists (select 1 from public.app_config c where c.notifications_enabled and c.web_push_enabled)
+     and exists (select 1 from public.web_push_subscriptions w
+                   join auth.sessions s on s.id = w.session_id and s.user_id = w.user_id
+                   join public.notification_prefs np on np.user_id = w.user_id and np.push_opt_in_at is not null
+                  where (s.not_after is null or s.not_after > pg_catalog.clock_timestamp()) and w.updated_at > pg_catalog.clock_timestamp() - interval '14 days') then
+    perform private.notify_note_credential_error(pg_catalog.clock_timestamp());
+  end if;
   perform private.use_push_transports(array['expo']);
   return query select * from private.notify_claim_work(pg_catalog.clock_timestamp(), 100);
   perform private.use_push_transports(null);

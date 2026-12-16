@@ -25,7 +25,7 @@ Owner request, 16 December 2026: a free iPhone distribution while Apple Develope
 ### Database (new migration, after `20261219090000`)
 - `public.register_web_push_subscription(p_endpoint text, p_p256dh text, p_auth text) returns void`, `authenticated` only. Actor is `auth.uid()`, bound to the JWT `session_id` exactly as `register_push_token` is. An endpoint moves to the caller if it belonged to another account. Rate limited, at most 5 per user.
 - `public.unregister_web_push_subscription(p_endpoint text) returns void`, `authenticated` only, own rows only, idempotent.
-- `p_endpoint`: https URL on an allow-listed push host (`*.push.apple.com`, `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`), no userinfo, no port, bounded length. `p_p256dh`: base64url, 65-byte uncompressed P-256 point. `p_auth`: base64url, 16 bytes.
+- `p_endpoint`: https URL on an allow-listed push host (`web.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, one label under `notify.windows.com`), no userinfo, no port, bounded length. `p_p256dh`: base64url, 65-byte uncompressed P-256 point. `p_auth`: base64url, 16 bytes.
 - Clients cannot read subscriptions. Opt-in, toggles, quiet hours, claims, recheck, daily budget, tags: the existing functions, unchanged in meaning. Removed on account deletion and when the session ends, like native tokens.
 
 ### Delivery
