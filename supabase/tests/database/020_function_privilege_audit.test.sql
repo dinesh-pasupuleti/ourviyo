@@ -190,6 +190,16 @@ insert into zz_allowed_execute values ('private.api_get_circle_transfer_request(
 insert into zz_allowed_execute values ('public.get_incoming_transfer_requests()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_incoming_transfer_requests()'::regprocedure, 'authenticated');
 
+-- Migration 20261220090000 (web push): two client RPCs for authenticated, two dispatcher entry points for service_role
+insert into zz_allowed_execute values ('public.register_web_push_subscription(text,text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_register_web_push_subscription(text,text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.unregister_web_push_subscription(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_unregister_web_push_subscription(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.notify_claim_transports(text,text[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_claim_transports(text,text[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_recheck_targets(uuid[],text[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_recheck_targets(uuid[],text[])'::regprocedure, 'service_role');
+
 select plan(4);
 
 select is_empty(

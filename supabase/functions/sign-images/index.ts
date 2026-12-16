@@ -8,6 +8,7 @@
 // tokens or captions: only counts and error classes.
 import { createClient } from '@supabase/supabase-js';
 import { defaultApiKey } from '../_shared/keys.ts';
+import { withCors } from './cors.ts';
 
 const MAX_BODY_BYTES = 4096;
 const MAX_IDS = 50;
@@ -85,7 +86,7 @@ function parseRows(data: unknown): { postId: string; path: string }[] | null {
   return rows;
 }
 
-Deno.serve(async (req: globalThis.Request): Promise<Response> => {
+async function handle(req: globalThis.Request): Promise<Response> {
   if (req.method !== 'POST') return reply(405, { error: 'method_not_allowed' }, { Allow: 'POST' });
 
   const auth = req.headers.get('Authorization') ?? '';
@@ -147,4 +148,6 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
   }
   console.log(`sign-images: requested=${parsed.postIds.length} authorized=${rows.length} signed=${Object.keys(urls).length}`);
   return reply(200, { urls, expires_in: TTL_SECONDS });
-});
+}
+
+Deno.serve(withCors(handle, () => Deno.env.get('WEB_ALLOWED_ORIGINS')));

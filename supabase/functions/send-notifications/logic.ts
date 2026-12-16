@@ -2,6 +2,8 @@
 // Guarantees kept here: content is neutral and from a fixed allow-list (no names, counts, captions or circle names); the data payload is
 // {v, k, s?, t} only (never a URL); a claim is released ONLY when Expo provably accepted nothing; an ambiguous outcome is never retried.
 
+import type { WebOutcome, WebTarget } from './webpush.ts';
+
 export type Kind = 'capture' | 'highlight';
 export type Platform = 'ios' | 'android';
 
@@ -13,6 +15,7 @@ export type Recheck = {
   tokens: string[];
   platforms: string[];
   ttl_seconds: number;
+  web: WebTarget[];                    // Web Push subscriptions (docs/PWA.md); always empty from `notify_recheck`
 };
 
 export type ExpoMessage = {
@@ -61,30 +64,44 @@ export function parseClaims(data: unknown): { claim_id: string }[] | null {
   return out;
 }
 
-function parseRecheckRow(r: unknown): Recheck | null {
+function parseWebTargets(data: unknown): WebTarget[] | null {
+  if (!Array.isArray(data) || data.length > 5) return null;
+  const out: WebTarget[] = [];
+  for (const w of data) {
+    if (!isRecord(w) || typeof w.id !== 'string' || !UUID.test(w.id)) return null;
+    if (typeof w.endpoint !== 'string' || typeof w.p256dh !== 'string' || typeof w.auth !== 'string') return null;
+    out.push({ id: w.id, endpoint: w.endpoint, p256dh: w.p256dh, auth: w.auth });   // the endpoint itself is checked where it is used, per subscription
+  }
+  return out;
+}
+
+function parseRecheckRow(r: unknown, withWeb: boolean): Recheck | null {
   if (!isRecord(r)) return null;
   const { claim_id, kind, story_id, tag, tokens, platforms, ttl_seconds } = r;
+  const web = withWeb ? parseWebTargets(r.web) : [];
+  if (web === null) return null;
   if (typeof claim_id !== 'string' || !UUID.test(claim_id)) return null;
   if (kind !== 'capture' && kind !== 'highlight') return null;
   if (story_id !== null && (typeof story_id !== 'string' || !UUID.test(story_id))) return null;
   if (typeof tag !== 'string' || !TAG.test(tag)) return null;
-  if (!Array.isArray(tokens) || !Array.isArray(platforms) || tokens.length !== platforms.length || tokens.length === 0 || tokens.length > 5) return null;
+  if (!Array.isArray(tokens) || !Array.isArray(platforms) || tokens.length !== platforms.length || tokens.length + web.length === 0 || tokens.length > 5) return null;
   if (!tokens.every((t) => typeof t === 'string' && TOKEN.test(t))) return null;
   if (!platforms.every((p) => p === 'ios' || p === 'android')) return null;
   if (typeof ttl_seconds !== 'number' || !Number.isInteger(ttl_seconds) || ttl_seconds < 60 || ttl_seconds > 86_400) return null;
-  return { claim_id, kind, story_id: story_id ?? null, tag, tokens: tokens as string[], platforms: platforms as string[], ttl_seconds };
+  return { claim_id, kind, story_id: story_id ?? null, tag, tokens: tokens as string[], platforms: platforms as string[], ttl_seconds, web };
 }
 
 /**
  * One bad row never discards the others: valid rows are returned, and the claim ids of malformed rows (whose tokens were handed out but never
  * used) are returned separately so the caller can release them. null when the answer is not even an array.
+ * `withWeb` is true for rows from `notify_recheck_targets`, which carry a `web` list and may have no Expo token at all.
  */
-export function parseRecheckRows(data: unknown): { rows: Recheck[]; badClaimIds: string[] } | null {
+export function parseRecheckRows(data: unknown, withWeb = false): { rows: Recheck[]; badClaimIds: string[] } | null {
   if (!Array.isArray(data)) return null;
   const rows: Recheck[] = [];
   const badClaimIds: string[] = [];
   for (const r of data) {
-    const ok = parseRecheckRow(r);
+    const ok = parseRecheckRow(r, withWeb);
     if (ok) rows.push(ok);
     else if (isRecord(r) && typeof r.claim_id === 'string' && UUID.test(r.claim_id)) badClaimIds.push(r.claim_id);
   }
@@ -147,13 +164,16 @@ export function classifySend(httpStatus: number | null, body: unknown, messageCo
   return { kind: 'ambiguous' };
 }
 
-export type ClaimTotals = { accepted: { token: string; ticketId: string }[]; errors: { token: string; error: string }[]; notAccepted: number; rejected: number; ambiguous: number; credential: boolean };
+export type ClaimTotals = {
+  accepted: { token: string; ticketId: string }[]; errors: { token: string; error: string }[]; notAccepted: number; rejected: number; ambiguous: number; credential: boolean;
+  web: { sub: string; status: 'ok' | 'gone' | 'error' }[];   // Web Push results that the database records
+};
 
 /** Ticket or receipt errors that mean OUR credentials are wrong (the owner must act). */
 export const CREDENTIAL_ERRORS: ReadonlySet<string> = new Set(['InvalidCredentials', 'MismatchSenderId']);
 
 export function newTotals(): ClaimTotals {
-  return { accepted: [], errors: [], notAccepted: 0, rejected: 0, ambiguous: 0, credential: false };
+  return { accepted: [], errors: [], notAccepted: 0, rejected: 0, ambiguous: 0, credential: false, web: [] };
 }
 
 export function addOutcome(t: ClaimTotals, tokens: readonly string[], o: SendOutcome): void {
@@ -171,15 +191,32 @@ export function addOutcome(t: ClaimTotals, tokens: readonly string[], o: SendOut
   else t.ambiguous += tokens.length;
 }
 
-export type Decision = { action: 'release' } | { action: 'complete'; results: { token: string; status: 'ok' | 'error'; ticket_id?: string; error?: string }[]; unconfirmed: boolean };
+export function addWebOutcome(t: ClaimTotals, subscriptionId: string, o: WebOutcome): void {
+  switch (o) {
+    case 'ok': t.web.push({ sub: subscriptionId, status: 'ok' }); break;
+    case 'gone': t.web.push({ sub: subscriptionId, status: 'gone' }); break;      // the database removes that subscription
+    case 'rejected': t.web.push({ sub: subscriptionId, status: 'error' }); t.rejected += 1; break;
+    case 'not_accepted':
+    case 'credentials': t.notAccepted += 1; break;                               // whether a credential alarm is due is decided per run, not per subscription
+    case 'ambiguous': t.ambiguous += 1; break;
+  }
+}
 
-// RELEASE only when nothing was accepted, nothing is ambiguous and nothing was definitively rejected for a real reason
+export type Result =
+  | { token: string; status: 'ok' | 'error'; ticket_id?: string; error?: string }
+  | { sub: string; status: 'ok' | 'gone' | 'error' };
+
+export type Decision = { action: 'release' } | { action: 'complete'; results: Result[]; unconfirmed: boolean };
+
+// RELEASE only when nothing was accepted, nothing is ambiguous and nothing was definitively rejected for a real reason. A dead web
+// subscription does not stand in the way of a retry for the account's other devices (it is removed by a later completion).
 export function decide(t: ClaimTotals): Decision {
-  const anySent = t.accepted.length > 0 || t.ambiguous > 0;
+  const anySent = t.accepted.length > 0 || t.ambiguous > 0 || t.web.some((w) => w.status === 'ok');
   if (!anySent && t.notAccepted > 0 && t.rejected === 0 && t.errors.length === 0) return { action: 'release' };
-  const results: { token: string; status: 'ok' | 'error'; ticket_id?: string; error?: string }[] = [];
+  const results: Result[] = [];
   for (const a of t.accepted) results.push({ token: a.token, status: 'ok', ticket_id: a.ticketId });
   for (const e of t.errors) results.push({ token: e.token, status: 'error', error: e.error });
+  results.push(...t.web);
   return { action: 'complete', results, unconfirmed: t.ambiguous > 0 };
 }
 

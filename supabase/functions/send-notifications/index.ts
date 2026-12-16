@@ -4,12 +4,15 @@
 // Order per run: claim (consumes the nonce) -> recheck IMMEDIATELY before sending (current tokens of that account only) -> send to the
 // Expo Push Service -> record the outcome. A claim is released ONLY when Expo provably accepted nothing; an ambiguous outcome is recorded as
 // sent and never retried (at most once). Then receipts due are fetched and settled.
+// Web Push (docs/PWA.md) is on only when the three WEB_PUSH_* secrets are set. Without them this function calls the same database functions
+// and makes the same requests as before. With them it names the transports it can actually send, so it never claims work it cannot deliver.
 import { createClient } from '@supabase/supabase-js';
 
 import {
-  addOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaims, parseReceipts, parseRecheckRows,
+  addOutcome, addWebOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaims, parseReceipts, parseRecheckRows,
   type SendOutcome,
 } from './logic.ts';
+import { loadVapid, sendWebPush, type WebOutcome } from './webpush.ts';
 import { defaultApiKey } from '../_shared/keys.ts';
 
 const NONCE = /^[0-9a-f]{64}$/;
@@ -17,6 +20,8 @@ const SEND_URL = 'https://exp.host/--/api/v2/push/send';
 const RECEIPTS_URL = 'https://exp.host/--/api/v2/push/getReceipts';
 const SEND_TIMEOUT_MS = 10_000;
 const TIME_BUDGET_MS = 40_000;
+const WEB_TIMEOUT_MS = 8_000;
+const WEB_CONCURRENCY = 10;
 
 function reply(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -42,14 +47,21 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
   const url = Deno.env.get('SUPABASE_URL');
   const serviceKey = defaultApiKey(Deno.env.get('SUPABASE_SECRET_KEYS'), 'sb_secret_');
   const accessToken = Deno.env.get('EXPO_ACCESS_TOKEN');                           // enhanced push security: REQUIRED
-  if (!url || !serviceKey || !accessToken) {                                        // fail safe: with no credential nothing is claimed or sent
+  const loaded = await loadVapid(Deno.env.get('WEB_PUSH_VAPID_PUBLIC_KEY'), Deno.env.get('WEB_PUSH_VAPID_PRIVATE_KEY'), Deno.env.get('WEB_PUSH_SUBJECT'));
+  if (loaded === 'invalid') console.error('send-notifications: error_class=web_config_invalid');
+  const vapid = loaded === 'invalid' ? null : loaded;
+  if (!url || !serviceKey || (!accessToken && !vapid)) {                            // fail safe: with no credential nothing is claimed or sent
     console.error(`send-notifications: error_class=config_missing credential=${accessToken ? 'present' : 'missing'}`);
     return reply(500, { error: 'server_error' });
   }
+  if (!accessToken) console.error('send-notifications: error_class=config_missing credential=missing transports=web');
+  const transports = vapid ? (accessToken ? ['expo', 'web'] : ['web']) : null;      // null: Expo only, through the original database functions
   const started = Date.now();
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
 
-  const claimed = await admin.rpc('notify_claim', { p_nonce: nonce });
+  const claimed = transports
+    ? await admin.rpc('notify_claim_transports', { p_nonce: nonce, p_transports: transports })
+    : await admin.rpc('notify_claim', { p_nonce: nonce });
   if (claimed.error) {
     if (claimed.error.code === '28000' || (claimed.error.message ?? '').includes('invalid_nonce')) return reply(401, { error: 'unauthorized' });
     console.error(`send-notifications: error_class=claim_failed code=${claimed.error.code ?? 'none'}`);
@@ -62,11 +74,14 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
   }
 
   let sent = 0, released = 0, skipped = 0, accepted = 0, ticketErrors = 0, credentialErrors = 0;
+  const web: Record<WebOutcome, number> = { ok: 0, gone: 0, not_accepted: 0, credentials: 0, rejected: 0, ambiguous: 0 };
   for (const group of chunk(claims, 50)) {
     if (Date.now() - started > TIME_BUDGET_MS) break;                                // out of time: the rest stay claimed and are released by the tick (never handed out)
-    const re = await admin.rpc('notify_recheck', { p_claims: group.map((c) => c.claim_id) });
+    const re = transports
+      ? await admin.rpc('notify_recheck_targets', { p_claims: group.map((c) => c.claim_id), p_transports: transports })
+      : await admin.rpc('notify_recheck', { p_claims: group.map((c) => c.claim_id) });
     if (re.error) { console.error('send-notifications: error_class=recheck_failed'); continue; }   // claims stay; the tick closes them as lost after 10 minutes
-    const parsed = parseRecheckRows(re.data);
+    const parsed = parseRecheckRows(re.data, transports !== null);
     if (parsed === null) {                                                           // not even a list: none of these tokens was used, so release the whole group
       console.error('send-notifications: error_class=unexpected_recheck_shape');
       for (const c of group) await admin.rpc('notify_release', { p_claim: c.claim_id });
@@ -84,7 +99,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
     const totals = new Map(rows.map((r) => [r.claim_id, newTotals()]));
     for (const part of chunk(flat, MAX_PER_REQUEST)) {
       let outcome: SendOutcome;
-      if (Date.now() - started > TIME_BUDGET_MS) outcome = { kind: 'not_accepted' };   // never sent: provably nothing was accepted, so the claims are released
+      if (!accessToken || Date.now() - started > TIME_BUDGET_MS) outcome = { kind: 'not_accepted' };   // never sent: provably nothing was accepted, so the claims are released
       else {
         const res = await expoPost(SEND_URL, accessToken, part.map((p) => p.message));
         outcome = classifySend(res.status, res.body, part.length);
@@ -102,6 +117,18 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
         }
       });
       if (outcome.kind !== 'accepted') for (const it of byClaim.values()) addOutcome(totals.get(it.claimId)!, it.tokens, outcome);
+    }
+    if (vapid) {
+      const jobs = rows.flatMap((r) => r.web.map((target) => ({ row: r, target })));
+      for (const part of chunk(jobs, WEB_CONCURRENCY)) {
+        const outcomes: WebOutcome[] = Date.now() - started > TIME_BUDGET_MS
+          ? part.map(() => 'not_accepted')                                           // never sent
+          : await Promise.all(part.map((j) => sendWebPush(j.target, j.row, vapid, (u, init) => fetch(u, init), WEB_TIMEOUT_MS, Date.now())));
+        part.forEach((j, i) => {
+          web[outcomes[i]] += 1;
+          addWebOutcome(totals.get(j.row.claim_id)!, j.target.id, outcomes[i]);
+        });
+      }
     }
 
     for (const r of rows) {
@@ -124,8 +151,8 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
 
   // receipts: about 15 minutes after sending, settled in batches of up to 1000
   let settled = 0;
-  const due = await admin.rpc('notify_receipts_due', { p_limit: MAX_RECEIPTS_PER_REQUEST });
-  if (!due.error && Array.isArray(due.data) && due.data.length > 0 && Date.now() - started < TIME_BUDGET_MS) {
+  const due = accessToken ? await admin.rpc('notify_receipts_due', { p_limit: MAX_RECEIPTS_PER_REQUEST }) : null;   // Web Push has no receipts
+  if (accessToken && due && !due.error && Array.isArray(due.data) && due.data.length > 0 && Date.now() - started < TIME_BUDGET_MS) {
     const rows = due.data.filter((r: unknown): r is { id: string; ticket_id: string } => isRecord(r) && typeof r.id === 'string' && typeof r.ticket_id === 'string');
     const byTicket = new Map(rows.map((r) => [r.ticket_id, r.id]));
     const res = await expoPost(RECEIPTS_URL, accessToken, { ids: rows.map((r) => r.ticket_id) });
@@ -138,7 +165,9 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
       else settled = typeof s.data === 'number' ? s.data : 0;
     }
   }
+  if (web.credentials > 0 && web.ok === 0) credentialErrors += 1;                    // one refused subscription among working ones is not a credential problem
   if (credentialErrors > 0) await admin.rpc('notify_note_credential_error');         // the heartbeat goes red until the credential works again
-  console.log(`send-notifications: claims=${claims.length} sent=${sent} released=${released} skipped=${skipped} accepted=${accepted} ticket_errors=${ticketErrors} credential_errors=${credentialErrors} receipts_settled=${settled}`);
+  const webCounts = vapid ? ` web_ok=${web.ok} web_gone=${web.gone} web_not_accepted=${web.not_accepted} web_refused=${web.credentials + web.rejected} web_ambiguous=${web.ambiguous}` : '';
+  console.log(`send-notifications: claims=${claims.length} sent=${sent} released=${released} skipped=${skipped} accepted=${accepted} ticket_errors=${ticketErrors} credential_errors=${credentialErrors} receipts_settled=${settled}${webCounts}`);
   return reply(200, { ok: true });                                                  // counts go to the log only
 });
