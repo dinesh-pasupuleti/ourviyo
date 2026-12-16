@@ -9,7 +9,10 @@ Type passwords, keys and secrets only at hidden prompts or into the vendor's web
 PROD="$(cat ~/OurviyoBackups/.prod-ref)"
 ```
 
-**The production APK:** 1.2.0 (7), commit `2620714`, at `~/OurviyoBackups/releases/ourviyo-1.2.0-7.apk` ([EAS copy](https://expo.dev/artifacts/eas/oqS-XKSl0G3XqduTwk36en_MuavQ01RdBMYEiP5Z47Q.apk)), 156,521,036 bytes, sha256 `190efd3eda1fcbb774a2364a7b8e1ad6445cfeacb88aa744953a44711ef540a5`. Verified 16 December: production backend, real Turnstile configuration, open-registration disclosure, no privileged key, same signing certificate as the published 1.0.0 (2). **Do not rebuild it unless a test fails.** The release branch is also saved as `~/OurviyoBackups/releases/release-1.2.0-branch.bundle`.
+**There is no releasable production APK yet. Do not distribute 1.2.0 (7) or 1.1.0 (4):** in both, on-device photo screening cannot load its model on Android, so every photo upload is refused (found on a phone 16 December; fixed on `main`). Launch day starts only after:
+1. the corrected development APK passes `DEVICE_TESTING.md`;
+2. a new production APK is built from `release/1.2.0` with `main` merged in, and passes `python3 -I scripts/setup/check-release-apk.py <file>` **and** `bash scripts/setup/android-screening-check.sh <file>`;
+3. its file name, size and sha256 are recorded here and in `website/release.json` on the release branch.
 
 ## Part 1. Any time before launch day
 - [ ] **1. Device tests.** `DEVICE_TESTING.md`: three checks, about 10 minutes. No overnight wait.
@@ -33,7 +36,7 @@ Start only when you have decided to launch. Do the steps in one sitting. **You**
   Continue only if the backup printed `SAVED` and status shows registrations paused. **Pause before step 7:** migration 34 opens registration on a project that is not paused.
 - [ ] **7. Claude (approval: production migrations):** dry run, which must list exactly migrations 34, 35 and 36; apply them; run `prod-verify.py`; confirm registrations are still paused.
 - [ ] **8. You: smoke-test the production APK on your phone**, (the file above). **If your phone has the development app from the device tests, uninstall it first;** otherwise install over your current Ourviyo. Two checks: **authentication** (sign in with a code, which also verifies production SMTP. Only if the app says the code could not be sent **and** the production Auth log shows `535 Authentication failed`, create a new Brevo key and save it in [SMTP settings](https://supabase.com/dashboard/project/_/auth/smtp); any other failure is not a key problem, so tell Claude first) and **photo upload** (add one photo; keep it for step 13). CAPTCHA is still off on the server here, so a problem at this point affects nobody.
-- [ ] **9. Claude (approval: publish the APK and website):** run `check-release-apk.py` on the file, create the GitHub release, merge `release/1.2.0`, and push. (`website/release.json` for 1.2.0 (7) is already committed on that branch, so the GitHub release must exist before the merge is pushed.) This puts the Turnstile disclosure online **before** CAPTCHA is switched on.
+- [ ] **9. Claude (approval: publish the APK and website):** run `check-release-apk.py` on the file, create the GitHub release, merge `release/1.2.0`, point `website/release.json` at the verified file and push. This puts the Turnstile disclosure online **before** CAPTCHA is switched on.
 - [ ] **10. You: switch CAPTCHA on.** Older app versions cannot request a code after this; step 9 is where they update from.
   ```sh
   read -rs SUPABASE_AUTH_CAPTCHA_SECRET; export SUPABASE_AUTH_CAPTCHA_SECRET   # paste the secret, Enter

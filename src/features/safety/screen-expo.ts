@@ -1,27 +1,24 @@
 // Screens a prepared photo ON THE DEVICE before anything is uploaded. Nothing leaves the phone. A modified app could skip
 // this, so reporting, blocking and removal remain the backstop.
+import { Asset } from 'expo-asset';
 import Constants from 'expo-constants';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { decode } from 'jpeg-js';
 
 import { newTempGroup } from '../photos/temp-files.ts';
+import { createModelLoader } from './screen-model.ts';
 import { INPUT_SIZE, judge, toModelInput, type ScreenResult } from './screen-rule.ts';
 
-type Model = Awaited<ReturnType<(typeof import('react-native-fast-tflite'))['loadTensorflowModel']>>;
-let model: Promise<Model> | null = null;
-
-function loadModel(): Promise<Model> {
-  model ??= (async () => {
+const loadModel = createModelLoader({
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  localUri: async () => (await Asset.fromModule(require('../../../assets/models/nsfw-screen.tflite') as number).downloadAsync()).localUri,
+  load: async (source) => {
+    // Loaded on first use: the module creates its native objects when imported.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const tflite = require('react-native-fast-tflite') as typeof import('react-native-fast-tflite');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return tflite.loadTensorflowModel(require('../../../assets/models/nsfw-screen.tflite') as number, []);
-  })().catch((e: unknown) => {
-    model = null; // try again for the next photo
-    throw e;
-  });
-  return model;
-}
+    return tflite.loadTensorflowModel(source, []);
+  },
+});
 
 export async function screenPhoto(uri: string): Promise<ScreenResult> {
   // Expo Go has no native classifier; it is a development tool only and never ships to users.
