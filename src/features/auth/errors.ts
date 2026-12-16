@@ -16,7 +16,10 @@ export function mapAuthError(err: unknown): AuthFailure {
   const msg = str(e.message);
   const status = typeof e.status === 'number' ? e.status : undefined;
 
-  if (name === 'AuthRetryableFetchError' || /network request failed|failed to fetch|fetch failed|timed out|timeout/i.test(msg) || (err instanceof TypeError && /network/i.test(msg))) {
+  // "Offline" only when the request never got an answer. supabase-js also wraps every 5xx answer (for example a failed email send) in
+  // AuthRetryableFetchError, so the status decides, not the class name: an answer from the server is never "you're offline".
+  const answered = status !== undefined && status > 0;
+  if (!answered && (name === 'AuthRetryableFetchError' || /network request failed|failed to fetch|fetch failed|timed out|timeout/i.test(msg) || (err instanceof TypeError && /network/i.test(msg)))) {
     return { kind: 'network', message: "You're offline, or Ourviyo can't be reached. Check your connection and try again." };
   }
   if (code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit' || code === 'over_sms_send_rate_limit' || status === 429) {
@@ -55,7 +58,7 @@ export function mapAuthError(err: unknown): AuthFailure {
     return { kind: 'unavailable', message: 'This sample account is switched off.' };
   }
   if (code === 'signup_disabled' || code === 'email_provider_disabled' || (status !== undefined && status >= 500)) {
-    return { kind: 'unavailable', message: 'Sign-in is temporarily unavailable. Please try again in a little while.' };
+    return { kind: 'unavailable', message: "We couldn't send your sign-in code just now. This is a problem on our side, not your connection. Please try again in a little while." };
   }
   return { kind: 'unknown', message: 'Something went wrong. Please try again.' };
 }

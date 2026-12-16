@@ -36,6 +36,15 @@ test('auth errors map to friendly, non-revealing messages', () => {
   assert.equal(mapAuthError({ code: 'refresh_token_not_found', message: 'x' }).kind, 'session_invalid');
   assert.equal(mapAuthError({ message: 'JWT expired' }).kind, 'session_invalid');
   assert.equal(mapAuthError({ status: 500, message: 'boom' }).kind, 'unavailable');
+  // regression (16 Dec): a failed SMTP login made Auth answer 500; supabase-js wraps every 5xx in AuthRetryableFetchError, which was shown as "offline"
+  for (const status of [500, 502, 503, 504, 522]) {
+    const r = mapAuthError({ name: 'AuthRetryableFetchError', status, message: 'Error sending magic link email' });
+    assert.equal(r.kind, 'unavailable', String(status));
+    assert.doesNotMatch(r.message, /offline|connection and try/i);
+  }
+  assert.equal(mapAuthError({ name: 'AuthRetryableFetchError', status: 504, code: 'unexpected_failure', message: 'request timed out' }).kind, 'unavailable');
+  assert.equal(mapAuthError({ name: 'AuthRetryableFetchError', status: 0, message: 'Network request failed' }).kind, 'network');
+  assert.equal(mapAuthError(new TypeError('Network request failed')).kind, 'network');
   assert.equal(mapAuthError(null).kind, 'unknown');
   for (const m of [wrong, rl, mapAuthError({ code: 'signup_disabled' })]) assert.doesNotMatch(m.message, /exist|registered|already|not found|no account/i, 'never reveals whether an account exists');
 });
