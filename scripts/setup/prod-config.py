@@ -32,7 +32,7 @@ def change(old, new):
 
 
 change('"site_url": "http://localhost:3000"', '"site_url": "ourviyo://"')
-change('"email_sent": 2,', '"email_sent": 30,')                                  # the custom sender's allowance for 12 testers
+change('"email_sent": 2,', '"email_sent": 30,')                                  # project-wide hourly cap, also an abuse control; capacity for 25 people: docs/RELEASE.md
 change('"totp": {\n        "enroll_enabled": true,\n        "verify_enabled": true',
        '"totp": {\n        "enroll_enabled": false,\n        "verify_enabled": false')   # the app has no MFA screen
 

@@ -3,7 +3,7 @@
 Started 14 December 2026. Where this differs from `LAUNCH_CHECKLIST.md` (private beta), this wins. Sideloading and PWA work is stopped; the `ios-sideload` and `pwa-poc` branches are kept.
 
 ## Owner decisions (14 December 2026)
-1. Publicly downloadable. ~~Registration stays invitation-only.~~ **Superseded 15 December 2026 (owner): registration is open to everyone** with an email code, no prior approval. Circles stay private and are joined only with a circle invitation. The 12-account cap (`max_accounts`) stays for now; when it is reached the app says registrations are temporarily full. The owner can pause and resume registrations. Rate limits, the 18+ declaration, storage caps and privacy protections are unchanged.
+1. Publicly downloadable. ~~Registration stays invitation-only.~~ **Superseded 15 December 2026 (owner): registration is open to everyone** with an email code, no prior approval. Circles stay private and are joined only with a circle invitation. The initial production cap is **25 confirmed accounts** (`max_accounts`; owner decision 16 December, was 12); when it is reached the app says registrations are temporarily full. The owner can pause and resume registrations. Rate limits, the 18+ declaration, storage caps and privacy protections are unchanged.
 2. App review uses an **isolated demo account** with synthetic data, standard sign-in, server-side limits, expiry and a kill switch.
 3. Support, complaints, moderation and privacy requests: **ourviyo@gmail.com**. It is also to become the sign-in email sender (`EMAIL_SETUP.md` section 6).
 4. **No EU storefronts** at first. USA and India first.
@@ -15,7 +15,7 @@ The earlier invitation-only question no longer applies: anyone may register. The
 | Control | Setting | Change with `scripts/ops/admin.py <ref> …` |
 |---|---|---|
 | Who may register | `registration_mode` = `open` (default) or `closed` | `pause registrations`, `resume registrations` |
-| Accounts | `max_accounts` = 12 (demo accounts not counted); at the cap the app shows "registrations are temporarily full" | `limits max_accounts 20` |
+| Accounts | `max_accounts` = 25 for production at launch (confirmed accounts only; demo and unconfirmed not counted); at the cap the app shows "registrations are temporarily full" | `limits max_accounts 25` |
 | All photos | `storage_total_limit_mb` = 900 (Free plan is 1 GB) | `limits storage_total_limit_mb 900` |
 | Per account | `storage_user_limit_mb` = 100 | `limits storage_user_limit_mb 100` |
 
@@ -59,8 +59,25 @@ All run as `python3 -I scripts/ops/admin.py <ref> <command>` from your computer.
 ## Moderation
 `python3 -I scripts/ops/admin.py <ref> reports` every day, then `remove <post-id>`, `ban <user-id>`, `resolve <report-id>` (removing and banning ask for confirmation). Nothing alerts you to a new report: set a daily reminder.
 
-## Capacity
-A display photo targets about 120 KB plus a thumbnail, so 900 MB holds roughly 6,000 photos: about 20 people posting 3 a day for 100 days. Watch `admin.py <ref> status`. Each account is capped at 100 MB, so nine heavy users could fill the service. The Free plan has no automatic backups.
+## Capacity at 25 accounts (reviewed 16 December 2026; estimates, not measurements of 25 people)
+Uploads stop at 900 MB of photos (warning at 75%); each account is capped at 100 MB. A photo shared to two circles is stored twice. The range below uses 61 KB per stored copy (average of the 21 photos on development: 55 KB display + 6 KB thumbnail) and 140 KB (the conservative planning figure). With permanent retention:
+
+| 25 people, each day | Copies a day | Time to 900 MB |
+|---|---|---|
+| Light: 1 photo, 1 circle | 25 | 9 to 20 months |
+| Typical: 2 photos, 1.5 circles | 75 | 3 to 6.5 months |
+| Busy: 4 photos, 2 circles | 200 | 5 to 11 weeks |
+| Heavy: 6 photos, 3 circles | 450 | 2 to 5 weeks |
+
+| Free-tier limit | Expected at 25 | Verdict |
+|---|---|---|
+| Supabase storage, 1 GB | See above | **The first limit to bind.** Watch `admin.py <ref> status` weekly |
+| Supabase egress, 5 GB a month uncached | About 0.6 to 1.5 GB typical; 2.7 to 6 GB busy (each copy viewed once by 5 or 8 people) | Fine when typical, can be exceeded when busy |
+| Supabase database 500 MB; 50,000 monthly users; 500,000 function calls | Far below | Fine |
+| Brevo, 300 emails a day | Usually under 30 (sessions persist); a launch day with resends perhaps 75 to 100 | Fine. The allowance is per Brevo account, so development testing shares it |
+| Auth, 30 emails an hour (our production setting) | 25 people joining within one hour, with resends, can reach it | **Stagger invitations**, about 10 people an hour. Not raised: it is an abuse control |
+
+Also on the Free plan: no automatic backups, and a project can be paused after 7 days of low activity. Per-account caps add up to 2.5 GB, so the 900 MB total cap is what protects the quota: about nine people at their 100 MB cap fill it. If storage fills, the free options are members deleting photos or setting a retention period (`retention`, then `purge`); Supabase Pro is paid and needs owner approval. Limits were checked against third-party summaries and Brevo's own pages on 16 December; confirm on the vendors' pricing pages before launch.
 
 ## Status
 | Item | State |
@@ -139,11 +156,11 @@ If every request ever fails: `alter role authenticator reset pgrst.db_pre_reques
 Production today: one account, invitation-only. Existing installs keep working through steps 1 to 5.
 1. **Back up** (`backup.py save "$PROD"`) and confirm `admin.py "$PROD" status`.
 2. **Pause registrations** (`admin.py "$PROD" pause registrations`) so migration 34 leaves the mode `closed` (it only converts `invite` to `open`). Nobody new can register; existing accounts sign in as before (the hook never runs for them).
-3. **Migrations 34 and 35:** `supabase db push --remote="$PROD" --dry-run --skip-vault` (lists both), then the push (adds the cap triggers, archive, `registration_status`, the hourly purge of unconfirmed sign-ups; the invite list is archived, not dropped). Hook stays enabled. Verify with `scripts/setup/prod-verify.py "$PROD"`.
+3. **Migrations 34, 35 and 36:** `supabase db push --remote="$PROD" --dry-run --skip-vault` (lists all three; 36 only changes the default for new projects, so production still says 12 until step 7), then the push (adds the cap triggers, archive, `registration_status`, the hourly purge of unconfirmed sign-ups; the invite list is archived, not dropped). Hook stays enabled. Verify with `scripts/setup/prod-verify.py "$PROD"`.
 4. **Build and test the production APK 1.2.0** against production with the real Turnstile site key. While CAPTCHA is still off on the server, this app works exactly like 1.1.0 (the token is simply ignored). Install it over the old one on your phone (same signing certificate) and sign in with a code. Publish it on the website only after your approval (`D`).
-5. **Wait until every tester has updated.** Anyone left on an older build will get "We couldn't confirm you're a person"-style failures from step 6. With at most 12 people, tell them directly.
+5. **Wait until every tester has updated.** Anyone left on an older build will get "We couldn't confirm you're a person"-style failures from step 6. With at most 25 people, tell them directly.
 6. **Enable CAPTCHA:** export the secret (`CAPTCHA_SETUP.md` step 10), `prod-config.py "$PROD"`, read the diff, `--push`. Check on your phone: code request, Resend, sign-out and in.
-7. **Open registration:** flip `REGISTRATION_OPEN` in `src/constants/release.ts`, regenerate the legal pages and docs, update `website/index.html` and `support.html` (open wording), rebuild the app if its text changed, then `admin.py "$PROD" resume registrations`. Keep a free place while the app is in review.
+7. **Open registration:** flip `REGISTRATION_OPEN` in `src/constants/release.ts`, regenerate the legal pages and docs, update `website/index.html` and `support.html` (open wording), rebuild the app if its text changed. While registrations are still paused, set the limit: `admin.py "$PROD" limits max_accounts 25`, and check that `admin.py "$PROD" status` shows `confirmed of 25`, 900 MB total and 100 MB per account. Only then `admin.py "$PROD" resume registrations`. Keep a free place while the app is in review.
 8. **Rollback at any point:** `resume`/`pause registrations` for the mode; set `captcha.enabled` to false and `prod-config.py --push` if CAPTCHA misbehaves (old and new apps both work then); the migration itself is undone by `supabase/rollback/20261217090000_open_registration_down.sql`; the emergency undo for the maintenance gate is unchanged.
 
 ### D. Android release (only after phone testing and your approval)

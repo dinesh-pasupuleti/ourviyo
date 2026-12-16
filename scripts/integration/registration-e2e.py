@@ -102,7 +102,7 @@ try:
     st, body = otp(stranger, False)
     check("open, existing-only request for an unknown address: token accepted, no account made", st == 422 and "otp_disabled" in words(body), f"{st} {words(body)}")
 
-    run.must("update public.app_config set max_accounts = (select count(*) from auth.users u where not private.is_demo_account(u.id))")
+    run.must("update public.app_config set max_accounts = (select count(*) from auth.users u where u.email_confirmed_at is not null and not private.is_demo_account(u.id) and coalesce(u.raw_app_meta_data ->> 'ourviyo_demo', '') <> 'true')")
     st, body = call("POST", "rest/v1/rpc/registration_status", {})
     check("full: the status says so", body == "full", f"{body}")
     st, body = otp(stranger, True)

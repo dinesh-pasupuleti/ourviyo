@@ -4,7 +4,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(29);
+select plan(36);
 
 update public.app_config set registration_mode = 'open', max_accounts = 100000;
 
@@ -64,6 +64,21 @@ select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() wher
 select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-21@example.invalid'$$), 'signup_full', '28 the next confirmation is refused at the cap');
 update public.app_config set max_accounts = 100000, registration_mode = 'closed';
 select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-22@example.invalid'$$), 'signup_closed', '29 a pending sign-up cannot be confirmed while registrations are paused');
+
+-- the initial limit of 25 (migration 36), exactly, from a clean count; rolled back like everything here
+update auth.users set email_confirmed_at = null where email_confirmed_at is not null;
+update public.app_config set registration_mode = 'open', max_accounts = default;
+select is((select max_accounts from public.app_config), 25, '30 the default limit is 25');
+insert into auth.users (id, email, raw_user_meta_data)
+  select gen_random_uuid(), 'zo-pending-' || g || '@example.invalid', '{"timezone":"UTC"}'::jsonb from generate_series(1, 30) g;
+select is(public.registration_status(), 'open', '31 thirty unconfirmed accounts use none of the 25 places');
+select is(pg_temp.zo_user(40, true), 'ok', '32 a confirmed demo account is created');
+update auth.users set email_confirmed_at = now() where email in (select 'zo-pending-' || g || '@example.invalid' from generate_series(1, 24) g);
+select is(public.registration_status(), 'open', '33 24 confirmed accounts, plus demo accounts, leave one place');
+select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-pending-25@example.invalid'$$), 'ok', '34 the 25th confirms');
+select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-pending-26@example.invalid'$$), 'signup_full', '35 the 26th is refused');
+update public.app_config set max_accounts = 26;
+select is(pg_temp.zo_try($$update auth.users set email_confirmed_at = now() where email = 'zo-pending-26@example.invalid'$$), 'ok', '36 the owner can raise the limit and the 26th then confirms');
 
 select * from finish();
 rollback;

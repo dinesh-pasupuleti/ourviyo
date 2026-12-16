@@ -142,6 +142,8 @@ Required tests (the owner-run Storage REST suite; pgTAP file 220 proves the poli
 
 **Migration 35:** only confirmed, non-demo accounts count toward the cap; `auth_users_enforce_cap_on_confirm` enforces it when an address is first confirmed; `private.purge_unconfirmed_signups()` (cron `ourviyo_purge_unconfirmed`, hourly) deletes never-signed-in unconfirmed accounts older than 24 hours.
 
+**Migration 36:** the default of `app_config.max_accounts` is 25. Existing rows are not changed.
+
 ## Migrations 32 and 33 (public release; deployed to development and production)
 - `app_config`: `registration_mode`, `max_accounts`, `storage_total_limit_mb`, `storage_user_limit_mb`, `storage_warn_percent`, `uploads_paused`, `maintenance_mode`, `maintenance_message`, `retention_days` (null = permanent), `retention_notice_days`, `retention_effective_at`. Readable by signed-in clients, writable by none.
 - `private.demo_accounts` (store-review sample accounts) and `private.admin_audit` (owner actions): no client access.
