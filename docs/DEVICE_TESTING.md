@@ -1,38 +1,16 @@
-# Essential device tests before launch: about 35 minutes, plus one look the next morning
+# Essential device tests before launch: 3 checks, about 10 minutes
 
-Only what could block a launch and cannot be tested without a phone. Everything else is covered by the automated suites.
+Only what has no evidence yet or was changed recently. Chosen 16 December from the test records, the development database and the code history.
 
-**Already passed (owner, 16 December, Android):** real CAPTCHA and email-code sign-in.
+**Not repeated:** CAPTCHA and code sign-in (passed on Android 16 December), and everything covered by the automated and live suites (access rules, the account cap and its races, photo and story backends, owner controls, backup and restore).
 
-**Use the development app**, 1.2.0 (6): [download](https://expo.dev/artifacts/eas/rlEn0utIHGSYnSzA0aFvTN4w86U4OK3QaEzsaP5F6nI.apk), sha256 `627ad07252f307b8ae2f7f1c62b1877b8a46a88991e32c50cc00b5563310747e`. It talks to development data only. Never publish this file.
+Use the development app 1.2.0 (6): [download](https://expo.dev/artifacts/eas/rlEn0utIHGSYnSzA0aFvTN4w86U4OK3QaEzsaP5F6nI.apk), sha256 `627ad07252f307b8ae2f7f1c62b1877b8a46a88991e32c50cc00b5563310747e`. Never publish this file.
 
-You need: your usual account, a second email address you can read, and on the Mac `DEV="$(cat supabase/.temp/project-ref)"`; `admin` below is `python3 -I scripts/ops/admin.py "$DEV"`.
+- [ ] **1. New account, then delete it** (4 min). Sign out. Register an email address that has never used Ourviyo: check, code, name, time zone, 18+. You reach Home. Then **Settings, Delete account**: check, code, you are signed out.
+  *Why: nobody has registered since the cap triggers were added, and both flows were changed for CAPTCHA.*
+- [ ] **2. Take one photo and add it** (3 min). Sign in as yourself, open or create a circle, **Take a photo**, add it. It is accepted. If you see "We couldn't check this photo", stop and tell Claude.
+  *Why: no photo has been stored since 14 December, and on-device photo screening has no recorded run on a phone.*
+- [ ] **3. Play one story** (2 min). Sign out, **Sign in with a password** as the development demo account, open **Memories**, play a day to the end and open one photo. (Lost the password? `python3 -I scripts/ops/demo.py seed "$(cat supabase/.temp/project-ref)"` prints a new one.) Skip this if you have already watched a story play on the Android app since 14 December.
+  *Why: the backend is tested, the player changed on 14 December and has no recorded run on a phone. Seeded stories mean no waiting until 8 AM.*
 
-## Today
-**New person**
-- [ ] 1. Sign out. Register the second address: check, code, name, time zone, 18+ confirmation. You reach an empty Home.
-
-**Circle and photos** (highest risk: the photo screening model has never run on a phone)
-- [ ] 2. As the new account, create a circle and make an invitation.
-- [ ] 3. **Take a photo** and add it. It is accepted. If you see "We couldn't check this photo", stop and tell Claude.
-- [ ] 4. **Choose from library** and add one. It is accepted.
-- [ ] 5. Sign in as your usual account and join with the invitation code. **You see none of the photos from steps 3 and 4.**
-- [ ] 6. Add one photo to that circle from this account.
-
-**Registration full** (the privacy promise)
-- [ ] 7. Mac: `admin limits max_accounts 1`. On the phone, signed out: a "temporarily full" notice shows. An address with an account still gets a code and signs in.
-- [ ] 8. Ask for a code for an address with no account: **same screens and wording as step 7**, no code arrives, `admin status` shows no new account.
-- [ ] 9. Mac: `admin limits max_accounts 12`.
-
-## Next morning, after 8
-- [ ] 10. The story is on Home and plays, with the other person's photos. Memories lists the day.
-- [ ] 11. Open one of their photos, **Report photo**: it disappears for you. Mac: `admin reports` lists it.
-- [ ] 12. **Block** the other person in the circle, then unblock.
-- [ ] 13. Delete one of your own photos: it is gone from the story on both accounts.
-- [ ] 14. On the second account, **Settings, Delete account**: check, code, and you are signed out.
-
-## Reporting a problem
-Send Claude the step number and a screenshot. Never codes, passwords or keys.
-
-## Deliberately left out
-Dark mode, large text, retention, storage-full, bans and maintenance mode: automated or low risk, fine to try after launch. Notifications: separate approval (`GO_LIVE.md`). iPhone: after Apple enrolment.
+If one fails, send Claude the number and a screenshot. Never codes, passwords or keys. If all pass, go on to `GO_LIVE.md`.

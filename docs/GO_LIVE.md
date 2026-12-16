@@ -12,7 +12,7 @@ PROD="$(cat ~/OurviyoBackups/.prod-ref)"
 **The production APK:** 1.2.0 (7), commit `2620714`, at `~/OurviyoBackups/releases/ourviyo-1.2.0-7.apk` ([EAS copy](https://expo.dev/artifacts/eas/oqS-XKSl0G3XqduTwk36en_MuavQ01RdBMYEiP5Z47Q.apk)), 156,521,036 bytes, sha256 `190efd3eda1fcbb774a2364a7b8e1ad6445cfeacb88aa744953a44711ef540a5`. Verified 16 December: production backend, real Turnstile configuration, open-registration disclosure, no privileged key, same signing certificate as the published 1.0.0 (2). **Do not rebuild it unless a test fails.** The release branch is also saved as `~/OurviyoBackups/releases/release-1.2.0-branch.bundle`.
 
 ## Part 1. Any time before launch day
-- [ ] **1. Device tests.** `DEVICE_TESTING.md`: about 35 minutes, plus a look the next morning after 8.
+- [ ] **1. Device tests.** `DEVICE_TESTING.md`: three checks, about 10 minutes. No overnight wait.
 - [ ] **2. Read the privacy policy and terms that will go live:** `git show release/1.2.0:docs/PRIVACY.md` and `git show release/1.2.0:docs/TERMS.md`.
 - [ ] **3. Production SMTP.** [Supabase SMTP settings](https://supabase.com/dashboard/project/_/auth/smtp), choose the **production** project. Brevo keys are [here](https://app.brevo.com/settings/keys/smtp). Host `smtp-relay.brevo.com`, port `587` and the login are already there. Paste a working Brevo SMTP key as the password (the one that fixed development, or a new one) and save. It is proved by the sign-in in step 8.
 - [ ] **4. Turnstile secret to hand.** Production uses the same `Ourviyo` widget as development (same hostname). The site key is already in the production build. Check that the secret key of that widget ([Cloudflare Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile)) is in your password manager; you paste it in step 10. Nothing to create.
@@ -32,8 +32,8 @@ Start only when you have decided to launch. Do the steps in one sitting. **You**
   ```
   Continue only if the backup printed `SAVED` and status shows registrations paused. **Pause before step 7:** migration 34 opens registration on a project that is not paused.
 - [ ] **7. Claude (approval: production migrations):** dry run, which must list exactly migrations 34, 35 and 36; apply them; run `prod-verify.py`; confirm registrations are still paused.
-- [ ] **8. You: smoke-test the production APK on your phone**, (the file above). **If your phone has the development app from the device tests, uninstall it first;** otherwise install over your current Ourviyo. Sign in with a code (this proves step 3) and add one photo. CAPTCHA is still off on the server here, so a problem at this point affects nobody.
-- [ ] **9. Claude (approval: publish the APK and website):** run `check-release-apk.py` on the file, create the GitHub release, merge `release/1.2.0`, point `website/release.json` at the file and push. This puts the Turnstile disclosure online **before** CAPTCHA is switched on.
+- [ ] **8. You: smoke-test the production APK on your phone**, (the file above). **If your phone has the development app from the device tests, uninstall it first;** otherwise install over your current Ourviyo. Two checks: **authentication** (sign in with a code, which also proves step 3) and **photo upload** (add one photo; keep it for step 13). CAPTCHA is still off on the server here, so a problem at this point affects nobody.
+- [ ] **9. Claude (approval: publish the APK and website):** run `check-release-apk.py` on the file, create the GitHub release, merge `release/1.2.0`, and push. (`website/release.json` for 1.2.0 (7) is already committed on that branch, so the GitHub release must exist before the merge is pushed.) This puts the Turnstile disclosure online **before** CAPTCHA is switched on.
 - [ ] **10. You: switch CAPTCHA on.** Older app versions cannot request a code after this; step 9 is where they update from.
   ```sh
   read -rs SUPABASE_AUTH_CAPTCHA_SECRET; export SUPABASE_AUTH_CAPTCHA_SECRET   # paste the secret, Enter
@@ -41,14 +41,15 @@ Start only when you have decided to launch. Do the steps in one sitting. **You**
   python3 -I scripts/setup/prod-config.py "$PROD" --push
   unset SUPABASE_AUTH_CAPTCHA_SECRET
   ```
-  Then on the phone: sign out, sign in with a code. The "Quick check" appears and the code arrives.
+  Smoke test **CAPTCHA** on the phone: sign out, sign in with a code. The "Quick check" appears and the code arrives.
 - [ ] **11. You: set the limit, then open.**
   ```sh
   python3 -I scripts/ops/admin.py "$PROD" limits max_accounts 25
   python3 -I scripts/ops/admin.py "$PROD" status           # confirmed of 25, 900 MB, 100 MB
   python3 -I scripts/ops/admin.py "$PROD" resume registrations
   ```
-- [ ] **12. You: register one new address** from a phone. Then invite people about 10 an hour (the project sends at most 30 emails an hour).
+- [ ] **12. You: smoke test new account registration**: register one new address from a phone. If it works, invite people about 10 an hour (the project sends at most 30 emails an hour).
+- [ ] **13. You, next morning after 8: smoke test story access.** Open the app and play the story made from the photo in step 8. Stories open at 8 by design, so this follows launch; if it does not appear, `admin.py "$PROD" pause registrations` and tell Claude.
 
 ## If something goes wrong
 Mildest first. Stop at the first one that fixes it.
