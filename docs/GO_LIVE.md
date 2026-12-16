@@ -9,23 +9,19 @@ Type passwords, keys and secrets only at hidden prompts or into the vendor's web
 PROD="$(cat ~/OurviyoBackups/.prod-ref)"
 ```
 
-**There is no releasable production APK yet. Do not distribute 1.2.0 (7) or 1.1.0 (4):** in both, on-device photo screening cannot load its model on Android, so every photo upload is refused (found on a phone 16 December; fixed on `main`). Launch day starts only after:
-1. the corrected development APK passes `DEVICE_TESTING.md`;
-2. a new production APK is built from `release/1.2.0` with `main` merged in, and passes `python3 -I scripts/setup/check-release-apk.py <file>` **and** `bash scripts/setup/android-screening-check.sh <file>`;
-3. its file name, size and sha256 are recorded here and in `website/release.json` on the release branch.
+**The Android production APK is ready: Ourviyo 1.2.0, build 9.** Built 16 December from `release/1.2.0` at `e292db6`. File: `~/OurviyoBackups/releases/ourviyo-1.2.0-9.apk`, 156,523,148 bytes, sha256 `0c0077731c710fd1e2849fafe268a8c6eddd3539c3b95ac8892fb82496feeb2c`.
 
-## Part 1. Any time before launch day
-- [ ] **1. Device tests.** `DEVICE_TESTING.md`: three checks, about 10 minutes. No overnight wait.
-- [ ] **2. Read the privacy policy and terms that will go live:** `git show release/1.2.0:docs/PRIVACY.md` and `git show release/1.2.0:docs/TERMS.md`.
-- [ ] **3. Production SMTP: nothing to do now.** Production has its own Brevo key, `ourviyo-prod` (active, last used 14 December). **Do not regenerate or replace it.** It is verified by the code sign-in in step 8.
-- [ ] **4. Turnstile secret to hand.** Production uses the same `Ourviyo` widget as development (same hostname). The site key is already in the production build. Check that the secret key of that widget ([Cloudflare Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile)) is in your password manager; you paste it in step 10. Nothing to create.
+Verified on that file: production backend and no development backend, real Turnstile key, no secrets, not debuggable, signed with the same key as the app already published (installs as an update), no password button on the login screen, and on-device photo screening runs and accepts an ordinary photo. Development device tests on build 8 all passed on 16 December and are not repeated.
 
-Notifications are not needed to launch: see "Turning notifications on" below.
+**Never distribute 1.2.0 (7) or 1.1.0 (4):** photo uploads are broken in both.
 
-## Part 2. Launch day
-Start only when you have decided to launch. Do the steps in one sitting. **You** = your terminal or phone. **Claude** = say "go on" and Claude does it; that message is the approval for that step.
+The download page for build 9 is staged on the local branch `release/1.2.0`. **Pushing that branch's `website/` to `main` is what publishes it.**
 
-- [ ] **6. You: back up and pause.**
+## Launch, in order
+Three approvals: **A** production deployment, **B** publication, **C** opening registration. **You** = your terminal or phone. **Claude** = Claude does it once you have given that approval.
+
+### A. Production deployment (nothing public changes)
+- [ ] **1. You: back up and pause.**
   ```sh
   # backup.py asks for: session pooler host (dashboard, Connect), database password, secret key
   # https://supabase.com/dashboard/project/_/settings/database  https://supabase.com/dashboard/project/_/settings/api-keys
@@ -33,26 +29,38 @@ Start only when you have decided to launch. Do the steps in one sitting. **You**
   python3 -I scripts/ops/admin.py "$PROD" pause registrations
   python3 -I scripts/ops/admin.py "$PROD" status
   ```
-  Continue only if the backup printed `SAVED` and status shows registrations paused. **Pause before step 7:** migration 34 opens registration on a project that is not paused.
-- [ ] **7. Claude (approval: production migrations):** dry run, which must list exactly migrations 34, 35 and 36; apply them; run `prod-verify.py`; confirm registrations are still paused.
-- [ ] **8. You: smoke-test the production APK on your phone**, (the file above). **If your phone has the development app from the device tests, uninstall it first;** otherwise install over your current Ourviyo. Two checks: **authentication** (sign in with a code, which also verifies production SMTP. Only if the app says the code could not be sent **and** the production Auth log shows `535 Authentication failed`, create a new Brevo key and save it in [SMTP settings](https://supabase.com/dashboard/project/_/auth/smtp); any other failure is not a key problem, so tell Claude first) and **photo upload** (add one photo; keep it for step 13). CAPTCHA is still off on the server here, so a problem at this point affects nobody.
-- [ ] **9. Claude (approval: publish the APK and website):** run `check-release-apk.py` on the file, create the GitHub release, merge `release/1.2.0`, point `website/release.json` at the verified file and push. This puts the Turnstile disclosure online **before** CAPTCHA is switched on.
-- [ ] **10. You: switch CAPTCHA on.** Older app versions cannot request a code after this; step 9 is where they update from.
+  Continue only if the backup printed `SAVED` and status shows registrations paused. **Pause before step 2:** migration 34 opens registration on a project that is not paused.
+- [ ] **2. Claude: migrations.** Dry run, which must list exactly migrations 34, 35 and 36; apply them; run `prod-verify.py`; confirm registrations are still paused and notifications still off.
+- [ ] **3. You: set the limit to 25 confirmed accounts.** Registrations stay paused.
+  ```sh
+  python3 -I scripts/ops/admin.py "$PROD" limits max_accounts 25
+  python3 -I scripts/ops/admin.py "$PROD" status           # confirmed of 25, registrations paused
+  ```
+- [ ] **4. You: switch CAPTCHA on.** The secret is the one of the existing `Ourviyo` widget in [Cloudflare Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile). From now until step 6 the old 1.0.0 app cannot request a code; people already signed in are unaffected.
   ```sh
   read -rs SUPABASE_AUTH_CAPTCHA_SECRET; export SUPABASE_AUTH_CAPTCHA_SECRET   # paste the secret, Enter
-  python3 -I scripts/setup/prod-config.py "$PROD"          # only auth.captcha may say update/local_only; SMTP lines marked remote_only are expected and stay as they are
+  python3 -I scripts/setup/prod-config.py "$PROD"          # only auth.captcha may say update/local_only; SMTP lines marked remote_only are expected
   python3 -I scripts/setup/prod-config.py "$PROD" --push
   unset SUPABASE_AUTH_CAPTCHA_SECRET
   ```
-  Smoke test **CAPTCHA** on the phone: sign out, sign in with a code. The "Quick check" appears and the code arrives.
-- [ ] **11. You: set the limit, then open.**
+- [ ] **5. You: verify on your phone, before anything is published.** Uninstall the development app, install build 9, then:
+  1. sign in with the email you already use on production. The "Quick check" appears (**CAPTCHA**) and the code arrives (**OTP**, which also proves the existing `ourviyo-prod` SMTP key);
+  2. add one photo (**photo upload**). Keep it for step 9.
+
+  If either fails, stop and tell Claude; nothing is public yet. Do not create a new Brevo key unless the production Auth log shows `535 Authentication failed`.
+
+### B. Publication
+- [ ] **6. Claude:** create the GitHub release `android-v1.2.0-9` with the verified file; set `releaseDate` to the day of publication; merge `release/1.2.0` into `main` and push, which publishes the website, privacy policy and terms; then download the APK through the live website button and confirm its sha256, version, build and signature match the above.
+
+### C. Open registration
+- [ ] **7. You: open.**
   ```sh
-  python3 -I scripts/ops/admin.py "$PROD" limits max_accounts 25
-  python3 -I scripts/ops/admin.py "$PROD" status           # confirmed of 25, 900 MB, 100 MB
   python3 -I scripts/ops/admin.py "$PROD" resume registrations
+  python3 -I scripts/ops/admin.py "$PROD" status
   ```
-- [ ] **12. You: smoke test new account registration**: register one new address from a phone. If it works, invite people about 10 an hour (the project sends at most 30 emails an hour).
-- [ ] **13. You, next morning after 8: smoke test story access.** Open the app and play the story made from the photo in step 8. Stories open at 8 by design, so this follows launch; if it does not appear, `admin.py "$PROD" pause registrations` and tell Claude.
+- [ ] **8. You: register one new address** from the published app. If it works, invite people about 10 an hour (the project sends at most 30 emails an hour).
+- [ ] **9. You, next morning after 8:** play the story made from the photo in step 5. If it does not appear, `admin.py "$PROD" pause registrations` and tell Claude.
+- [ ] **10. Claude, on your separate yes:** delete the old 1.0.0 APK from GitHub Releases. It stays downloadable by direct link otherwise, and it has no photo screening. Done last because until then it is the rollback file.
 
 ## If something goes wrong
 Mildest first. Stop at the first one that fixes it.
@@ -66,9 +74,9 @@ Mildest first. Stop at the first one that fixes it.
 | CAPTCHA blocks real people | Switch CAPTCHA off in [Attack Protection](https://supabase.com/dashboard/project/_/auth/protection) (production project). No new app needed |
 | The new APK is bad | Revert the `website/release.json` commit and push: the page offers the previous file again. With CAPTCHA on, also do the row above, or the previous app cannot sign in |
 | Open registration must be undone | Pause first. Run `supabase/rollback/20261217090000_open_registration_down.sql`, then the `migration repair` command in its header. Rehearsed on development 16 December |
-| Data is lost or damaged | Restore the step 6 backup, below |
+| Data is lost or damaged | Restore the step 1 backup, below |
 
-**Restoring the step 6 backup.** It was taken before migrations 34 to 36, so it fits the *old* schema. Create a new project, apply migrations only up to `20261216090000`, run `backup.py restore <folder> <new-ref>`, pause registrations, then apply 34 to 36. A backup taken after step 7 restores into a fully migrated project as usual. Accounts and photos deleted since a backup come back and must be deleted again.
+**Restoring the step 1 backup.** It was taken before migrations 34 to 36, so it fits the *old* schema. Create a new project, apply migrations only up to `20261216090000`, run `backup.py restore <folder> <new-ref>`, pause registrations, then apply 34 to 36. A backup taken after step 2 restores into a fully migrated project as usual. Accounts and photos deleted since a backup come back and must be deleted again.
 
 ## Turning notifications on (separate decision, after launch is stable)
 1. You: confirm `EXPO_ACCESS_TOKEN` exists in production's Edge Function secrets, and that the Android FCM V1 key is listed under the app's credentials on expo.dev.
