@@ -68,3 +68,6 @@ __pycache__/
 google-services.json
 GoogleService-Info.plist
 *.service-account.json
+
+# iPhone web app build output (scripts/pwa/build.mjs)
+dist-pwa/
