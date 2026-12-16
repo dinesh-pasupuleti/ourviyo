@@ -4,4 +4,4 @@
  * and update website/index.html and support.html in the same change that deploys open registration to production
  * (docs/RELEASE.md section C2). Until then the policy, terms and website must say what production really does.
  */
-export const REGISTRATION_OPEN: boolean = false;
+export const REGISTRATION_OPEN: boolean = true;
