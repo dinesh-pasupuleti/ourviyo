@@ -51,7 +51,8 @@ if (result.status !== 0) fail('eas deploy failed');
 
 const expected = JSON.parse(readFileSync('dist-pwa/version.json', 'utf8'));
 let problems = [];
-for (let attempt = 0; attempt < 12; attempt++) {
+// The alias can take several minutes to switch to a new deployment.
+for (let attempt = 0; attempt < 96; attempt++) {
   await new Promise((resolve) => setTimeout(resolve, 5000));
   problems = [];
   const live = await fetch(`${ORIGIN}/version.json`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
