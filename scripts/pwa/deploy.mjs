@@ -26,6 +26,14 @@ const fail = (message) => {
 };
 
 if (!existsSync('dist-pwa/index.html') || !existsSync('dist-pwa/version.json')) fail('dist-pwa/ is missing; run scripts/pwa/build.mjs first');
+let devRef = '';
+try {
+  devRef = readFileSync('../ourviyo/supabase/.temp/project-ref', 'utf8').trim();
+} catch {
+  fail('the development project ref file cannot be read, so the build cannot be confirmed as a development build');
+}
+const index = readFileSync('dist-pwa/index.html', 'utf8');
+if (!/^[a-z0-9]{10,40}$/.test(devRef) || !index.includes(`https://${devRef}.supabase.co`)) fail('dist-pwa/ was not built against the development project; run scripts/pwa/build.mjs with the development values');
 if (existsSync('dist')) fail('dist/ already exists; remove or rename it first');
 
 mkdirSync('dist/server/_expo', { recursive: true });

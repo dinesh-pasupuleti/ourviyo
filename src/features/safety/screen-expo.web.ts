@@ -29,7 +29,9 @@ async function load(): Promise<ScreenModel> {
   // Loaded on first use: the runtime is large and only needed once a photo is picked.
   const litert = await import('@litertjs/core');
   try {
-    await litert.loadLiteRt(`${BASE}litert_wasm_internal.js`);
+    // The directory, never a file name: LiteRT then picks the build this browser can compile. Safari has no relaxed SIMD and
+    // needs the compat build; a file name forces the relaxed build and no photo can be checked on an iPhone.
+    await litert.loadLiteRt(BASE);
     const response = await fetch(`${BASE}nsfw-screen.tflite`);
     if (!response.ok) throw new Error('screening model is not available');
     const compiled = await litert.loadAndCompile(new Uint8Array(await response.arrayBuffer()), { accelerator: 'wasm' });

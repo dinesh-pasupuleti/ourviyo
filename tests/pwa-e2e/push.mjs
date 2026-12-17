@@ -1,0 +1,147 @@
+import * as L from './lib.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
+const srv = L.serve();
+let bad = 0;
+const check = (ok, what) => { console.log((ok ? '  ok   ' : '  FAIL ') + what); if (!ok) bad++; };
+const path = (p) => new URL(p.url()).pathname;
+const see = (p, t, ms = 8000) => p.getByText(t, { exact: true }).last().waitFor({ timeout: ms }).then(() => true, async () => { console.log('    page says:', (await L.text(p)).slice(-600)); return false; });
+const tap = (p, t) => p.getByText(t, { exact: true }).last().click({ timeout: 8000 });
+const stub = () => {
+  const key = (n) => btoa(String.fromCharCode(...new Uint8Array(n).fill(4))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  let perm = localStorage.getItem('__perm') ?? 'default';
+  window.__asked = [];
+  window.__unsubscribed = 0;
+  const N = function () {};
+  Object.defineProperty(N, 'permission', { get: () => perm });
+  N.requestPermission = async () => { window.__asked.push(navigator.userActivation ? navigator.userActivation.isActive : null); perm = 'granted'; localStorage.setItem('__perm', perm); return perm; };
+  window.Notification = N;
+  if (!('PushManager' in window)) window.PushManager = function () {};
+  let sub = null;
+  const make = () => ({ endpoint: 'https://web.push.apple.com/fake-endpoint', toJSON() { return { endpoint: this.endpoint, keys: { p256dh: key(65), auth: key(16) } }; }, unsubscribe: async () => { sub = null; window.__unsubscribed++; return true; } });
+  const reg = { pushManager: { getSubscription: async () => sub, subscribe: async (o) => { window.__subscribeOptions = { uvo: o.userVisibleOnly, len: o.applicationServerKey.length }; sub = make(); return sub; } } };
+  const sw = new EventTarget();
+  sw.register = async () => reg; sw.getRegistration = async () => reg; sw.ready = Promise.resolve(reg);
+  Object.defineProperty(Navigator.prototype, 'serviceWorker', { get: () => sw, configurable: true });
+};
+const wk = await L.webkit.launch();
+
+console.log('Settings: turn on, register, sign out');
+{
+  const a = await L.newApp(wk, { signedIn: true, init: stub });
+  await a.page.goto(L.APP + '/settings');
+  check(await see(a.page, 'Turn on notifications', 15000), 'offered in the Home Screen app');
+  check((await a.page.evaluate(() => window.__asked)).length === 0, 'no permission prompt before a tap');
+  await tap(a.page, 'Turn on notifications');
+  await L.wait(2500);
+  const asked = await a.page.evaluate(() => window.__asked);
+  check(asked.length === 1 && asked[0] !== false, 'permission requested once, from the tap ' + JSON.stringify(asked));
+  check(JSON.stringify(await a.page.evaluate(() => window.__subscribeOptions)) === '{"uvo":true,"len":65}', 'subscribed with userVisibleOnly and the VAPID key');
+  check(a.backend.state.calls.some((c) => c.path.endsWith('set_push_opt_in') && c.body.p_on === true), 'account opt-in recorded');
+  const reg = a.backend.state.calls.find((c) => c.path.endsWith('register_web_push_subscription'));
+  check(reg?.body?.p_endpoint === 'https://web.push.apple.com/fake-endpoint' && reg.body.p_p256dh.length === 87 && reg.body.p_auth.length === 22, 'register_web_push_subscription with endpoint, p256dh, auth');
+  check(!a.backend.state.calls.some((c) => c.path.endsWith('register_push_token')), 'the native token RPC is not used');
+  await tap(a.page, 'Sign out');
+  await a.page.locator('[data-ourviyo-dialog] button').filter({ hasText: 'Sign out' }).click();
+  await L.wait(3000);
+  const calls = a.backend.state.calls;
+  const un = calls.findIndex((c) => c.path.endsWith('unregister_web_push_subscription'));
+  const out = calls.findIndex((c) => c.path === '/auth/v1/logout');
+  check(un >= 0 && calls[un].body.p_endpoint === 'https://web.push.apple.com/fake-endpoint', 'sign-out unregisters this subscription');
+  check(out > un, 'and does so before the session is ended');
+  check(await a.page.evaluate(() => window.__unsubscribed >= 1), 'and unsubscribes locally');
+  await a.ctx.close();
+}
+
+console.log('iPhone browser tab (not installed)');
+{
+  const a = await L.newApp(wk, { signedIn: true, standalone: false, init: stub });
+  await a.ctx.addInitScript(() => sessionStorage.setItem('ourviyo.install.dismissed', '1'));
+  await a.page.goto(L.APP + '/settings');
+  check(await see(a.page, 'On an iPhone, notifications work only after you add Ourviyo to your Home Screen (Share, then Add to Home Screen) and open it from there.', 15000), 'explains that the Home Screen app is needed');
+  check(!(await a.page.getByText('Turn on notifications').count()), 'no enable button');
+  await a.ctx.close();
+}
+
+console.log('Opted in elsewhere, this phone never asked');
+{
+  const be = L.makeBackend(); be.state.optedIn = true;
+  const a = await L.newApp(wk, { signedIn: true, init: stub, backend: be });
+  await a.page.goto(L.APP + '/settings');
+  check(await see(a.page, 'Allow on this phone', 15000), 'Allow on this phone is offered');
+  await tap(a.page, 'Allow on this phone');
+  await L.wait(2500);
+  check(be.state.calls.some((c) => c.path.endsWith('register_web_push_subscription')), 'registers after allowing');
+  await a.ctx.close();
+}
+
+console.log('Ask card on Home');
+{
+  const a = await L.newApp(wk, { signedIn: true, init: stub });
+  await a.ctx.addInitScript((id) => localStorage.setItem('ourviyo.notif.ask.' + id, JSON.stringify({ firstShareAt: 1, snoozedUntil: null, declines: 0 })), L.ME);
+  await a.page.goto(L.APP + '/');
+  check(await see(a.page, 'Want a nudge?', 15000), 'ask card shows after a first share');
+  await tap(a.page, 'Turn on');
+  await L.wait(2500);
+  check(a.backend.state.calls.some((c) => c.path.endsWith('register_web_push_subscription')), 'Turn on registers the subscription');
+  await a.ctx.close();
+}
+
+console.log('tapped notification: tag check');
+const enc = (o) => '#ovn=' + encodeURIComponent(JSON.stringify(o));
+for (const [name, data, want] of [
+  ['own tag, highlight', { v: 1, k: 'highlight', s: L.STORY, t: L.TAG }, '/story/' + L.STORY],
+  ['own tag, capture', { v: 1, k: 'capture', t: L.TAG }, '/'],
+  ['another account\'s tag', { v: 1, k: 'highlight', s: L.STORY, t: 'ffffffffffffffff' }, '/'],
+  ['malformed story id', { v: 1, k: 'highlight', s: '../../settings', t: L.TAG }, '/'],
+]) {
+  const a = await L.newApp(wk, { signedIn: true });
+  await a.page.goto(L.APP + '/' + enc(data));
+  await L.wait(5000);
+  check(path(a.page) === want && !a.page.url().includes('ovn='), `launch: ${name} -> ${path(a.page)}`);
+  await a.ctx.close();
+}
+for (const [name, t, want] of [['another account', 'ffffffffffffffff', '/'], ['own account', L.TAG, '/story/' + L.STORY]]) {
+  const a = await L.newApp(wk, { signedIn: true, init: stub });
+  await a.page.goto(L.APP + '/');
+  await L.wait(4500);
+  await a.page.evaluate((d) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'ourviyo-push-click', data: d } })), { v: 1, k: 'highlight', s: L.STORY, t });
+  await L.wait(2500);
+  check(path(a.page) === want, `app already open: ${name} -> ${path(a.page)}`);
+  await a.ctx.close();
+}
+await wk.close();
+
+console.log('the real sw.js in Chromium, push delivered through the DevTools protocol');
+{
+  const b = await L.chromium.launch({ channel: 'chromium' });
+  const ctx = await b.newContext();
+  await ctx.grantPermissions(['notifications'], { origin: L.APP });
+  const page = await ctx.newPage();
+  await page.goto(L.APP + '/manifest.webmanifest').catch(() => {});
+  await page.goto(L.APP + '/version.json');
+  const cdp = await ctx.newCDPSession(page);
+  let regId = null;
+  cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { for (const r of e.registrations) if (r.scopeURL.startsWith(L.APP)) regId = r.registrationId; });
+  await cdp.send('ServiceWorker.enable');
+  await page.evaluate(async () => { await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready; });
+  await L.wait(1200);
+  const push = async (data) => {
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: L.APP, registrationId: regId, data });
+    await L.wait(900);
+    return page.evaluate(async () => { const r = await navigator.serviceWorker.ready; const ns = await r.getNotifications(); const out = ns.map((n) => ({ title: n.title, body: n.body, data: n.data })); ns.forEach((n) => n.close()); return out; });
+  };
+  try {
+    let n = await push(JSON.stringify({ v: 1, k: 'highlight', s: L.STORY, t: L.TAG, title: 'injected', body: 'injected' }));
+    check(n.length === 1 && n[0].title === 'Your highlights are ready' && n[0].body === 'Open Ourviyo to watch.', 'highlight: fixed text, server text ignored ' + JSON.stringify(n));
+    check(n[0] && !('title' in (n[0].data ?? {})), 'only v, k, s, t are kept');
+    n = await push(JSON.stringify({ v: 1, k: 'capture', t: L.TAG }));
+    check(n.length === 1 && n[0].title === 'Time for a moment', 'capture: fixed text');
+    n = await push('not json');
+    check(n.length === 1 && n[0].title === 'Ourviyo', 'garbage still shows a (neutral) notification');
+    check((await page.evaluate(async () => (await caches.keys()).length)) === 0, 'the worker created no caches');
+  } catch (e) { check(false, 'exception: ' + String(e).slice(0, 600)); }
+  await b.close();
+}
+console.log('failures:', bad);
+process.exitCode = bad ? 1 : 0;
+srv.close();

@@ -1,0 +1,13 @@
+{
+  "name": "ourviyo-pwa-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser regression tests for the iPhone web app, against a fake backend",
+  "scripts": {
+    "setup": "npm install && playwright install webkit chromium",
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

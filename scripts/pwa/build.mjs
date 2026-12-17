@@ -10,15 +10,17 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const out = join(root, 'dist-pwa');
+const deployable = join(root, 'dist-pwa');
+const out = process.env.OURVIYO_PWA_OUT ? resolve(process.env.OURVIYO_PWA_OUT) : deployable;
 const fail = (message) => {
   console.error(`pwa build: ${message}`);
   process.exit(1);
 };
+if (out !== deployable && !out.startsWith(join(root, 'tests', 'pwa-e2e', '.build') + '/')) fail('OURVIYO_PWA_OUT must be inside tests/pwa-e2e/.build/');
 
 const REQUIRED = ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'EXPO_PUBLIC_TURNSTILE_SITE_KEY', 'EXPO_PUBLIC_VAPID_PUBLIC_KEY'];
 const env = Object.fromEntries(REQUIRED.map((name) => [name, (process.env[name] ?? '').trim()]));
@@ -57,6 +59,8 @@ if (!/^[A-Za-z0-9_-]+$/.test(env.EXPO_PUBLIC_VAPID_PUBLIC_KEY) || vapid.length !
 
 // Nothing else from the environment may be compiled into a public bundle.
 const childEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('EXPO_PUBLIC_')));
+// A build checked against any other ref file (the tests' fake backend) must not land where deploy.mjs looks.
+if (process.env.OURVIYO_DEV_PROJECT_REF_FILE && out === deployable) fail('a build with OURVIYO_DEV_PROJECT_REF_FILE needs its own OURVIYO_PWA_OUT');
 rmSync(out, { recursive: true, force: true });
 const result = spawnSync('npx', ['expo', 'export', '--platform', 'web', '--clear', '--output-dir', out], {
   cwd: root,
@@ -76,7 +80,8 @@ const copy = (from, to) => {
 for (const file of ['meta.js', 'codec/enc/webp_enc.js', 'codec/enc/webp_enc.wasm', 'codec/enc/webp_enc_simd.js', 'codec/enc/webp_enc_simd.wasm', 'LICENSE']) {
   copy(`node_modules/@jsquash/webp/${file}`, `vendor/webp/${file.split('/').pop()}`);
 }
-for (const file of ['litert_wasm_internal.js', 'litert_wasm_internal.wasm']) copy(`node_modules/@litertjs/core/wasm/${file}`, `vendor/litert/${file}`);
+// Both runtimes: LiteRT loads the compat one where relaxed SIMD is missing (Safari, including every iPhone).
+for (const file of ['litert_wasm_internal.js', 'litert_wasm_internal.wasm', 'litert_wasm_compat_internal.js', 'litert_wasm_compat_internal.wasm']) copy(`node_modules/@litertjs/core/wasm/${file}`, `vendor/litert/${file}`);
 copy('assets/models/nsfw-screen.tflite', 'vendor/litert/nsfw-screen.tflite');
 copy('assets/models/LICENSE.txt', 'vendor/litert/nsfw-screen.LICENSE.txt');
 
@@ -134,4 +139,4 @@ writeFileSync(join(out, '_headers'), [
   '',
 ].join('\n'));
 writeFileSync(join(out, 'version.json'), JSON.stringify({ v: version }) + '\n');
-console.log(`pwa build: dist-pwa/ ready (build ${version})`);
+console.log(`pwa build: ${relative(root, out)}/ ready (build ${version})`);
