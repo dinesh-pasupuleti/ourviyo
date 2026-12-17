@@ -188,7 +188,7 @@ test('the request: POST, aes128gcm, TTL, urgency, no redirects, a timeout, and a
   assert.deepEqual(Object.keys(headers).sort(), ['Authorization', 'Content-Encoding', 'Content-Type', 'TTL', 'Urgency']);
   assert.equal(headers['Content-Encoding'], 'aes128gcm');
   assert.equal(headers.TTL, '3600');
-  assert.equal(headers.Urgency, 'normal');
+  assert.equal(headers.Urgency, 'high'); // the 8 AM highlight must not be deferred on an idle, locked phone
   const opened = await ua.open(init.body as Bytes);
   assert.deepEqual(JSON.parse(opened.plaintext), { v: 1, k: 'highlight', s: S, t: TAG });
 
