@@ -5,7 +5,7 @@ Playwright suites for the web app (`docs/PWA.md`), run in WebKit with an iPhone 
 ```sh
 cd tests/pwa-e2e
 npm run setup              # once: installs Playwright and its browsers
-npm test                   # builds with fake values, then runs all 13 suites in turn
+npm test                   # builds with fake values, then runs all 14 suites in turn
 npm test -- photo access   # only the named suites
 ```
 
