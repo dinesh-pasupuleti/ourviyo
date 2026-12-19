@@ -1677,6 +1677,7 @@ export type Database = {
       set_timezone: { Args: { p_time_zone: string }; Returns: string }
       unblock_member: { Args: { p_user: string }; Returns: undefined }
       unregister_push_token: { Args: { p_token: string }; Returns: undefined }
+      record_web_push_events: { Args: { p_events: Json }; Returns: number }
       unregister_web_push_subscription: {
         Args: { p_endpoint: string }
         Returns: undefined

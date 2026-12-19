@@ -71,7 +71,8 @@ function parseWebTargets(data: unknown): WebTarget[] | null {
   for (const w of data) {
     if (!isRecord(w) || typeof w.id !== 'string' || !UUID.test(w.id)) return null;
     if (typeof w.endpoint !== 'string' || typeof w.p256dh !== 'string' || typeof w.auth !== 'string') return null;
-    out.push({ id: w.id, endpoint: w.endpoint, p256dh: w.p256dh, auth: w.auth });   // the endpoint itself is checked where it is used, per subscription
+    const origin = typeof w.origin === 'string' && /^https:\/\/[a-z0-9]([a-z0-9.-]{0,98}[a-z0-9])?(:[0-9]{1,5})?$/.test(w.origin) ? w.origin : null;   // anything else: the classic payload
+    out.push({ id: w.id, endpoint: w.endpoint, p256dh: w.p256dh, auth: w.auth, origin });   // the endpoint itself is checked where it is used, per subscription
   }
   return out;
 }

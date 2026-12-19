@@ -6,7 +6,7 @@ import { useAuth } from '@/features/auth/provider';
 
 import { fetchNotificationTag } from './api';
 import { emitNotificationArrived } from './events.ts';
-import { allowRegistration, forgetLocalRegistration, syncPushRegistration } from './native';
+import { allowRegistration, forgetLocalRegistration, reportPushEvents, syncPushRegistration } from './native';
 import { decideTap, type AuthStatus, type TapDecision } from './tap.ts';
 import { parseWorkerMessage, readClickHash } from './web-push/logic.ts';
 
@@ -114,9 +114,9 @@ export function NotificationsBridge() {
     }
     hadUser.current = true;
     allowRegistration();
-    void syncPushRegistration(userId);
+    void syncPushRegistration(userId).then(() => reportPushEvents());
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void syncPushRegistration(userId);
+      if (s === 'active') void syncPushRegistration(userId).then(() => reportPushEvents());
     });
     return () => sub.remove();
   }, [userId]);

@@ -95,6 +95,54 @@ test('the plaintext is exactly the contract: v, k, optional s for one highlight,
   assert.equal(text(webPayload({ kind: 'highlight', story_id: S, tag: TAG })), `{"v":1,"k":"highlight","t":"${TAG}","s":"${S}"}`);
   assert.deepEqual(JSON.parse(text(webPayload({ kind: 'highlight', story_id: null, tag: TAG }))), { v: 1, k: 'highlight', t: TAG });
   assert.deepEqual(JSON.parse(text(webPayload({ kind: 'capture', story_id: S, tag: TAG }))), { v: 1, k: 'capture', t: TAG });
+  const C = '66666666-6666-4666-8666-666666666666';
+  assert.deepEqual(JSON.parse(text(webPayload({ kind: 'capture', story_id: null, tag: TAG, claim_id: C }))), { v: 1, k: 'capture', t: TAG, c: C }, 'the claim id lets the phone report what it did with this push');
+});
+
+const ORIGIN = 'https://app.example.test';
+test('declarative payload (iOS 18.4+): magic number, fixed text, an absolute navigate that carries only what the app routes on, and the same data for the worker', () => {
+  const C = '66666666-6666-4666-8666-666666666666';
+  const p = JSON.parse(text(webPayload({ kind: 'highlight', story_id: S, tag: TAG, claim_id: C }, ORIGIN)));
+  assert.equal(p.web_push, 8030);
+  assert.deepEqual(Object.keys(p).sort(), ['notification', 'web_push']);
+  assert.deepEqual(Object.keys(p.notification).sort(), ['body', 'data', 'navigate', 'silent', 'title']);
+  assert.equal(p.notification.title, 'Your highlights are ready');
+  assert.equal(p.notification.body, 'Open Ourviyo to watch.');
+  assert.equal(p.notification.silent, false, 'always a visible notification');
+  assert.deepEqual(p.notification.data, { v: 1, k: 'highlight', s: S, t: TAG, c: C });
+  const nav = new URL(p.notification.navigate);
+  assert.equal(nav.origin, ORIGIN);
+  assert.equal(nav.pathname, '/');
+  assert.deepEqual(JSON.parse(decodeURIComponent(nav.hash.slice('#ovn='.length))), { v: 1, k: 'highlight', t: TAG, s: S }, 'no claim id in the address');
+  const cap = JSON.parse(text(webPayload({ kind: 'capture', story_id: null, tag: TAG, claim_id: C }, ORIGIN)));
+  assert.equal(cap.notification.title, 'Time for a moment');
+  assert.deepEqual(cap.notification.data, { v: 1, k: 'capture', t: TAG, c: C });
+});
+test('a declarative message and a classic one are padded to the same length', async () => {
+  const ua = await browser();
+  const v = await config();
+  const sizes: number[] = [];
+  const fetchFn: FetchLike = async (_u, init) => { sizes.push((init.body as Bytes).length); return new Response(null, { status: 201 }); };
+  const base = { kind: 'highlight' as const, story_id: S, tag: TAG, claim_id: '66666666-6666-4666-8666-666666666666', ttl_seconds: 3600 };
+  for (const origin of [null, ORIGIN]) await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin }, base, v, fetchFn, 1000, Date.now());
+  await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: ORIGIN }, { ...base, kind: 'capture', story_id: null }, v, fetchFn, 1000, Date.now());
+  assert.equal(new Set(sizes).size, 1, JSON.stringify(sizes));
+});
+test('the browser opens a declarative message the way it was sent', async () => {
+  const ua = await browser();
+  const v = await config();
+  let body: Bytes | null = null;
+  const fetchFn: FetchLike = async (_u, init) => { body = init.body as Bytes; return new Response(null, { status: 201 }); };
+  await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: ORIGIN }, { kind: 'capture', story_id: null, tag: TAG, claim_id: '66666666-6666-4666-8666-666666666666', ttl_seconds: 1800 }, v, fetchFn, 1000, Date.now());
+  assert.ok(body);
+  assert.equal(JSON.parse((await ua.open(body)).plaintext.trimEnd()).web_push, 8030);
+});
+test('a recheck row carries a valid origin through, and anything else becomes the classic payload', () => {
+  const ok = parseRecheckRows([row({ web: [{ ...target, origin: ORIGIN }] })], true)?.rows[0].web[0].origin;
+  assert.equal(ok, ORIGIN);
+  for (const origin of ['http://x.test', 'https://x.test/path', 'https://user@x.test', 'javascript:alert(1)', 5, undefined]) {
+    assert.equal(parseRecheckRows([row({ web: [{ ...target, origin }] })], true)?.rows[0].web[0].origin, null, String(origin));
+  }
 });
 
 // ----- VAPID --------------------------------------------------------------------------------------------------------------------------------
@@ -177,7 +225,7 @@ test('the request: POST, aes128gcm, TTL, urgency, no redirects, a timeout, and a
   const v = await config();
   const calls: { url: string; init: RequestInit }[] = [];
   const fetchFn: FetchLike = async (url, init) => { calls.push({ url, init }); return new Response(null, { status: 201 }); };
-  assert.equal(await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }, MSG, v, fetchFn, 1000, Date.now()), 'ok');
+  assert.equal(await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }, MSG, v, fetchFn, 1000, Date.now()), 'ok');
   assert.equal(calls.length, 1);
   const { url, init } = calls[0];
   assert.equal(url, ENDPOINT);
@@ -190,9 +238,9 @@ test('the request: POST, aes128gcm, TTL, urgency, no redirects, a timeout, and a
   assert.equal(headers.TTL, '3600');
   assert.equal(headers.Urgency, 'high'); // the 8 AM highlight must not be deferred on an idle, locked phone
   const opened = await ua.open(init.body as Bytes);
-  assert.deepEqual(JSON.parse(opened.plaintext), { v: 1, k: 'highlight', s: S, t: TAG });
+  assert.deepEqual(JSON.parse(opened.plaintext.trimEnd()), { v: 1, k: 'highlight', s: S, t: TAG });
 
-  await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }, { ...MSG, kind: 'capture', story_id: null }, v, fetchFn, 1000, Date.now());
+  await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }, { ...MSG, kind: 'capture', story_id: null }, v, fetchFn, 1000, Date.now());
   assert.equal((calls[1].init.headers as Record<string, string>).Urgency, 'high');
   assert.equal((calls[1].init.body as Bytes).length, (init.body as Bytes).length, 'padded: the length does not reveal the kind');
 });
@@ -202,23 +250,23 @@ test('nothing is fetched for a host outside the allow-list or for unusable keys;
   const v = await config();
   let fetched = 0;
   const fetchFn: FetchLike = async () => { fetched += 1; return new Response(null, { status: 201 }); };
-  assert.equal(await sendWebPush({ id: S, endpoint: 'https://evil.example/a', p256dh: ua.p256dh, auth: ua.auth }, MSG, v, fetchFn, 1000, Date.now()), 'rejected');
+  assert.equal(await sendWebPush({ id: S, endpoint: 'https://evil.example/a', p256dh: ua.p256dh, auth: ua.auth, origin: null }, MSG, v, fetchFn, 1000, Date.now()), 'rejected');
   assert.equal(await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: 'short', auth: ua.auth }, MSG, v, fetchFn, 1000, Date.now()), 'gone');
   assert.equal(fetched, 0);
   const failing: FetchLike = async () => { throw new TypeError('connection reset'); };
-  assert.equal(await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }, MSG, v, failing, 1000, Date.now()), 'ambiguous');
+  assert.equal(await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }, MSG, v, failing, 1000, Date.now()), 'ambiguous');
   const hanging: FetchLike = (_url, init) => new Promise((_resolve, rejectFetch) => {
     const keepAlive = setTimeout(() => rejectFetch(new Error('no abort')), 5000);
     init.signal?.addEventListener('abort', () => { clearTimeout(keepAlive); rejectFetch(init.signal?.reason); });
   });
-  assert.equal(await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }, MSG, v, hanging, 30, Date.now()), 'ambiguous');
+  assert.equal(await sendWebPush({ id: S, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }, MSG, v, hanging, 30, Date.now()), 'ambiguous');
 });
 
 // ----- recheck rows and the per-claim decision ----------------------------------------------------------------------------------------------
 const C = '11111111-1111-4111-8111-111111111111';
 const SUB = '33333333-3333-4333-8333-333333333333';
 const TOK = 'ExponentPushToken[abcdefghij0001]';
-const target: WebTarget = { id: SUB, endpoint: ENDPOINT, p256dh: 'k', auth: 'a' };
+const target: WebTarget = { id: SUB, endpoint: ENDPOINT, p256dh: 'k', auth: 'a', origin: null };
 const U1 = '44444444-4444-4444-8444-444444444444';
 const U2 = '55555555-5555-4555-8555-555555555555';
 const row = (over: Record<string, unknown> = {}) => ({ claim_id: C, user_id: U1, kind: 'highlight', story_id: S, tag: TAG, tokens: [], platforms: [], web: [target], ttl_seconds: 3600, ...over });
@@ -353,7 +401,7 @@ test('dispatcher with an incomplete VAPID configuration keeps Expo working and d
 
 test('dispatcher without an Expo token claims for web only, calls no Expo endpoint and leases no receipts', async () => {
   const ua = await browser();
-  const web = [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }];
+  const web = [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }];
   const r = await dispatch({ env: await webEnv(), rows: [{ ...expoRow, tokens: [], platforms: [], web }] });
   assert.equal(r.status, 200);
   assert.deepEqual(r.rpc, [
@@ -367,7 +415,7 @@ test('dispatcher without an Expo token claims for web only, calls no Expo endpoi
 
 test('dispatcher with both: one claim goes to the phone and to the browser', async () => {
   const ua = await browser();
-  const web = [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }];
+  const web = [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }];
   const r = await dispatch({ env: { EXPO_ACCESS_TOKEN: 'synthetic', ...(await webEnv()) }, rows: [{ ...expoRow, web }] });
   assert.deepEqual(r.rpc.map((c) => c.name), ['notify_claim_transports', 'notify_recheck_targets', 'notify_complete', 'notify_receipts_due']);
   assert.deepEqual(r.rpc[0].args, { p_nonce: 'a'.repeat(64), p_transports: ['expo', 'web'] });
@@ -377,7 +425,7 @@ test('dispatcher with both: one claim goes to the phone and to the browser', asy
 
 test('dispatcher outcomes: 410 is reported for removal, 429 releases, 503 and 401/403 are never retried', async () => {
   const ua = await browser();
-  const rows = [{ ...expoRow, tokens: [], platforms: [], web: [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }] }];
+  const rows = [{ ...expoRow, tokens: [], platforms: [], web: [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }] }];
   const env = await webEnv();
   const gone = await dispatch({ env, rows, push: () => 410 });
   assert.deepEqual(gone.rpc.at(-1), { name: 'notify_complete', args: { p_claim: C, p_results: [{ sub: SUB, status: 'gone' }], p_unconfirmed: false } });
@@ -397,7 +445,7 @@ test('the credential alarm for Web Push needs refusals from two accounts and no 
   const env = await webEnv();
   const C2 = '66666666-6666-4666-8666-666666666666';
   const at = (claim: string, user: string, path: string) => ({
-    ...expoRow, claim_id: claim, user_id: user, tokens: [], platforms: [], web: [{ id: SUB, endpoint: `${ENDPOINT}-${path}`, p256dh: ua.p256dh, auth: ua.auth }],
+    ...expoRow, claim_id: claim, user_id: user, tokens: [], platforms: [], web: [{ id: SUB, endpoint: `${ENDPOINT}-${path}`, p256dh: ua.p256dh, auth: ua.auth, origin: null }],
   });
   const alarmed = async (rows: unknown[], push: (url: string) => number) => (await dispatch({ env, rows, push })).rpc.some((c) => c.name === 'notify_note_credential_error');
   assert.equal(await alarmed([at(C, U1, 'a'), at(C2, U1, 'b')], () => 403), false, 'two claims of ONE account');
@@ -410,7 +458,7 @@ test('dispatcher logs carry counts and classes only: no endpoint, key, id, tag o
   const ua = await browser();
   const env = { EXPO_ACCESS_TOKEN: 'synthetic-expo-credential', ...(await webEnv()) };
   for (const status of [201, 403, 410, 500]) {
-    const r = await dispatch({ env, rows: [{ ...expoRow, web: [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth }] }], push: () => status });
+    const r = await dispatch({ env, rows: [{ ...expoRow, web: [{ id: SUB, endpoint: ENDPOINT, p256dh: ua.p256dh, auth: ua.auth, origin: null }] }], push: () => status });
     const all = r.logs.join('\n');
     for (const secret of [ENDPOINT, 'push.apple.com', ua.p256dh, ua.auth, SUB, C, S, TAG, TOK, env.EXPO_ACCESS_TOKEN, env.WEB_PUSH_VAPID_PRIVATE_KEY, env.WEB_PUSH_VAPID_PUBLIC_KEY]) {
       assert.ok(!all.includes(secret), `status ${status}: log contains a value that must never be logged`);

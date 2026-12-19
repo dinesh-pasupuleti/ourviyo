@@ -195,6 +195,9 @@ insert into zz_allowed_execute values ('public.register_web_push_subscription(te
 insert into zz_allowed_execute values ('private.api_register_web_push_subscription(text,text,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.unregister_web_push_subscription(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_unregister_web_push_subscription(text)'::regprocedure, 'authenticated');
+-- migration 20261221100000: device receipts of web pushes
+insert into zz_allowed_execute values ('public.record_web_push_events(jsonb)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_record_web_push_events(jsonb)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.notify_claim_transports(text,text[])'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('private.api_notify_claim_transports(text,text[])'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('public.notify_recheck_targets(uuid[],text[])'::regprocedure, 'service_role');

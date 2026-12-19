@@ -6,7 +6,8 @@ import { readBrowserFacts, isAppleMobile } from '@/features/web/platform';
 
 import type { PermissionState } from './ask-state.ts';
 import { REFRESH_MS } from './registration.ts';
-import { registerWebPushSubscription, unregisterWebPushSubscription } from './web-push/api';
+import { registerWebPushSubscription, recordWebPushEvents, unregisterWebPushSubscription } from './web-push/api';
+import { parsePushEvent } from './web-push/events.ts';
 import { parseSubscription, parseVapidKey, webPushSupported } from './web-push/logic.ts';
 
 const ASK_PREFIX = 'ourviyo.notif.ask.';
@@ -164,6 +165,51 @@ export function forgetLocalRegistration(): void {
   void currentSubscription().then((s) => {
     if (s && gen === generation && blocked) void s.unsubscribe().catch(() => undefined);
   });
+}
+
+/**
+ * Sends what the service worker kept about arriving pushes (claim id, stage, clock) to the server, then forgets it. Only while signed in,
+ * and only once the server has taken it, so nothing is lost on a failed call. Never throws.
+ */
+export async function reportPushEvents(): Promise<void> {
+  try {
+    if (!pushSupported || typeof indexedDB === 'undefined') return;
+    const db = await new Promise<IDBDatabase | null>((resolve) => {
+      const open = indexedDB.open('ourviyo-push', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('events', { autoIncrement: true });
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => resolve(null);
+    });
+    if (!db) return;
+    try {
+      const kept = await new Promise<{ key: IDBValidKey; value: unknown }[]>((resolve) => {
+        const rows: { key: IDBValidKey; value: unknown }[] = [];
+        const cursor = db.transaction('events', 'readonly').objectStore('events').openCursor();
+        cursor.onsuccess = () => {
+          const c = cursor.result;
+          if (c && rows.length < 30) {
+            rows.push({ key: c.key, value: c.value as unknown });
+            c.continue();
+          } else resolve(rows);
+        };
+        cursor.onerror = () => resolve(rows);
+      });
+      if (kept.length === 0) return;
+      const events = kept.flatMap((k) => parsePushEvent(k.value) ?? []);
+      if (events.length > 0 && !(await recordWebPushEvents(events)).ok) return;   // kept for the next time
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction('events', 'readwrite');
+        for (const k of kept) tx.objectStore('events').delete(k.key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      });
+    } finally {
+      db.close();
+    }
+  } catch {
+    // diagnostics must never disturb the app
+  }
 }
 
 export async function readAskStore(userId: string): Promise<string | null> {

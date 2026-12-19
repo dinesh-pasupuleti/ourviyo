@@ -81,6 +81,9 @@ type SyncResult = 'registered' | 'skipped' | 'denied' | 'unavailable' | 'failed'
  * Registers this device for `userId` when permission is already granted (never prompts). Serialized, so two triggers never race.
  * Returns what happened; failures are quiet (the next foreground tries again).
  */
+/** Web only (the iPhone web app reports what its service worker did with a push); nothing to report on a native build. */
+export async function reportPushEvents(): Promise<void> {}
+
 export function syncPushRegistration(userId: string): Promise<SyncResult> {
   const gen = generation;
   const run = async (): Promise<SyncResult> => {

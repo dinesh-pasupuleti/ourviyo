@@ -15,18 +15,38 @@ const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
 const STORY = '55555555-5555-4555-8555-555555555555';
 const TAG = '0123456789abcdef';
 
-function worker(windows: { posted: unknown[]; focused: boolean }[]) {
+type Kept = { claim: string; stage: string; kind: string; at: number; vis: boolean; ver: number };
+function fakeIndexedDb(kept: Kept[]) {
+  const later = (fn: () => void, ms = 0) => void setTimeout(fn, ms);
+  const db = {
+    createObjectStore: () => undefined,
+    close: () => undefined,
+    transaction: () => {
+      const tx: { oncomplete?: () => void; objectStore?: () => unknown } = {};
+      tx.objectStore = () => ({
+        count: () => { const r: { result: number; onsuccess?: () => void } = { result: kept.length }; later(() => r.onsuccess?.()); return r; },
+        add: (e: Kept) => void kept.push(JSON.parse(JSON.stringify(e))),
+      });
+      later(() => tx.oncomplete?.(), 15);
+      return tx;
+    },
+  };
+  return { open: () => { const r: { result: unknown; onupgradeneeded?: () => void; onsuccess?: () => void } = { result: db }; later(() => { r.onupgradeneeded?.(); r.onsuccess?.(); }); return r; } };
+}
+
+function worker(windows: { posted: unknown[]; focused: boolean }[], opts: { kept?: Kept[]; failFirstShow?: boolean; visible?: boolean } = {}) {
+  let attempts = 0;
   const handlers = new Map<string, (event: object) => void>();
   const shown: { title: string; body: string; data: unknown }[] = [];
   const opened: string[] = [];
-  const clients = windows.map((w) => ({ postMessage: (m: unknown) => void w.posted.push(JSON.parse(JSON.stringify(m))), focus: () => ((w.focused = true), Promise.resolve()) }));
+  const clients = windows.map((w) => ({ visibilityState: opts.visible ? 'visible' : 'hidden', postMessage: (m: unknown) => void w.posted.push(JSON.parse(JSON.stringify(m))), focus: () => ((w.focused = true), Promise.resolve()) }));
   const self = {
     addEventListener: (type: string, fn: (event: object) => void) => void handlers.set(type, fn),
     skipWaiting: () => undefined,
-    registration: { showNotification: (title: string, o: { body: string; data: unknown }) => (shown.push({ title, body: o.body, data: JSON.parse(JSON.stringify(o.data)) }), Promise.resolve()) },
+    registration: { showNotification: (title: string, o: { body: string; data: unknown }) => (++attempts === 1 && opts.failFirstShow ? Promise.reject(new Error('display failed')) : (shown.push({ title, body: o.body, data: JSON.parse(JSON.stringify(o.data ?? null)) }), Promise.resolve())) },
     clients: { claim: () => Promise.resolve(), matchAll: () => Promise.resolve(clients), openWindow: (url: string) => (opened.push(url), Promise.resolve()) },
   };
-  vm.runInNewContext(source, { self });
+  vm.runInNewContext(source, { self, ...(opts.kept ? { indexedDB: fakeIndexedDb(opts.kept) } : {}) });
   const fire = async (type: string, event: object) => {
     let work: Promise<unknown> = Promise.resolve();
     handlers.get(type)?.({ ...event, waitUntil: (p: Promise<unknown>) => void (work = p) });
@@ -136,4 +156,49 @@ function started(framed: boolean): string[] {
 test('frame guard: the app scripts are loaded in a top-level window and not at all inside a frame', () => {
   assert.deepEqual(started(false), ['/_expo/a.js', '/_expo/b.js']);
   assert.deepEqual(started(true), []);
+});
+
+const CLAIM = '66666666-6666-4666-8666-666666666666';
+const declarative = (k: 'capture' | 'highlight', data: object) => JSON.stringify({ web_push: 8030, notification: { title: 'x', body: 'y', navigate: 'https://app.example.test/', silent: false, data } });
+
+test('service worker: a declarative message shows the same fixed text and keeps the same data (older iOS reads it as plain JSON)', async () => {
+  const w = worker([]);
+  await w.push(declarative('highlight', { v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM }));
+  await w.push(declarative('capture', { v: 1, k: 'capture', t: TAG }));
+  assert.deepEqual(w.shown, [
+    { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.', data: { v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM } },
+    { title: 'Time for a moment', body: 'Your photo window is open.', data: { v: 1, k: 'capture', t: TAG } },
+  ]);
+  const bad = worker([]);
+  await bad.push(JSON.stringify({ web_push: 8030, notification: { title: 'x', data: { v: 1, k: 'capture', t: 'nope' } } }));
+  await bad.push(JSON.stringify({ web_push: 8030, notification: 'x' }));
+  assert.ok(bad.shown.length === 2 && bad.shown.every((n) => n.title === 'Ourviyo'), 'malformed: still a notification');
+});
+test('service worker: it keeps a receipt (received, then shown) with the claim id and nothing else, and says whether a window was visible', async () => {
+  const kept: Kept[] = [];
+  const w = worker([{ posted: [], focused: false }], { kept, visible: true });
+  await w.push(JSON.stringify({ v: 1, k: 'capture', t: TAG, c: CLAIM }));
+  assert.deepEqual(kept.map((e) => [e.claim, e.stage, e.kind, e.vis, e.ver]), [[CLAIM, 'received', 'capture', true, 2], [CLAIM, 'shown', 'capture', true, 2]]);
+  assert.ok(kept.every((e) => Object.keys(e).sort().join() === 'at,claim,kind,stage,ver,vis'), 'claim, stage, kind, clock, visibility, version: no text, no endpoint');
+  const none: Kept[] = [];
+  await worker([], { kept: none }).push(JSON.stringify({ v: 1, k: 'capture', t: TAG }));
+  assert.deepEqual(none, [], 'no claim id, nothing to report');
+});
+test('service worker: if the display fails once, a notification still appears and the failure is kept', async () => {
+  const kept: Kept[] = [];
+  const w = worker([], { kept, failFirstShow: true });
+  await w.push(JSON.stringify({ v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM }));
+  assert.equal(w.shown.length, 1);
+  assert.equal(w.shown[0].title, 'Ourviyo');
+  assert.deepEqual(kept.map((e) => e.stage), ['received', 'show_failed']);
+});
+test('service worker: storage that is missing or broken never blocks a notification', async () => {
+  const w = worker([]);   // no indexedDB at all
+  await w.push(JSON.stringify({ v: 1, k: 'capture', t: TAG, c: CLAIM }));
+  assert.equal(w.shown.length, 1);
+});
+test('service worker: a click never hands the claim id to the app', async () => {
+  const w = worker([]);
+  await w.click({ v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM });
+  assert.ok(!w.opened[0].includes(CLAIM) && !decodeURIComponent(w.opened[0]).includes('"c"'));
 });

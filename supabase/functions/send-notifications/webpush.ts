@@ -4,7 +4,7 @@
 import type { Kind } from './logic.ts';
 
 type Bytes = Uint8Array<ArrayBuffer>;
-export type WebTarget = { id: string; endpoint: string; p256dh: string; auth: string };
+export type WebTarget = { id: string; endpoint: string; p256dh: string; auth: string; origin: string | null };
 export type VapidConfig = { publicKey: string; key: CryptoKey; subject: string };
 
 /** What happened to ONE message to ONE subscription, in the terms of the at-most-once model. */
@@ -129,14 +129,37 @@ export async function vapidAuthorization(v: VapidConfig, origin: string, nowMs: 
   return `vapid t=${input}.${b64urlEncode(sig)}, k=${v.publicKey}`;
 }
 
-/** The plaintext of docs/PWA.md: {v, k, s?, t} and nothing else. No title or body. */
-export function webPayload(r: { kind: Kind; story_id: string | null; tag: string }): Bytes {
-  const data: { v: 1; k: Kind; s?: string; t: string } = { v: 1, k: r.kind, t: r.tag };
+const TEXT: Record<Kind, { title: string; body: string }> = {
+  capture: { title: 'Time for a moment', body: 'Your photo window is open.' },
+  highlight: { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.' },
+};
+export type WebMessage = { kind: Kind; story_id: string | null; tag: string; claim_id?: string };
+
+/** The app's own data: {v, k, s?, t, c?} and nothing else. `c` is the claim id, so the phone can report what it did with this very push. */
+export function webData(r: WebMessage): { v: 1; k: Kind; s?: string; t: string; c?: string } {
+  const data: { v: 1; k: Kind; s?: string; t: string; c?: string } = { v: 1, k: r.kind, t: r.tag };
   if (r.kind === 'highlight' && r.story_id) data.s = r.story_id;
-  return utf8(JSON.stringify(data));
+  if (r.claim_id) data.c = r.claim_id;
+  return data;
 }
 
-const PADDED_PLAINTEXT_BYTES = 160;   // every payload is padded to one size, so its length does not tell the push service the kind
+/**
+ * The plaintext (docs/PWA.md). With a known origin it is an Apple Declarative Web Push message (RFC 8030 magic number 8030, iOS 18.4 and
+ * later): the operating system shows it by itself even if the service worker cannot run, and a service worker still receives the same
+ * JSON, so older iOS versions and the worker's own display path keep working. Without an origin it is the classic {v, k, s?, t, c?}.
+ * Fixed text only; never a name, a count, a caption or a photo.
+ */
+export function webPayload(r: WebMessage, origin: string | null = null): Bytes {
+  const data = webData(r);
+  if (origin === null) return utf8(JSON.stringify(data));
+  const { title, body } = TEXT[r.kind];
+  return utf8(JSON.stringify({
+    web_push: 8030,
+    notification: { title, body, navigate: `${origin}/#ovn=${encodeURIComponent(JSON.stringify(webData({ ...r, claim_id: undefined })))}`, silent: false, data },
+  }));
+}
+
+const PADDED_PLAINTEXT_BYTES = 768;   // every payload is padded to one size, so its length does not tell the push service the kind
 
 export function classifyWebStatus(status: number): WebOutcome {
   if (status >= 200 && status <= 299) return 'ok';
@@ -152,7 +175,7 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Sends one notification to one subscription. Never throws. */
 export async function sendWebPush(
-  target: WebTarget, message: { kind: Kind; story_id: string | null; tag: string; ttl_seconds: number }, vapid: VapidConfig,
+  target: WebTarget, message: WebMessage & { ttl_seconds: number }, vapid: VapidConfig,
   fetchFn: FetchLike, timeoutMs: number, nowMs: number,
 ): Promise<WebOutcome> {
   const origin = pushOrigin(target.endpoint);
@@ -160,7 +183,7 @@ export async function sendWebPush(
   let body: Bytes | null;
   let authorization: string;
   try {
-    const plain = webPayload(message);
+    const plain = webPayload(message, target.origin);
     body = await encryptPayload(plain, target.p256dh, target.auth, Math.max(0, PADDED_PLAINTEXT_BYTES - plain.length));
     if (body === null) return 'gone';                                          // unusable keys: this subscription can never be served
     authorization = await vapidAuthorization(vapid, origin, nowMs);
