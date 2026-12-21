@@ -22,6 +22,7 @@ import { useIncomingTransfers, useMyCircles, useMyId } from '../hooks.ts';
 import { describeExpiry, mapAcceptOutcome } from '../transfer.ts';
 import { useActionRunner } from '../use-action-runner.ts';
 import { NotificationAskCard } from '@/features/notifications/ask-card';
+import { ZonePrompt } from '@/features/profile/zone-prompt-card';
 import { TodayCard } from '@/features/photos/screens/today-card';
 import { HighlightCards } from '@/features/story/components/highlight-cards';
 import { useServiceStatus } from '../../service/provider.tsx';
@@ -103,6 +104,7 @@ export function MyCirclesScreen() {
           </View>
         </>
       ) : null}
+      <ZonePrompt />
       {list && list.length > 0 ? (
         <>
           <HighlightCards circles={list} names={NO_NAMES} />

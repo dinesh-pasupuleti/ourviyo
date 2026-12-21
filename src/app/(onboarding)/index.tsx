@@ -1,4 +1,3 @@
-import { getCalendars } from 'expo-localization';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, View } from 'react-native';
 
@@ -13,17 +12,10 @@ import { useAuth } from '@/features/auth/provider';
 import { LegalLinks } from '@/features/legal/legal-links';
 import { completeOnboarding } from '@/features/profile/api';
 import { TimeZonePicker } from '@/features/profile/time-zone-picker';
-import { isSupportedTimeZone, pickDetectedTimeZone, zoneSummary } from '@/features/profile/timezones';
+import { deviceZone } from '@/features/profile/device-zone';
+import { isSupportedTimeZone, zoneSummary } from '@/features/profile/timezones';
 import { NAME_MAX, validateOnboarding, type OnboardingErrors } from '@/features/profile/validation';
 import { useTheme } from '@/hooks/use-theme';
-
-function deviceZone(): string | null {
-  try {
-    return pickDetectedTimeZone(getCalendars()[0]?.timeZone);
-  } catch {
-    return null;
-  }
-}
 
 export default function ProfileOnboarding() {
   const theme = useTheme();
