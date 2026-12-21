@@ -120,6 +120,26 @@ test('build: refuses a secret key, a non-https backend and a malformed VAPID key
   }
 });
 
+test('build: a production build accepts only the production project, and a development build never accepts it', () => {
+  const prodFile = join(refDir, 'prod-ref');
+  writeFileSync(prodFile, 'fakeproductionref00\n');
+  const prod = { ...good, OURVIYO_PWA_TARGET: 'production', OURVIYO_PROD_PROJECT_REF_FILE: prodFile };
+  const cases: [Record<string, string>, RegExp][] = [
+    [{ ...prod }, /not the production project/],                                                   // the development backend
+    [{ ...prod, EXPO_PUBLIC_SUPABASE_URL: 'https://fakeproductionref00.supabase.co.evil.test' }, /not the production project/],
+    [{ ...prod, OURVIYO_PROD_PROJECT_REF_FILE: join(refDir, 'absent') }, /production project ref file cannot be read/],
+    [{ ...good, EXPO_PUBLIC_SUPABASE_URL: 'https://fakeproductionref00.supabase.co' }, /not the development project/],   // a development build, production backend
+    [{ ...prod, OURVIYO_PROD_PROJECT_REF_FILE: refFile }, /refs are the same|same/],
+    [{ ...good, OURVIYO_PWA_TARGET: 'staging' }, /must be development or production/],
+  ];
+  for (const [env, message] of cases) {
+    const r = build(env);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, message);
+    assert.doesNotMatch(r.stdout + r.stderr, /fakedevelopmentref00|fakeproductionref00/);
+  }
+});
+
 test('build: refuses a backend that is not the development project, and a missing or empty ref file, without printing the ref', () => {
   const empty = join(refDir, 'empty');
   writeFileSync(empty, '');

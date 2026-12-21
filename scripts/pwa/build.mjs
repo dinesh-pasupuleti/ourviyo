@@ -4,17 +4,26 @@
 //   EXPO_PUBLIC_VAPID_PUBLIC_KEY=... node scripts/pwa/build.mjs
 //   (or: node --env-file=<file> scripts/pwa/build.mjs). Only the four public values are read; none is printed.
 //
-// It builds only against the DEVELOPMENT project: the backend hostname must be <ref>.supabase.co for the project ref stored in
-// the main checkout's supabase/.temp/project-ref (another file: OURVIYO_DEV_PROJECT_REF_FILE). The ref is never printed.
+// It builds only against ONE of two projects, and says which: by default the DEVELOPMENT project (the backend hostname must be
+// <ref>.supabase.co for the project ref stored in the main checkout's supabase/.temp/project-ref; another file:
+// OURVIYO_DEV_PROJECT_REF_FILE). With OURVIYO_PWA_TARGET=production it builds only against the PRODUCTION project (ref in
+// ~/OurviyoBackups/.prod-ref; another file: OURVIYO_PROD_PROJECT_REF_FILE) into dist-pwa-production/, and refuses the development
+// project. A ref is never printed.
 // The output is made for Cloudflare Pages: _headers is applied, and SPA fallback is automatic because there is no top-level 404.html.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const deployable = join(root, 'dist-pwa');
+const production = process.env.OURVIYO_PWA_TARGET === 'production';
+if (process.env.OURVIYO_PWA_TARGET !== undefined && !production && process.env.OURVIYO_PWA_TARGET !== 'development') {
+  console.error('pwa build: OURVIYO_PWA_TARGET must be development or production');
+  process.exit(1);
+}
+const deployable = join(root, production ? 'dist-pwa-production' : 'dist-pwa');
 const out = process.env.OURVIYO_PWA_OUT ? resolve(process.env.OURVIYO_PWA_OUT) : deployable;
 const fail = (message) => {
   console.error(`pwa build: ${message}`);
@@ -40,10 +49,22 @@ let devRef = '';
 try {
   devRef = readFileSync(refFile, 'utf8').trim();
 } catch {
-  fail('the development project ref file cannot be read, so the backend cannot be confirmed as the development project');
+  fail('the development project ref file cannot be read, so the backend cannot be confirmed');
 }
 if (!/^[a-z0-9]{10,40}$/.test(devRef)) fail('the development project ref file does not hold a project ref');
-if (supabase.hostname !== `${devRef}.supabase.co` || supabase.port !== '') fail('EXPO_PUBLIC_SUPABASE_URL is not the development project; the web app is only built against development');
+if (production) {
+  let prodRef = '';
+  try {
+    prodRef = readFileSync(process.env.OURVIYO_PROD_PROJECT_REF_FILE || join(homedir(), 'OurviyoBackups', '.prod-ref'), 'utf8').trim();
+  } catch {
+    fail('the production project ref file cannot be read, so the backend cannot be confirmed as the production project');
+  }
+  if (!/^[a-z0-9]{10,40}$/.test(prodRef)) fail('the production project ref file does not hold a project ref');
+  if (prodRef === devRef) fail('the development and production refs are the same; refusing to build');
+  if (supabase.hostname !== `${prodRef}.supabase.co` || supabase.port !== '') fail('EXPO_PUBLIC_SUPABASE_URL is not the production project; a production build is made only against production');
+} else if (supabase.hostname !== `${devRef}.supabase.co` || supabase.port !== '') {
+  fail('EXPO_PUBLIC_SUPABASE_URL is not the development project; the web app is only built against development');
+}
 const key = env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const jwtRole = () => {
   try {
@@ -138,5 +159,5 @@ writeFileSync(join(out, '_headers'), [
   ...['/', '/index.html', '/version.json', '/sw.js'].flatMap((path) => [path, '  Cache-Control: no-cache']),
   '',
 ].join('\n'));
-writeFileSync(join(out, 'version.json'), JSON.stringify({ v: version }) + '\n');
+writeFileSync(join(out, 'version.json'), JSON.stringify({ v: version }) + '\n');   // the build id only: the target is not written into a public file
 console.log(`pwa build: ${relative(root, out)}/ ready (build ${version})`);

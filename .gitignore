@@ -71,6 +71,7 @@ GoogleService-Info.plist
 
 # iPhone web app build output (scripts/pwa/build.mjs)
 dist-pwa/
+dist-pwa-production/
 
 # iPhone web app browser tests: fake-backend build, fixtures and dependencies
 tests/pwa-e2e/.build/
