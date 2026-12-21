@@ -66,3 +66,8 @@ test('the install guide has six labelled illustrations, both buttons, the in-app
   const release = JSON.parse(read('release.json')) as { ios: { webAppUrl: string } };
   assert.equal(release.ios.webAppUrl, 'https://ourviyo.expo.app');   // exclusively the production web app
 });
+
+test('the page shows no checksum, while release.json keeps it for integrity checks', () => {
+  assert.doesNotMatch(read('index.html') + read('app.js') + read('styles.css'), /checksum|SHA-256|sha256/i);
+  assert.match(read('release.json'), /"sha256": "[0-9a-f]{64}"/);
+});

@@ -49,8 +49,6 @@ function show(release) {
   const note = byId('android-note');
   note.hidden = Boolean(valid && android.published);
   note.textContent = valid ? 'Not published yet.' : 'This download is temporarily unavailable.';
-  byId('sha').textContent = android.sha256;
-  byId('checksum').hidden = false;
 
   if (WEB_APP.test(ios.webAppUrl ?? '')) {
     setLink(byId('ios-button'), ios.webAppUrl);
