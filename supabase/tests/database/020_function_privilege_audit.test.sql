@@ -147,6 +147,9 @@ insert into zz_allowed_execute values ('private.api_list_my_contributions(date,i
 -- Migration 19 (strict sections): get_today_sections; the options, state and list RPCs keep their signatures
 insert into zz_allowed_execute values ('public.get_today_sections()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_today_sections()'::regprocedure, 'authenticated');
+-- Migration 20261222110000 (late joiner notice): the caller's own circles that have not opened yet
+insert into zz_allowed_execute values ('public.get_waiting_circles()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_waiting_circles()'::regprocedure, 'authenticated');
 
 -- Migration 20 (section expectation): begin signatures replaced above (two optional parameters); the read RPCs keep their names and arguments
 

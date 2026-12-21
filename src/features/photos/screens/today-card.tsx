@@ -12,9 +12,10 @@ import { PhotoImage } from '../components/photo-image';
 import { SectionTimeline } from '../components/section-timeline';
 import { nextOptionBoundary, overdueBoundary, summarizeToday } from '../destinations.ts';
 import { deadlineText, timeLeftText } from '../eligibility.ts';
-import { useMyCircles, useMyContributions, useSectionClock, useSignedUrls, useSubmissionOptions, useTodaySections, useViewerTimeZone } from '../hooks.ts';
+import { useMyCircles, useMyContributions, useSectionClock, useSignedUrls, useSubmissionOptions, useTodaySections, useViewerTimeZone, useWaitingCircles } from '../hooks.ts';
 import { boundaryAnnouncement, buildDays, nextRefreshAt } from '../sections.ts';
 import { serverNow } from '../server-clock.ts';
+import { waitingText } from '../waiting.ts';
 
 /**
  * Today on the home screen: one section timeline per circle (strict time sections) and a short summary for any circle still
@@ -28,21 +29,25 @@ export function TodayCard() {
   const options = useSubmissionOptions();
   const sections = useTodaySections();
   const mine = useMyContributions();
+  const waitingRes = useWaitingCircles();
 
   const rows = sections.resource.status === 'ready' ? sections.resource.data : [];
   const opts = options.resource.status === 'ready' ? options.resource.data : [];
   const list = circles.resource.status === 'ready' ? circles.resource.data : [];
   const fetchedAt = Math.max(sections.resource.status === 'ready' ? sections.resource.at : 0, options.resource.status === 'ready' ? options.resource.at : 0);
+  const waiting = waitingRes.resource.status === 'ready' ? waitingRes.resource.data : [];
   const order = list.map((c) => c.id);
-  const boundaries = [nextRefreshAt(buildDays(rows, order, fetchedAt, tz)), nextOptionBoundary(opts, fetchedAt)].filter((t): t is number => t !== null);
+  const boundaries = [nextRefreshAt(buildDays(rows, order, fetchedAt, tz)), nextOptionBoundary(opts, fetchedAt), ...waiting.map((w) => w.opensAtMs)].filter((t): t is number => t !== null);
   const { refetch: refetchSections } = sections;
   const { refetch: refetchOptions } = options;
+  const { refetch: refetchWaiting } = waitingRes;
   const { reload } = mine;
   const refresh = useCallback(() => {
     void refetchSections();
     void refetchOptions();
+    void refetchWaiting();
     void reload();
-  }, [refetchSections, refetchOptions, reload]);
+  }, [refetchSections, refetchOptions, refetchWaiting, reload]);
   const clockNow = useSectionClock({ refreshAtMs: boundaries.length ? Math.min(...boundaries) : null, overdueBoundary: overdueBoundary(opts, fetchedAt) }, fetchedAt, refresh);
   const now = Math.max(clockNow, fetchedAt);
   const days = buildDays(rows, order, now, tz);
@@ -95,7 +100,17 @@ export function TodayCard() {
           {legacy.kind === 'open' ? <Button label="Add a photo" onPress={add} /> : null}
         </Card>
       ) : null}
-      {days.length === 0 && legacy.kind === 'none' ? <ThemedText themeColor="textSecondary">There are no moments to show right now.</ThemedText> : null}
+      {waiting.map((w) => {
+        const text = waitingText(w, tz);
+        return (
+          <Card key={w.circleId}>
+            <ThemedText type="heading">{list.find((c) => c.id === w.circleId)?.name ?? 'Circle'}</ThemedText>
+            <ThemedText type="bodyStrong" accessibilityLiveRegion="polite">{text.headline}</ThemedText>
+            <ThemedText themeColor="textSecondary">{text.detail}</ThemedText>
+          </Card>
+        );
+      })}
+      {days.length === 0 && legacy.kind === 'none' && waiting.length === 0 ? <ThemedText themeColor="textSecondary">There are no moments to show right now.</ThemedText> : null}
       <Button label="My photos" variant="secondary" onPress={() => router.push('/my-photos')} />
     </View>
   );

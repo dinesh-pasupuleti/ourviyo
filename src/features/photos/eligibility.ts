@@ -72,7 +72,7 @@ export function quotaText(limit: number, used: number): string {
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
 /** Wall clock in a zone as UTC-fields of a shifted instant (DST-aware via the existing offset helper; no shortOffset). */
-function wall(ms: number, tz: string): Date | null {
+export function wall(ms: number, tz: string): Date | null {
   const off = offsetMinutes(tz, new Date(ms));
   return off === null ? null : new Date(ms + off * 60_000);
 }

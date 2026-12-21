@@ -9,6 +9,7 @@ import { infoForCode, removalMessage } from './submission-errors.ts';
 import type { ApiFailure, BeginResult, CommitResult, Expectation, StateResult, UploadResult } from './submission-machine.ts';
 import type { CaptureParams } from './submission-runner.ts';
 import { parseSectionRows, type SectionRow } from './sections.ts';
+import { parseWaitingRows, type WaitingCircle } from './waiting.ts';
 import type { Contribution, ContributionCursor, ContributionPage, SubmissionOption } from './types.ts';
 
 /** Only this file talks to Supabase for photos. Nothing here logs; no path, URL, caption or id leaves the device except to the backend. */
@@ -67,6 +68,17 @@ export async function getTodaySections(): Promise<Result<SectionRow[]>> {
     const rtt = Date.now() - sentAt;
     const rows = parseSectionRows(data ?? [], sentAt + Math.round(rtt / 2));
     return { ok: true, value: rtt <= 3000 ? rows : rows.map((r) => ({ ...r, precise: false })) };
+  } catch (e) {
+    return bad(e);
+  }
+}
+
+/** The caller's own circles that have not opened for them yet (they joined after the day was frozen), with when they open. */
+export async function getWaitingCircles(): Promise<Result<WaitingCircle[]>> {
+  try {
+    const { data, error, status } = await getSupabase().rpc('get_waiting_circles');
+    if (error) return bad(error, status);
+    return { ok: true, value: parseWaitingRows(data ?? []) };
   } catch (e) {
     return bad(e);
   }

@@ -8,7 +8,7 @@ import type { AuthFailure } from '../auth/errors.ts';
 import { useMyCircles } from '../circles/hooks.ts';
 import { useResource } from '../circles/use-resource.ts';
 import { createRecheckBudget, startBoundaryTimers, type BoundaryPlan, type Timers } from './boundary-refresh.ts';
-import { getSubmissionOptions, getTodaySections, listMyContributions } from './api.ts';
+import { getSubmissionOptions, getTodaySections, getWaitingCircles, listMyContributions } from './api.ts';
 import { subscribeRefresh } from '@/lib/refresh';
 import { usePhotos } from './provider.tsx';
 import { rememberServerClock, type ClockAnchor } from './server-clock.ts';
@@ -36,6 +36,17 @@ export function useSubmissionOptions() {
   const { changeToken } = usePhotos();
   const load = useCallback(async () => anchorClock(await getSubmissionOptions()), []);
   const r = useResource(load);
+  const { refetch } = r;
+  useEffect(() => {
+    if (changeToken > 0) void refetch();
+  }, [changeToken, refetch]);
+  return r;
+}
+
+/** Circles the member joined after their day was frozen, with when they open. Asked again with the sections, and when one opens. */
+export function useWaitingCircles() {
+  const { changeToken } = usePhotos();
+  const r = useResource(getWaitingCircles);
   const { refetch } = r;
   useEffect(() => {
     if (changeToken > 0) void refetch();

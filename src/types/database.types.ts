@@ -1524,6 +1524,15 @@ export type Database = {
           state: string
         }[]
       }
+      get_waiting_circles: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          circle_id: string
+          first_eligible_date: string
+          opens_at: string
+          server_now: string
+        }[]
+      }
       leave_circle: { Args: { p_circle: string }; Returns: undefined }
       list_blocked_members: {
         Args: Record<PropertyKey, never>
