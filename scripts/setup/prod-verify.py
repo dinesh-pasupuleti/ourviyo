@@ -71,8 +71,9 @@ for key in d["surface"]:
 
 checks = {
     "every application table has RLS": all(t.endswith("rls=true") for t in p["surface"]["tables_rls"]),
-    # api_gate() is PostgREST's pre-request: every API role must be able to run it, and it does nothing for anon (migration 33)
-    "nothing but the request gate is open to anon": [g for g in p["surface"]["function_grants"] if g.endswith(" anon")] in ([], ["api_gate() anon"]) and not any(" anon " in g for g in p["surface"]["table_grants"] or []),
+    # exactly: PostgREST's pre-request gate, which does nothing for anon (migration 33), and the signed-out app's question
+    # "can a new account be made now", which says nothing about any address (migration 34)
+    "only the request gate and registration status are open to anon": sorted(g for g in p["surface"]["function_grants"] if g.endswith(" anon")) == sorted(["api_gate() anon", "private.api_registration_status() anon", "registration_status() anon"]) and not any(" anon " in g for g in p["surface"]["table_grants"] or []),
     "photo bucket is private": all("public=false" in b for b in p["surface"]["buckets"]),
     "no client read or delete policy on stored photos": not any(x.startswith("storage.objects") and x.split()[2] in ("SELECT", "DELETE", "UPDATE", "ALL") for x in p["surface"]["policies"]),
     "pg_graphql is not installed": "pg_graphql" not in p["surface"]["extensions"],
