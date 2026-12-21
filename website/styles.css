@@ -119,3 +119,9 @@ footer { text-align: center; padding: 48px 0 max(32px, env(safe-area-inset-botto
   .guide ol.visual { grid-template-columns: repeat(3, 1fr); gap: 28px 20px; }
   .visual figcaption { font-size: 0.9375rem; }
 }
+
+/* About: a short, calm paragraph between the hero and the install buttons */
+.about { text-align: center; }
+.about .section-title { margin-bottom: 12px; }
+.about p { max-width: 36rem; margin-inline: auto; font-size: 1.0625rem; line-height: 1.65; color: var(--text-secondary); text-wrap: pretty; }
+@media (min-width: 40rem) { .about p { font-size: 1.125rem; } }

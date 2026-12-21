@@ -71,3 +71,9 @@ test('the page shows no checksum, while release.json keeps it for integrity chec
   assert.doesNotMatch(read('index.html') + read('app.js') + read('styles.css'), /checksum|SHA-256|sha256/i);
   assert.match(read('release.json'), /"sha256": "[0-9a-f]{64}"/);
 });
+
+test('the page explains how Ourviyo works above the install buttons', () => {
+  const html = read('index.html');
+  assert.ok(html.indexOf('id="about-title"') > 0 && html.indexOf('id="about-title"') < html.indexOf('id="android-button"'));
+  assert.match(html, /choose 1, 4 or 6 photos per person per day/);
+});
