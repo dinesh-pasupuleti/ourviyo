@@ -130,8 +130,8 @@ export async function vapidAuthorization(v: VapidConfig, origin: string, nowMs: 
 }
 
 const TEXT: Record<Kind, { title: string; body: string }> = {
-  capture: { title: 'Time for a moment', body: 'Your photo window is open.' },
-  highlight: { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.' },
+  capture: { title: "Don't miss your moment!", body: 'Your photo window closes in 30 minutes.' },
+  highlight: { title: 'Your memories are ready!', body: "Relive yesterday's moments together." },
 };
 export type WebMessage = { kind: Kind; story_id: string | null; tag: string; claim_id?: string };
 

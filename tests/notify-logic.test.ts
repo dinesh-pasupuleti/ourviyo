@@ -29,7 +29,9 @@ test('messages are neutral and the data payload is the allow-list only', () => {
     assert.equal(m.priority, kind === 'capture' ? 'high' : 'default');
     assert.equal(m.tag, kind);
     assert.ok(Object.keys(m.data).every((k) => ['v', 'k', 's', 't'].includes(k)));
-    assert.ok(!/[0-9]/.test(m.title + m.body), 'no counts or numbers in visible text');
+    // the owner-approved wording, and nothing that varies with the row: no counts, names or times other than the fixed "30 minutes" of the reminder
+    const approved = kind === 'capture' ? ["Don't miss your moment!", 'Your photo window closes in 30 minutes.'] : ['Your memories are ready!', "Relive yesterday's moments together."];
+    assert.deepEqual([m.title, m.body], approved);
     assert.ok(!/https?:|ourviyo:/i.test(JSON.stringify(m.data)), 'never a URL');
   }
   const cap = buildMessages(parseRecheckRows([row({ kind: 'capture', story_id: null })])!.rows[0])[0];

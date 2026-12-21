@@ -41,8 +41,8 @@ export const MAX_PAYLOAD_BYTES = 4096;
 
 // fixed neutral text (First Light voice); nothing here depends on who or what the content is
 const TEXT: Record<Kind, { title: string; body: string }> = {
-  capture: { title: 'Time for a moment', body: 'Your photo window is open.' },
-  highlight: { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.' },
+  capture: { title: "Don't miss your moment!", body: 'Your photo window closes in 30 minutes.' },
+  highlight: { title: 'Your memories are ready!', body: "Relive yesterday's moments together." },
 };
 
 export function isRecord(v: unknown): v is Record<string, unknown> {

@@ -132,10 +132,10 @@ console.log('the real sw.js in Chromium, push delivered through the DevTools pro
   };
   try {
     let n = await push(JSON.stringify({ v: 1, k: 'highlight', s: L.STORY, t: L.TAG, title: 'injected', body: 'injected' }));
-    check(n.length === 1 && n[0].title === 'Your highlights are ready' && n[0].body === 'Open Ourviyo to watch.', 'highlight: fixed text, server text ignored ' + JSON.stringify(n));
+    check(n.length === 1 && n[0].title === 'Your memories are ready!' && n[0].body === "Relive yesterday's moments together.", 'highlight: fixed text, server text ignored ' + JSON.stringify(n));
     check(n[0] && !('title' in (n[0].data ?? {})), 'only v, k, s, t are kept');
     n = await push(JSON.stringify({ v: 1, k: 'capture', t: L.TAG }));
-    check(n.length === 1 && n[0].title === 'Time for a moment', 'capture: fixed text');
+    check(n.length === 1 && n[0].title === "Don't miss your moment!", 'capture: fixed text');
     n = await push('not json');
     check(n.length === 1 && n[0].title === 'Ourviyo', 'garbage still shows a (neutral) notification');
     check((await page.evaluate(async () => (await caches.keys()).length)) === 0, 'the worker created no caches');

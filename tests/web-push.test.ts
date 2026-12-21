@@ -106,8 +106,8 @@ test('declarative payload (iOS 18.4+): magic number, fixed text, an absolute nav
   assert.equal(p.web_push, 8030);
   assert.deepEqual(Object.keys(p).sort(), ['notification', 'web_push']);
   assert.deepEqual(Object.keys(p.notification).sort(), ['body', 'data', 'navigate', 'silent', 'title']);
-  assert.equal(p.notification.title, 'Your highlights are ready');
-  assert.equal(p.notification.body, 'Open Ourviyo to watch.');
+  assert.equal(p.notification.title, 'Your memories are ready!');
+  assert.equal(p.notification.body, "Relive yesterday's moments together.");
   assert.equal(p.notification.silent, false, 'always a visible notification');
   assert.deepEqual(p.notification.data, { v: 1, k: 'highlight', s: S, t: TAG, c: C });
   const nav = new URL(p.notification.navigate);
@@ -115,7 +115,7 @@ test('declarative payload (iOS 18.4+): magic number, fixed text, an absolute nav
   assert.equal(nav.pathname, '/');
   assert.deepEqual(JSON.parse(decodeURIComponent(nav.hash.slice('#ovn='.length))), { v: 1, k: 'highlight', t: TAG, s: S }, 'no claim id in the address');
   const cap = JSON.parse(text(webPayload({ kind: 'capture', story_id: null, tag: TAG, claim_id: C }, ORIGIN)));
-  assert.equal(cap.notification.title, 'Time for a moment');
+  assert.equal(cap.notification.title, "Don't miss your moment!");
   assert.deepEqual(cap.notification.data, { v: 1, k: 'capture', t: TAG, c: C });
 });
 test('a declarative message and a classic one are padded to the same length', async () => {

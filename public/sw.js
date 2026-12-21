@@ -1,8 +1,8 @@
 // Ourviyo web push. Push and notification clicks only: there is deliberately no fetch handler and no cache, so private
 // photos and API responses are never stored by this worker (docs/PWA.md).
 const TEXT = {
-  capture: { title: 'Time for a moment', body: 'Your photo window is open.' },
-  highlight: { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.' },
+  capture: { title: "Don't miss your moment!", body: 'Your photo window closes in 30 minutes.' },
+  highlight: { title: 'Your memories are ready!', body: "Relive yesterday's moments together." },
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TAG = /^[0-9a-f]{16}$/;

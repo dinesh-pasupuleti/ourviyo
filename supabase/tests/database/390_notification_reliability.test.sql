@@ -62,9 +62,9 @@ select is(pg_temp.zr_row(1) || ',' || pg_temp.zr_row(2) || ',' || pg_temp.zr_row
 select pg_temp.zr_post(4, 'ready', timestamptz '2026-06-15 22:30:00+05:30');
 select is(pg_temp.zr_claims(timestamptz '2026-06-15 23:30:05+05:30'), 'none', '8 a ready photo suppresses that section''s reminder');
 select is(private.notify_work_due(timestamptz '2026-06-15 23:30:05+05:30'), false, '9 and it does not count as due work');
-select private.drop_unsendable_reminders(timestamptz '2026-06-16 00:04:00+05:30');
-select is(pg_temp.zr_row(4), 'pending', '10 it stays pending for 35 minutes, so a removed photo can make it eligible again');
-select private.drop_unsendable_reminders(timestamptz '2026-06-16 00:05:30+05:30');
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 23:34:00+05:30');
+select is(pg_temp.zr_row(4), 'pending', '10 it stays pending for 5 minutes, so a removed photo can make it eligible again');
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 23:35:30+05:30');
 select is(pg_temp.zr_row(4), 'skipped/section_filled', '11 then it is closed as section_filled, not as late');
 
 -- ===== a genuinely missed reminder is still late =====

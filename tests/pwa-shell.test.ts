@@ -68,8 +68,8 @@ test('service worker: fixed text per kind, whatever the payload says', async () 
   await w.push(JSON.stringify({ v: 1, k: 'highlight', s: STORY, t: TAG, title: 'injected', body: 'injected', url: 'https://example.test' }));
   await w.push(JSON.stringify({ v: 1, k: 'capture', t: TAG }));
   assert.deepEqual(w.shown, [
-    { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.', data: { v: 1, k: 'highlight', s: STORY, t: TAG } },
-    { title: 'Time for a moment', body: 'Your photo window is open.', data: { v: 1, k: 'capture', t: TAG } },
+    { title: 'Your memories are ready!', body: "Relive yesterday's moments together.", data: { v: 1, k: 'highlight', s: STORY, t: TAG } },
+    { title: "Don't miss your moment!", body: 'Your photo window closes in 30 minutes.', data: { v: 1, k: 'capture', t: TAG } },
   ]);
 });
 test('service worker: every push shows a notification, also a malformed or empty one', async () => {
@@ -166,8 +166,8 @@ test('service worker: a declarative message shows the same fixed text and keeps 
   await w.push(declarative('highlight', { v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM }));
   await w.push(declarative('capture', { v: 1, k: 'capture', t: TAG }));
   assert.deepEqual(w.shown, [
-    { title: 'Your highlights are ready', body: 'Open Ourviyo to watch.', data: { v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM } },
-    { title: 'Time for a moment', body: 'Your photo window is open.', data: { v: 1, k: 'capture', t: TAG } },
+    { title: 'Your memories are ready!', body: "Relive yesterday's moments together.", data: { v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM } },
+    { title: "Don't miss your moment!", body: 'Your photo window closes in 30 minutes.', data: { v: 1, k: 'capture', t: TAG } },
   ]);
   const bad = worker([]);
   await bad.push(JSON.stringify({ web_push: 8030, notification: { title: 'x', data: { v: 1, k: 'capture', t: 'nope' } } }));

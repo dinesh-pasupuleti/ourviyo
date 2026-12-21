@@ -219,7 +219,7 @@ create temp table zd_pp as select pg_temp.zd_post(6, 7, timestamptz '2026-06-15 
 select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:01:00+00', 100) where user_id = pg_temp.zd_u(7)), 0::bigint, '57d a filled section is not reminded');
 select is((select r.status from public.capture_reminders r where r.user_id = pg_temp.zd_u(7) and r.story_id = pg_temp.zd_story(6) and r.k = 1), 'pending', '57e but its reminder is left pending, not closed');
 delete from public.daily_posts where id = (select id from zd_pp);
-select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:05:00+00', 100) where user_id = pg_temp.zd_u(7)), 1::bigint, '57g after the photo is removed the reminder is eligible again while the section is open');
+select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:04:00+00', 100) where user_id = pg_temp.zd_u(7)), 1::bigint, '57g after the photo is removed the reminder is eligible again while the section is open');
 -- an account that has not onboarded never gets a highlight
 update public.story_member_reveals set notify_status = 'pending', notify_claim_id = null, notify_claimed_at = null, notify_skip_reason = null where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(2);
 update public.profiles set onboarded_at = null where id = pg_temp.zd_u(2);
@@ -244,7 +244,7 @@ select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-1
 select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(8) and r.story_id = pg_temp.zd_story(7) and r.k = 1), 'late', '57n it is dropped as late');
 select pg_temp.zd_circle(8, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[9]);
 update public.notification_prefs set quiet_hours_start = '09:30', quiet_hours_end = '10:20' where user_id = pg_temp.zd_u(9);
-select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:05:00+00');
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:04:00+00');
 select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(9) and r.story_id = pg_temp.zd_story(8) and r.k = 1), 'quiet_hours', '57o the tick drops it as soon as it falls due inside quiet hours (no dispatcher run needed)');
 select is(private.drop_unsendable_reminders(timestamptz '2026-06-15 10:05:00+00'), 0, '57p dropping is idempotent');
 -- a member with no usable token: the reminder is handed back untouched and stays eligible
@@ -253,7 +253,7 @@ insert into public.push_tokens (token, user_id, platform) values (pg_temp.zd_tok
 select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:02:00+00', 100) where user_id = pg_temp.zd_u(3)), 0::bigint, '57q a token with no live session is not used');
 select is((select r.status from public.capture_reminders r where r.user_id = pg_temp.zd_u(3) and r.story_id = pg_temp.zd_story(9) and r.k = 1), 'pending', '57r and the reminder stays pending (not closed)');
 select pg_temp.zd_fix();
-select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:05:00+00', 100) where user_id = pg_temp.zd_u(3)), 1::bigint, '57s once the account has a live token it is sent while the section is open');
+select is((select count(*) from private.notify_claim_work(timestamptz '2026-06-15 10:04:00+00', 100) where user_id = pg_temp.zd_u(3)), 1::bigint, '57s once the account has a live token it is sent while the section is open');
 -- a token not re-registered for 14 days is no longer live
 update public.push_tokens set updated_at = timestamptz '2026-05-01 00:00+00' where token = pg_temp.zd_tok(33);
 select is(private.has_live_push_token(pg_temp.zd_u(3), timestamptz '2026-06-15 10:06:00+00'), false, '57t a device not seen for 14 days stops being used');
@@ -272,24 +272,24 @@ insert into public.push_deliveries (id, user_id, token_hash, kind, ticket_id, cr
 select private.notify_settle_receipts_core(jsonb_build_array(jsonb_build_object('id', '00000000-0000-4000-8000-000003100098', 'status', 'error', 'error', 'DeviceNotRegistered')));
 select is((select count(*) from public.push_tokens where token = pg_temp.zd_tok(42)), 1::bigint, '57v a replayed receipt for an already-settled delivery deletes nothing');
 
--- the send instant inside quiet hours, evaluated after they end (within the 35 minutes): dropped as quiet_hours
-update public.notification_prefs set quiet_hours_start = '09:30', quiet_hours_end = '10:20' where user_id = pg_temp.zd_u(4);
+-- the send instant inside quiet hours, evaluated after they end (within the 5 minutes): dropped as quiet_hours
+update public.notification_prefs set quiet_hours_start = '09:30', quiet_hours_end = '10:02' where user_id = pg_temp.zd_u(4);
 insert into public.push_tokens (token, user_id, platform, updated_at, session_id) values (pg_temp.zd_tok(43), pg_temp.zd_u(4), 'ios', timestamptz '2026-06-14 00:00+00', pg_temp.zd_s(4));
-select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:25:00+00');
-select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(4) and r.story_id = pg_temp.zd_story(10) and r.k = 1), 'quiet_hours', '57w the send time (10:00) was inside quiet hours: dropped when first seen at 10:25, after they ended');
--- the 35 minute lateness boundary
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:04:00+00');
+select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(4) and r.story_id = pg_temp.zd_story(10) and r.k = 1), 'quiet_hours', '57w the send time (10:00) was inside quiet hours: dropped when first seen at 10:04, after they ended (10:02)');
+-- the 5 minute lateness boundary (the reminder says the window closes in 30 minutes)
 select pg_temp.zd_circle(11, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[2]);
-select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:34:59+00');
-select is((select r.status from public.capture_reminders r where r.user_id = pg_temp.zd_u(2) and r.story_id = pg_temp.zd_story(11) and r.k = 1), 'pending', '57x 34 minutes 59 seconds late is still sendable');
-select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:35:00+00');
-select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(2) and r.story_id = pg_temp.zd_story(11) and r.k = 1), 'late', '57y at exactly 35 minutes late it is dropped');
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:04:59+00');
+select is((select r.status from public.capture_reminders r where r.user_id = pg_temp.zd_u(2) and r.story_id = pg_temp.zd_story(11) and r.k = 1), 'pending', '57x 4 minutes 59 seconds late is still sendable');
+select private.drop_unsendable_reminders(timestamptz '2026-06-15 10:05:00+00');
+select is((select r.skip_reason from public.capture_reminders r where r.user_id = pg_temp.zd_u(2) and r.story_id = pg_temp.zd_story(11) and r.k = 1), 'late', '57y at exactly 5 minutes late it is dropped');
 -- the capture lifecycle after a recheck: ttl, complete, and the claim row
 create temp table zd_cap as select claim_id from public.notification_claims where user_id = pg_temp.zd_u(7) and kind = 'capture' and state = 'claimed';
 select is((select count(*) from zd_cap), 1::bigint, '57z control: user 7 has an open capture claim from 57g');
-create temp table zd_caprc as select * from private.notify_recheck_core(timestamptz '2026-06-15 10:05:30+00', array(select claim_id from zd_cap));
+create temp table zd_caprc as select * from private.notify_recheck_core(timestamptz '2026-06-15 10:04:30+00', array(select claim_id from zd_cap));
 select is((select count(*) from zd_caprc), 1::bigint, '57za the capture claim passes its recheck');
-select ok((select ttl_seconds between 60 and 7200 and kind = 'capture' and story_id is null from zd_caprc), '57zb its lifetime ends with the section (never a story id for a reminder)');
-select is(private.notify_complete_core(timestamptz '2026-06-15 10:05:40+00', (select claim_id from zd_cap), jsonb_build_array(jsonb_build_object('token', pg_temp.zd_tok(75), 'status', 'ok', 'ticket_id', 'ticket-capt-0001')), false), 'sent', '57zc completing a capture claim marks it sent');
+select ok((select ttl_seconds between 60 and 300 and kind = 'capture' and story_id is null from zd_caprc), '57zb its lifetime is at most what is left of the 5 minutes after it was due, and never a story id for a reminder');
+select is(private.notify_complete_core(timestamptz '2026-06-15 10:04:40+00', (select claim_id from zd_cap), jsonb_build_array(jsonb_build_object('token', pg_temp.zd_tok(75), 'status', 'ok', 'ticket_id', 'ticket-capt-0001')), false), 'sent', '57zc completing a capture claim marks it sent');
 select is((select status || '/' || (sent_at is not null)::text from public.capture_reminders where user_id = pg_temp.zd_u(7) and story_id = pg_temp.zd_story(6) and k = 1), 'sent/true', '57zd and its reminder row is sent with a time');
 -- complete input matrix (atomic: a refused call changes nothing)
 insert into public.notification_claims (claim_id, user_id, local_date, kind, state, dispatched_at, created_at) values
