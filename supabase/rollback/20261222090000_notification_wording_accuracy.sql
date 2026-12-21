@@ -206,6 +206,6 @@ end $$;
 
 drop function private.notify_overdue_work(timestamptz);
 
-revoke all on function private.notify_work_due(timestamptz), private.drop_unsendable_reminders(timestamptz), private.notify_overdue_work(timestamptz),
+revoke all on function private.notify_work_due(timestamptz), private.drop_unsendable_reminders(timestamptz),
   private.notify_recheck_core(timestamptz, uuid[]), private.scheduler_tick(timestamptz)
   from public, anon, authenticated, service_role;
