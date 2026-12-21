@@ -20,3 +20,6 @@ The iPhone version is a web app saved to the Home Screen (docs/PWA.md): set `ios
 ## Privacy and terms
 `privacy.html` and `terms.html` are generated from `src/features/legal/content.ts`:
 `node --experimental-strip-types scripts/make-website-legal.mjs`. `tests/website.test.ts` fails if they differ.
+
+## iPhone install pictures
+`install-1.svg` to `install-6.svg` are drawn illustrations (each says so on its face), not screenshots. Regenerate with `python3 -I scripts/make-website-install-steps.py website`. Replace them with real screenshots only if they show the real app and no personal data.

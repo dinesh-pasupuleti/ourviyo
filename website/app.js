@@ -21,8 +21,7 @@ function prioritise(platform) {
     // both stay visible; the visitor's own platform only goes first
     container.prepend(mine);                                             // moved in the DOM, so reading order matches
   }
-  const other = platform === 'android' ? 'ios' : 'android';
-  byId(`${other}-button`).classList.add('secondary');
+  const other = platform === 'android' ? 'ios' : 'android';   // stays visible and equally prominent; only the order changes
   byId('guides').querySelector(`[data-for="${other}"]`).open = false;
 }
 
@@ -63,9 +62,34 @@ function show(release) {
   }
 }
 
+// Chat apps open links in a built-in browser that cannot install anything. Say so, with the right way out for this phone.
+function inAppBrowser(platform) {
+  const ua = navigator.userAgent;
+  const named = /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|Snapchat|TikTok|musical_ly|Twitter|LinkedInApp|MicroMessenger|Telegram/i.test(ua);
+  const iosWebView = platform === 'ios' && !/Safari\//.test(ua);                    // a Safari-based browser always says Safari; a web view does not
+  const iosOtherBrowser = platform === 'ios' && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
+  if (!(named || iosWebView || iosOtherBrowser)) return;
+  const steps = byId('inapp-steps');
+  const add = (text) => { const li = document.createElement('li'); li.textContent = text; steps.append(li); };
+  if (platform === 'ios') {
+    byId('inapp-text').textContent = iosOtherBrowser && !named ? 'On iPhone, Ourviyo installs from Safari. Please open this page in Safari.' : 'You are viewing this page inside another app (such as WhatsApp or Instagram). On iPhone, Ourviyo installs from Safari.';
+    add('Tap the Share or ⋯ button of this page (or the compass icon).');
+    add('Choose Open in Safari (or Open in Browser).');
+    add('If you cannot find it, copy this page’s address, open Safari and paste it in.');
+  } else {
+    byId('inapp-text').textContent = 'You are viewing this page inside another app (such as WhatsApp or Instagram). The download works from Chrome or your usual browser.';
+    add('Tap the ⋮ or ⋯ menu of this page.');
+    add('Choose Open in Chrome (or Open in Browser).');
+    add('Then tap Download for Android.');
+  }
+  byId('inapp').hidden = false;
+}
+
 setLink(byId('android-button'), null);
 setLink(byId('ios-button'), null);
-prioritise(detectPlatform());
+const platform = detectPlatform();
+prioritise(platform);
+inAppBrowser(platform);
 fetch('release.json', { cache: 'no-cache' })
   .then((response) => (response.ok ? response.json() : Promise.reject(new Error('unavailable'))))
   .then(show)

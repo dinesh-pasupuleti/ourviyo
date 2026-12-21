@@ -48,3 +48,21 @@ test('the support page gives the address for help, reports and privacy requests'
   assert.ok(page.includes(`href="mailto:${SUPPORT_EMAIL}"`));
   for (const words of [/invitation/i, /report/i, /block/i, /delete your account/i, /privacy/i, /24 hours/]) assert.match(page, words);
 });
+
+test('the install guide has six labelled illustrations, both buttons, the in-app browser notice and no beta or development text', () => {
+  const html = read('index.html');
+  for (let i = 1; i <= 6; i++) {
+    assert.ok(html.includes(`src="install-${i}.svg"`), `step ${i} image`);
+    const svg = read(`install-${i}.svg`);
+    assert.match(svg, /Illustration, not a real screenshot/);   // never passed off as a real screenshot
+    assert.match(svg, /role="img" aria-label="[^"]{20,}"/);
+  }
+  assert.match(html, /Add to Home Screen/);
+  assert.match(html, /Open as Web App/);
+  assert.match(html, /No App Store needed/);
+  assert.ok(html.includes('id="inapp"'));
+  assert.doesNotMatch(html + read('app.js') + read('release.json'), /testflight|beta|ios-preview|development/i);
+  for (const link of ['support.html', 'privacy.html', 'terms.html']) assert.ok(html.includes(`href="${link}"`), link);
+  const release = JSON.parse(read('release.json')) as { ios: { webAppUrl: string } };
+  assert.equal(release.ios.webAppUrl, 'https://ourviyo.expo.app');   // exclusively the production web app
+});

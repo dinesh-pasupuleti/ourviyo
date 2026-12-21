@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Ourviyo: download for Android</title>
+  <title>Ourviyo: install on Android and iPhone</title>
   <meta name="description" content="Ourviyo is a private memories app for close friends. Free to join with your email.">
   <meta name="robots" content="noindex, nofollow">
   <meta name="color-scheme" content="light dark">
@@ -31,20 +31,27 @@
       <p class="wordmark">Ourviyo</p>
       <h1>Your day together,<br>revealed at 8&nbsp;AM.</h1>
       <p class="lead">A private place for close friends to share a few photos a day, then relive them together the next morning.</p>
-      <p class="badge"><span class="dot" aria-hidden="true"></span><span><span id="channel">Out now on Android</span> · Open to everyone</span></p>
+      <p class="badge"><span class="dot" aria-hidden="true"></span><span><span id="channel">Out now on Android and iPhone</span> · Open to everyone</span></p>
     </header>
 
     <section class="card download" aria-labelledby="get-title">
-      <h2 id="get-title">Get the app</h2>
+      <h2 id="get-title">Get Ourviyo, free</h2>
+      <p class="free">Free to install and free to use. <strong>No App Store needed</strong>, and no account fees.</p>
       <div class="actions" id="actions">
         <a class="button" id="android-button" data-for="android">Download for Android</a>
         <a class="button ios" id="ios-button" data-for="ios"><span id="ios-label">Install on iPhone</span><span class="tag" id="ios-tag" hidden>Coming Soon</span></a>
       </div>
       <p class="meta" id="android-meta">Loading release details…</p>
       <p class="hint" id="android-note" hidden></p>
-      <p class="meta" id="ios-meta">iPhone: opens in Safari, then add it to your Home Screen.</p>
+      <p class="meta" id="ios-meta">iPhone: opens in Safari, then you add it to your Home Screen.</p>
       <noscript><p class="hint">Turn on JavaScript to see the download links.</p></noscript>
     </section>
+
+    <aside class="card inapp" id="inapp" role="note" hidden>
+      <h2>Open this page in your browser first</h2>
+      <p id="inapp-text">You are viewing this page inside another app (such as WhatsApp or Instagram). Installing only works from your browser.</p>
+      <ol id="inapp-steps"></ol>
+    </aside>
 
     <aside class="card invite" aria-labelledby="invite-title">
       <h2 id="invite-title">Open to everyone</h2>
@@ -64,29 +71,30 @@
       <h2 id="install-title" class="section-title">Installing</h2>
       <div class="guides" id="guides">
         <details class="card guide" data-for="android" open>
-          <summary><h3>Android</h3><span class="sub">Android 7 or later</span></summary>
-          <ol>
+          <summary><h3>Android</h3><span class="sub">Android 7 or later · about a minute</span></summary>
+          <ol class="plain">
             <li>Open this page in <strong>Chrome</strong> or your usual browser, not inside a chat app.</li>
             <li>Tap <strong>Download for Android</strong> and wait for the file to finish.</li>
-            <li>Open the downloaded file. If Android asks, allow your browser to <strong>install unknown apps</strong>.</li>
-            <li>This app is not from the Play Store, so Play Protect may warn you. Continue only if you downloaded it from this page.</li>
-            <li>Tap <strong>Install</strong>, open Ourviyo and sign in with your email.</li>
+            <li>Tap the downloaded file (or <strong>Open</strong> in the download notice). If Android asks, tap <strong>Settings</strong> and allow your browser to <strong>install unknown apps</strong>, then go back.</li>
+            <li>The app is not from the Play Store, so Play Protect may show a warning. Continue only because you downloaded it from this page.</li>
+            <li>Tap <strong>Install</strong>, open Ourviyo, and sign in with your email.</li>
           </ol>
           <p class="hint">To update, download the newer version here and install it over the old one.</p>
           <p class="hint checksum" id="checksum" hidden>File check (SHA-256): <code id="sha"></code></p>
         </details>
         <details class="card guide" data-for="ios" open>
-          <summary><h3>iPhone</h3><span class="sub">iOS 16.4 or later · Safari</span></summary>
+          <summary><h3>iPhone</h3><span class="sub">iOS 16.4 or later · Safari · about two minutes</span></summary>
           <p class="hint" id="ios-soon" hidden>The iPhone version is not open yet.</p>
-          <ol>
-            <li>Open this page in <strong>Safari</strong> on your iPhone, not inside a chat app.</li>
-            <li>Tap <strong>Install on iPhone</strong>. Ourviyo opens in Safari.</li>
-            <li>Tap the <strong>Share</strong> button (a square with an arrow) at the bottom of Safari.</li>
-            <li>Scroll down and tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
-            <li>Close Safari and open <strong>Ourviyo from your Home Screen</strong>. Notifications only work from there.</li>
-            <li>Sign in with your email, then tap <strong>Allow</strong> when Ourviyo asks to send notifications.</li>
+          <p class="explain"><strong>What is this?</strong> On iPhone, Ourviyo is a web app: it installs from Safari, gets its own icon on your Home Screen and opens full screen like any other app. It is free, needs no App Store and takes up almost no space. Notifications only work once it is on your Home Screen.</p>
+          <ol class="visual">
+            <li><figure><img src="install-1.svg" width="360" height="700" loading="lazy" alt="Illustration of Safari on an iPhone with the address bar outlined"><figcaption><strong>1. Open Ourviyo in Safari.</strong> Tap <em>Install on iPhone</em> above, or open <em>ourviyo.expo.app</em> in Safari (the blue compass). It must be Safari.</figcaption></figure></li>
+            <li><figure><img src="install-2.svg" width="360" height="700" loading="lazy" alt="Illustration of the Safari toolbar with the Share button outlined"><figcaption><strong>2. Tap the Share button.</strong> It is the square with an arrow pointing up, in the toolbar at the bottom (on some iPhones at the top).</figcaption></figure></li>
+            <li><figure><img src="install-3.svg" width="360" height="700" loading="lazy" alt="Illustration of the share sheet with Add to Home Screen outlined"><figcaption><strong>3. Choose Add to Home Screen.</strong> Scroll the list down if you do not see it. If it is missing, you are not in Safari.</figcaption></figure></li>
+            <li><figure><img src="install-4.svg" width="360" height="700" loading="lazy" alt="Illustration of the Add to Home Screen dialog with Open as Web App and Add outlined"><figcaption><strong>4. Turn on Open as Web App if you see it, then tap Add.</strong> Leave the name as Ourviyo.</figcaption></figure></li>
+            <li><figure><img src="install-5.svg" width="360" height="700" loading="lazy" alt="Illustration of the Home Screen with the Ourviyo icon outlined"><figcaption><strong>5. Open Ourviyo from your Home Screen.</strong> Use the new sunrise icon, not Safari, from now on.</figcaption></figure></li>
+            <li><figure><img src="install-6.svg" width="360" height="700" loading="lazy" alt="Illustration of the sign-in screen with the notifications prompt and Allow outlined"><figcaption><strong>6. Sign in and tap Allow.</strong> Enter your email and the 6-digit code. When Ourviyo asks to send notifications, tap <em>Allow</em> so you get the photo reminders and the 8&nbsp;AM highlight.</figcaption></figure></li>
           </ol>
-          <p class="hint">Ourviyo on iPhone is a web app, not an App Store app. It updates itself when you open it. To remove it, press and hold its icon and choose Remove App.</p>
+          <p class="hint">The pictures are labelled illustrations of the steps, not real screenshots, so your screen may look slightly different. Ourviyo updates itself when you open it. To remove it, press and hold its icon and choose Remove App.</p>
         </details>
       </div>
     </section>
