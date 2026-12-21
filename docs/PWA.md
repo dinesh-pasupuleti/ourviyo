@@ -57,3 +57,11 @@ Owner request, 16 December 2026: a free iPhone distribution while Apple Develope
 5. Independent security review, findings fixed.
 6. Automated run in WebKit at iPhone size over the main flows; Chromium smoke test.
 7. Owner's 24-hour test on a real iPhone. Home Screen install, camera and closed-app push can only be proven there.
+
+## Production release (22 December 2026)
+- **Web app:** `https://ourviyo.expo.app` (EAS Hosting production deployment), built with `OURVIYO_PWA_TARGET=production` (EAS `production` environment values plus the production VAPID public key) and deployed with `node scripts/pwa/deploy.mjs --production`. Both scripts refuse a build made for the other backend. The development preview (`ios-preview`) stays development-only.
+- **Same backend as Android:** one production project, one account pool; the 25-account cap (`max_accounts`) counts confirmed accounts of both platforms together. No development data was migrated.
+- **Migrations applied to production:** `20261220090000` to `20261222100000` (Web Push, reliability, declarative push, wording and accuracy, notifications on). Functions deployed: `send-notifications`, `sign-images`. Secrets set with `supabase/setup-notifications-prod.sh`. No Android APK change (1.2.0 build 9 stays current).
+- **Rollback:** notifications off: `update public.app_config set notifications_enabled = false, web_push_enabled = false;` (or the rollback file of `20261222100000`). Web app: redeploy the previous deployment from the EAS dashboard (Hosting, Deployments, promote). Database: the `rollback/` file of each migration, newest first; data restore from the 21 December 2026 backup only as a last resort (`docs/GO_LIVE.md`).
+- **Known limitation:** from iOS 18.4 the system shows a declarative push itself, so the app cannot report device receipts; "delivered" means the push service accepted it, and device delivery is confirmed only by looking at Notification Centre. Reminders never arrive later than 5 minutes after their time.
+- `prod-verify.py` reports `notifications are OFF` as a failure from now on: that is expected.

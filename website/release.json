@@ -1,5 +1,5 @@
 {
-  "channel": "Out now on Android",
+  "channel": "Out now on Android and iPhone",
   "android": {
     "version": "1.2.0",
     "build": 9,
@@ -10,6 +10,6 @@
     "published": true
   },
   "ios": {
-    "webAppUrl": null
+    "webAppUrl": "https://ourviyo.expo.app"
   }
 }
