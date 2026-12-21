@@ -2,7 +2,7 @@
 'use strict';
 
 const APK = /^https:\/\/github\.com\/dinesh-pasupuleti\/ourviyo\/releases\/download\/android-v(\d+\.\d+\.\d+)-(\d+)\/ourviyo-\1-\2\.apk$/;
-const TESTFLIGHT = /^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+$/;
+const WEB_APP = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.expo\.app\/?$/;   // the iPhone web app, a plain https address with no path or query
 const byId = (id) => document.getElementById(id);
 
 function detectPlatform() {
@@ -53,12 +53,13 @@ function show(release) {
   byId('sha').textContent = android.sha256;
   byId('checksum').hidden = false;
 
-  if (TESTFLIGHT.test(ios.testflightUrl ?? '')) {
-    byId('ios-label').textContent = 'Join on TestFlight';
-    byId('ios-tag').hidden = true;
-    byId('ios-meta').textContent = 'iPhone: opens Apple TestFlight.';
-    byId('ios-soon').hidden = true;
-    setLink(byId('ios-button'), ios.testflightUrl);
+  if (WEB_APP.test(ios.webAppUrl ?? '')) {
+    setLink(byId('ios-button'), ios.webAppUrl);
+  } else {
+    byId('ios-label').textContent = 'iPhone';
+    byId('ios-tag').hidden = false;
+    byId('ios-meta').textContent = 'iPhone: coming soon.';
+    byId('ios-soon').hidden = false;
   }
 }
 

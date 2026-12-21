@@ -38,11 +38,11 @@
       <h2 id="get-title">Get the app</h2>
       <div class="actions" id="actions">
         <a class="button" id="android-button" data-for="android">Download for Android</a>
-        <a class="button ios" id="ios-button" data-for="ios"><span id="ios-label">iPhone</span><span class="tag" id="ios-tag">Coming Soon</span></a>
+        <a class="button ios" id="ios-button" data-for="ios"><span id="ios-label">Install on iPhone</span><span class="tag" id="ios-tag" hidden>Coming Soon</span></a>
       </div>
       <p class="meta" id="android-meta">Loading release details…</p>
       <p class="hint" id="android-note" hidden></p>
-      <p class="meta" id="ios-meta">iPhone: coming soon through Apple TestFlight.</p>
+      <p class="meta" id="ios-meta">iPhone: opens in Safari, then add it to your Home Screen.</p>
       <noscript><p class="hint">Turn on JavaScript to see the download links.</p></noscript>
     </section>
 
@@ -76,15 +76,17 @@
           <p class="hint checksum" id="checksum" hidden>File check (SHA-256): <code id="sha"></code></p>
         </details>
         <details class="card guide" data-for="ios" open>
-          <summary><h3>iPhone</h3><span class="sub">iOS 16.4 or later · TestFlight</span></summary>
-          <p class="hint" id="ios-soon">The iPhone beta is not open yet. These are the steps for when it is.</p>
+          <summary><h3>iPhone</h3><span class="sub">iOS 16.4 or later · Safari</span></summary>
+          <p class="hint" id="ios-soon" hidden>The iPhone version is not open yet.</p>
           <ol>
-            <li>Install Apple’s <strong>TestFlight</strong> app from the App Store.</li>
-            <li>Come back to this page on your iPhone and tap <strong>Join on TestFlight</strong>.</li>
-            <li>Tap <strong>Accept</strong>, then <strong>Install</strong>.</li>
-            <li>Open Ourviyo and sign in with your email.</li>
+            <li>Open this page in <strong>Safari</strong> on your iPhone, not inside a chat app.</li>
+            <li>Tap <strong>Install on iPhone</strong>. Ourviyo opens in Safari.</li>
+            <li>Tap the <strong>Share</strong> button (a square with an arrow) at the bottom of Safari.</li>
+            <li>Scroll down and tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+            <li>Close Safari and open <strong>Ourviyo from your Home Screen</strong>. Notifications only work from there.</li>
+            <li>Sign in with your email, then tap <strong>Allow</strong> when Ourviyo asks to send notifications.</li>
           </ol>
-          <p class="hint">TestFlight versions expire after 90 days; update from TestFlight when asked.</p>
+          <p class="hint">Ourviyo on iPhone is a web app, not an App Store app. It updates itself when you open it. To remove it, press and hold its icon and choose Remove App.</p>
         </details>
       </div>
     </section>

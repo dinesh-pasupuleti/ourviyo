@@ -15,7 +15,7 @@ Preview: `python3 -I -m http.server 4173 --bind 127.0.0.1 --directory website`, 
 The page links a download only when the address matches the version and build in `release.json`.
 
 ## iPhone
-Set `ios.testflightUrl` to the public `https://testflight.apple.com/join/...` link.
+The iPhone version is a web app saved to the Home Screen (docs/PWA.md): set `ios.webAppUrl` to its public `https://<name>.expo.app` address, only after the production web app is deployed and checked. There is no TestFlight or App Store release.
 
 ## Privacy and terms
 `privacy.html` and `terms.html` are generated from `src/features/legal/content.ts`:

@@ -24,11 +24,12 @@ test('the website exposes no key, backend address, build service link or any ema
   }
 });
 
-test('the only outside links are the versioned APK and TestFlight', () => {
-  const release = JSON.parse(read('release.json')) as { android: { version: string; build: number; url: string }; ios: { testflightUrl: string | null } };
+test('the only outside links are the versioned APK and the iPhone web app address', () => {
+  const release = JSON.parse(read('release.json')) as { android: { version: string; build: number; url: string }; ios: { webAppUrl: string | null } };
   const { version, build, url } = release.android;
   assert.equal(url, `https://github.com/dinesh-pasupuleti/ourviyo/releases/download/android-v${version}-${build}/ourviyo-${version}-${build}.apk`);
-  assert.ok(release.ios.testflightUrl === null || release.ios.testflightUrl.startsWith('https://testflight.apple.com/join/'));
+  assert.ok(release.ios.webAppUrl === null || /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.expo\.app\/?$/.test(release.ios.webAppUrl));
+  assert.doesNotMatch(read('app.js') + read('index.html'), /testflight/i);   // no native Apple release
   for (const file of ['index.html', 'privacy.html', 'terms.html', 'support.html', 'styles.css']) assert.doesNotMatch(read(file), /(src|href)="https?:|url\(\s*['"]?https?:/, file);
 });
 

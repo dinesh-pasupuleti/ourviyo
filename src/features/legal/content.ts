@@ -9,7 +9,7 @@ const CONTACT = SUPPORT_EMAIL ? `email ${SUPPORT_EMAIL}` : 'use the contact addr
 
 export const PRIVACY: LegalDoc = {
   title: 'Privacy policy',
-  updated: '14 December 2026',
+  updated: '21 December 2026',
   sections: [
     { heading: 'Who runs Ourviyo', body: [`Ourviyo is a small ${REGISTRATION_OPEN ? 'private' : 'invitation-only'} photo journal run by an individual developer. To ask a question or make a request, ${CONTACT}.`] },
     {
@@ -18,7 +18,7 @@ export const PRIVACY: LegalDoc = {
         'Your email address, display name, time zone, and the time you confirmed you are 18 or older.',
         'The photos and captions you share, the time each photo was taken, and which circle it went to.',
         'Circle memberships, invitations (stored in scrambled form), people you block and photos you report.',
-        'If you turn on notifications: a push token for your device and your notification settings.',
+        'If you turn on notifications: a push token for your device (on iPhone, a web-push address from Apple\u2019s push service), your notification settings, and short delivery records that hold no photo, name or message.',
         'Technical records needed to run and protect the service, such as sign-in events with an IP address.',
       ],
     },
@@ -41,6 +41,7 @@ export const PRIVACY: LegalDoc = {
       heading: 'Services we rely on and where data is kept',
       body: [
         `Supabase (database, sign-in and photo storage, on servers in Japan), Brevo (sign-in emails), ${REGISTRATION_OPEN ? 'Cloudflare Turnstile (a bot check when you ask for a sign-in code, which sees your IP address and basic device signals but no photos or account data), ' : ''}Expo, and Google or Apple (notifications and app delivery).`,
+        'On iPhone, Ourviyo is a web app saved to your Home Screen. It keeps your sign-in and a few settings in your browser\u2019s storage on your phone, and Apple delivers its notifications.',
         'We do not sell your data, share it for advertising, or use analytics or tracking.',
       ],
     },
