@@ -73,7 +73,7 @@ export async function getTodaySections(): Promise<Result<SectionRow[]>> {
   }
 }
 
-/** The caller's own circles that have not opened for them yet (they joined after the day was frozen), with when they open. */
+/** The caller's own circles that have not opened for them yet (nothing of today was left when they joined), with when they open. */
 export async function getWaitingCircles(): Promise<Result<WaitingCircle[]>> {
   try {
     const { data, error, status } = await getSupabase().rpc('get_waiting_circles');

@@ -89,8 +89,8 @@ select is(pg_temp.zz_as(1, format($$select public.create_invite(%L::uuid, 0, 1)$
 select is(pg_temp.zz_as(1, format($$select public.create_invite(%L::uuid, 24, 21)$$, pg_temp.zz_id('cA'))), 'ERR 22023 invalid_max_uses', '18 more uses than the member cap rejected');
 select is(pg_temp.zz_as(2, format($$select (select status || ':' || coalesce(circle_id::text, '-') from public.redeem_invite(%L))$$, lower(substr(pg_temp.zz_id('codeA'), 1, 5) || '-' || substr(pg_temp.zz_id('codeA'), 6)))),
           'ok:' || pg_temp.zz_id('cA'), '19 redemption normalizes case and separators and joins');
-select is((select (role, first_eligible_date = c.frozen_through_date + 1)::text from public.circle_memberships m join public.circles c on c.id = m.circle_id
-            where m.circle_id = pg_temp.zz_id('cA')::uuid and m.user_id = pg_temp.zz_u(2)), '(member,t)', '20 a joiner is eligible from the next unfrozen date');
+select is((select (role, first_eligible_date <= c.frozen_through_date + 1)::text from public.circle_memberships m join public.circles c on c.id = m.circle_id
+            where m.circle_id = pg_temp.zz_id('cA')::uuid and m.user_id = pg_temp.zz_u(2)), '(member,t)', '20 a joiner is eligible no later than the next unfrozen date (and from today when a valid section is open: see test 430)');
 select is(pg_temp.zz_as(3, format($$select (select status from public.redeem_invite(%L))$$, pg_temp.zz_id('codeA'))), 'invalid', '21 a one-use invite is spent after one redemption');
 select is(pg_temp.zz_as(2, format($$select (select status from public.redeem_invite(%L))$$, pg_temp.zz_id('codeA'))), 'invalid', '22 a spent code is invalid even for a member (dead codes all answer invalid)');
 select is((select used_count from public.circle_invites where circle_id = pg_temp.zz_id('cA')::uuid), 1::smallint, '23 a refused redemption consumes nothing');

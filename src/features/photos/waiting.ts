@@ -1,7 +1,7 @@
 import { formatClock, wall } from './eligibility.ts';
 
 /**
- * A circle the caller joined after its day was already frozen: they may start on the next full day. The server says when
+ * A circle the caller joined when nothing of today was left for them (every section ended, or the story was finalized): they start on the next full day. The server says when
  * (get_waiting_circles); the app only words it. Nothing here decides who may upload; the backend still enforces every rule.
  */
 export type WaitingCircle = { circleId: string; firstEligibleDate: string; opensAtMs: number; serverNowMs: number };
@@ -44,5 +44,5 @@ export function waitingText(w: WaitingCircle, tz: string): { headline: string; d
     ? dateWords(`${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, '0')}-${String(at.getUTCDate()).padStart(2, '0')}`)
     : dateWords(w.firstEligibleDate);
   const headline = at ? `You can start adding photos on ${date} at ${formatClock(at)}.` : `You can start adding photos on ${date}.`;
-  return { headline, detail: 'You joined after the day had already started, so your first day is the next full day. Times are in your time zone.' };
+  return { headline, detail: "Today's photo sections had already ended for you when you joined, so you start on the next full day. Times are in your time zone." };
 }

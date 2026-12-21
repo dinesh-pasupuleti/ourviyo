@@ -34,6 +34,6 @@ test('an unknown zone still gives the date, never a wrong time', () => {
 test('the explanation is plain and carries no personal data', () => {
   const [w] = parseWaitingRows([row]);
   const { headline, detail } = waitingText(w, 'Asia/Kolkata');
-  assert.match(detail, /next full day/);
+  assert.match(detail, /already ended.*next full day/);
   assert.doesNotMatch(headline + detail, /[0-9a-f]{8}-[0-9a-f]{4}|@/);
 });
