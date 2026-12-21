@@ -167,3 +167,6 @@ Submit for Review. After approval and release: `demo.py disable "$PROD"`.
 
 ### Every day while public
 `admin.py "$PROD" reports` and `status`; take a backup weekly.
+
+## Over-the-air updates on Android (since 22 December 2026)
+JavaScript-only changes ship through EAS Update (`eas update --channel production --platform android --environment production`); the installed APK (runtime = app version, channel `production`) downloads them in the background on every launch. Build 9 applies a downloaded update only on the next cold start, so `src/features/ota` applies it sooner, but only when it is safe: the app is in the foreground on the home screen, no photo send is in flight, no keyboard is open and nothing was touched for 15 seconds (`policy.ts`). Otherwise it waits. Foreground returns check the server at most every 30 minutes. The restart is remembered (`ourviyo-ota-attempt`): the same update is never restarted for twice (no loop), and restarts are at least 30 minutes apart. The session lives in secure storage and survives the restart. Rollback: `eas update:rollback`. Devices pick up the auto-apply code itself only after one ordinary restart on the previous update.
