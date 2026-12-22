@@ -48,7 +48,7 @@ select is((select finalize_after from public.daily_stories where circle_id = pg_
 select is((select closes_at from public.member_day_windows w join public.daily_stories s on s.id = w.story_id where s.circle_id = pg_temp.lk(1) and w.user_id = pg_temp.lu(1)),
           timestamptz '2026-12-21 18:30:00+00', '8 the owner window is untouched');
 select is((select reveal_at from public.story_member_reveals r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.lk(1) and r.user_id = pg_temp.lu(2)),
-          timestamptz '2026-12-22 13:00:00+00', '9 reveal: the first 08:00 New York after the close, never earlier');
+          timestamptz '2026-12-22 11:00:00+00', '9 reveal: the shared reveal, 06:00 New York (the zone that closes last) after the close, never earlier');
 select ok((select min(r.send_at) > timestamptz '2026-12-21 14:38:14+00' and count(*) >= 1 from public.capture_reminders r join public.daily_stories s on s.id = r.story_id
             where s.circle_id = pg_temp.lk(1) and r.user_id = pg_temp.lu(2)), '10 reminders exist only for sections that are still ahead');
 select is((select count(*) from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.lk(1) and r.user_id = pg_temp.lu(2)),

@@ -75,7 +75,7 @@ select is((select count(*) from public.member_day_windows w join public.daily_st
           '9 a member eligible only from the next date has no window (and no reveal) for this one');
 select is((select string_agg(pg_temp.zs_utc(reveal_at), ' ; ' order by user_id) from public.story_member_reveals r join public.daily_stories s on s.id = r.story_id
             where s.circle_id = '00000000-0000-4000-8000-00000000a001' and s.local_date = '2026-06-15'),
-          '2026-06-16 18:00 ; 2026-06-16 20:00 ; 2026-06-17 07:00', '10 reveal_at = first local 08:00 at or after F, per member zone');
+          '2026-06-16 18:00 ; 2026-06-16 18:00 ; 2026-06-16 18:00', '10 reveal_at = ONE shared instant: first local 06:00 at or after F in the zone that closes last');
 select is((select string_agg(pg_temp.zs_utc(send_at), ' ' order by k) from public.capture_reminders c join public.daily_stories s on s.id = c.story_id
             where s.circle_id = '00000000-0000-4000-8000-00000000a001' and s.local_date = '2026-06-15' and c.user_id = pg_temp.zs_u(4)),
           '2026-06-15 09:00 2026-06-15 13:30 2026-06-15 18:00 2026-06-15 22:30', '11 four reminders (limit 4) for London, 30 minutes before each section end');

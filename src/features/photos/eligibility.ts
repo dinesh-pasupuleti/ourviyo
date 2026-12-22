@@ -84,7 +84,7 @@ export function formatClock(d: Date): string {
   return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-/** "8:00 AM tomorrow", "8:00 AM today", "8:00 AM Friday" in the viewer's zone; null when the zone cannot be resolved. */
+/** "6:00 AM tomorrow", "9:30 PM today", "6:00 AM Friday" in the viewer's zone; null when the zone cannot be resolved. */
 export function deadlineClock(closesAtMs: number, nowMs: number, tz: string): string | null {
   const at = wall(closesAtMs, tz);
   const now = wall(nowMs, tz);

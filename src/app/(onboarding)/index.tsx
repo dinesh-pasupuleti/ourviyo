@@ -112,7 +112,7 @@ export default function ProfileOnboarding() {
         ) : null}
         {zoneConfirmed ? (
           <ThemedText type="caption" themeColor="success">
-            ✓ Confirmed. Your daily window and 8 AM reveal follow this time zone.
+            ✓ Confirmed. Your daily photo window follows this time zone.
           </ThemedText>
         ) : null}
         {zoneChanged ? <Banner kind="info" message="Your device time zone changed. Tap Change if you want to use the new one." /> : null}
@@ -140,7 +140,7 @@ export default function ProfileOnboarding() {
         </ThemedText>
       ) : null}
       <ThemedText type="caption" themeColor="textSecondary">
-        Ourviyo is private by design: only people in your circles see your name or photos, and your friends&apos; photos stay hidden until the story opens at your first local 8 AM after everyone&apos;s day has ended. We store your email, name and time zone to run your account.
+        Ourviyo is private by design: only people in your circles see your name or photos, and your friends&apos; photos stay hidden until the story opens for the whole circle at the same moment: the first 6 AM after the last member&apos;s day has ended. We store your email, name and time zone to run your account.
       </ThemedText>
       <Button label="Continue" size="lg" loading={busy} onPress={submit} />
       <Button label="Sign out" variant="ghost" size="sm" onPress={() => confirmSignOut(() => void signOut())} disabled={busy} />

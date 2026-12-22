@@ -95,20 +95,20 @@ select private.finalize_story_core(pg_temp.zr_story(2), timestamptz '2026-06-16 
 select is((select status from public.daily_stories where id = pg_temp.zr_story(1)) || '/' || (select status from public.daily_stories where id = pg_temp.zr_story(2)),
           'finalized/empty', '5 fixture: story 1 finalized, story 2 empty');
 
--- ===== per-viewer reveal: UTC 08:00Z, Kolkata 08:00 IST = 02:30Z ==================================================================
-select is(pg_temp.zr_get(2, timestamptz '2026-06-16 07:59:59.999999+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '6 one microsecond before the UTC viewer''s 08:00: not available');
-select is(pg_temp.zr_get(3, timestamptz '2026-06-16 02:29:59.999999+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '7 one microsecond before the Kolkata viewer''s 08:00: not available');
-select ok(pg_temp.zr_get(3, timestamptz '2026-06-16 02:30:00+00', pg_temp.zr_story(1)) like '{%', '8 at 08:00 Kolkata (02:30Z) the Kolkata viewer sees it while the UTC viewer still waits');
-select is(pg_temp.zr_auth(2, timestamptz '2026-06-16 07:59:59+00', array[(select p1 from zr_p)]), 'none', '9 no signed photo for the UTC viewer before their reveal');
+-- ===== simultaneous reveal: 06:00 UTC (the zone that closes last) for UTC and Kolkata viewers alike ==================================================================
+select is(pg_temp.zr_get(2, timestamptz '2026-06-16 05:59:59.999999+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '6 one microsecond before the shared 06:00 reveal: not available (UTC viewer)');
+select is(pg_temp.zr_get(3, timestamptz '2026-06-16 02:29:59.999999+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '7 one microsecond before the shared reveal: not available (Kolkata viewer)');
+select is(pg_temp.zr_get(3, timestamptz '2026-06-16 02:30:00+00', pg_temp.zr_story(1)), 'ERR P0002 not_available', '8 at the OLD Kolkata 08:00 (02:30Z) the Kolkata viewer still waits: there is no individual reveal any more');
+select is(pg_temp.zr_auth(2, timestamptz '2026-06-16 05:59:59+00', array[(select p1 from zr_p)]), 'none', '9 no signed photo for the UTC viewer before their reveal');
 select is((select state || '/' || to_char(reveal_at at time zone 'UTC', 'MM-DD HH24:MI') || '/' || array_length(contributor_ids, 1)
-             from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 07:00:00+00') where circle_id = pg_temp.zr_k(1)),
-          'arriving/06-16 08:00/3', '10 before reveal the card says it arrives at the viewer''s 08:00 and who contributed (no counts, no photos)');
-select is((select (story_id is null and cover_post_id is null) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 07:00:00+00') where circle_id = pg_temp.zr_k(1)),
+             from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 05:00:00+00') where circle_id = pg_temp.zr_k(1)),
+          'arriving/06-16 06:00/3', '10 before reveal the card carries the shared reveal instant and who contributed (no counts, no photos)');
+select is((select (story_id is null and cover_post_id is null) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 05:00:00+00') where circle_id = pg_temp.zr_k(1)),
           true, '11 and gives no story id or cover before reveal (the row exists, both are null)');
-select is((select count(*) from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 07:59:59+00', null, null, null, 30)), 0::bigint, '12 nothing in memories before reveal');
+select is((select count(*) from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 05:59:59+00', null, null, null, 30)), 0::bigint, '12 nothing in memories before reveal');
 
 -- ===== after reveal ==================================================================================================================
-create temp table zr_s as select private.get_story_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00', pg_temp.zr_story(1)) as j;
+create temp table zr_s as select private.get_story_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:00+00', pg_temp.zr_story(1)) as j;
 select is((select (j ->> 'circle_name') || '/' || (j ->> 'local_date') || '/' || (j ->> 'revision') || '/' || (j ->> 'updating') from zr_s), 'Circle 1/2026-06-15/1/false',
           '13 get_story: circle, date, revision, not updating');
 select is((select jsonb_array_length(j -> 'posts') || '/' || (j -> 'manifest' ->> 'photo_count') from zr_s), '3/3', '14 the three ready photos and the manifest (pending photo absent)');
@@ -118,17 +118,17 @@ select is((select jsonb_array_length(j -> 'contributors') from zr_s), 3, '17 con
 select ok((select (j::text not like '%.webp%') and (j::text not like '%@%') and not (j ?| array['email', 'timezone']) from zr_s), '18 no path, email or time zone in the response');
 select is((select count(*) from zr_s, jsonb_array_elements(j -> 'contributors') c where c ? 'display_name' and (c - 'display_name' - 'user_id') = '{}'::jsonb), 3::bigint,
           '19 contributors carry only user id and display name');
-select is(pg_temp.zr_auth(2, timestamptz '2026-06-16 08:00:00+00', array[(select p1 from zr_p), (select p6 from zr_p), (select p7pending from zr_p)]),
+select is(pg_temp.zr_auth(2, timestamptz '2026-06-16 06:00:00+00', array[(select p1 from zr_p), (select p6 from zr_p), (select p7pending from zr_p)]),
           (select string_agg(x::text, ',' order by x) from unnest(array[(select p1 from zr_p), (select p6 from zr_p)]) x),
           '20 after reveal: others'' ready photos are signed, the pending one is skipped');
-select ok((select path like '%/thumb.webp' from private.authorize_image_access_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:01+00', array[(select p1 from zr_p)], 'thumb')),
+select ok((select path like '%/thumb.webp' from private.authorize_image_access_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:01+00', array[(select p1 from zr_p)], 'thumb')),
           '21 the thumbnail variant is authorized too (server-derived path)');
 select is((select state || '/' || (story_id = pg_temp.zr_story(1)) || '/' || (cover_post_id = (select p1 from zr_p))
-             from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00') where circle_id = pg_temp.zr_k(1)),
+             from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:00+00') where circle_id = pg_temp.zr_k(1)),
           'ready/true/true', '22 the highlight card is ready with the story and the first photo as cover');
-select is((select count(*) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-17 08:00:01+00') where circle_id = pg_temp.zr_k(1)), 0::bigint,
+select is((select count(*) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-17 06:00:01+00') where circle_id = pg_temp.zr_k(1)), 0::bigint,
           '23 the ready card ends 24 hours after the viewer''s reveal');
-select is((select count(*) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00') where circle_id = pg_temp.zr_k(2)), 0::bigint,
+select is((select count(*) from private.get_highlight_status_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:00+00') where circle_id = pg_temp.zr_k(2)), 0::bigint,
           '24 an empty day shows no card (no playable story)');
 
 -- positive controls for the zero-count RLS checks further down: the same queries DO return rows for an eligible member
@@ -139,18 +139,18 @@ select is(pg_temp.zr_as(5, format('select count(*)::text from public.story_manif
 
 -- memories
 select is((select story_id::text || '/' || photo_count || '/' || contributor_count || '/' || (cover_post_id = (select p1 from zr_p)) || '/' || is_new || '/' || updating
-             from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00', null, null, null, 30)),
+             from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:00+00', null, null, null, 30)),
           pg_temp.zr_story(1) || '/3/3/true/true/false', '25 memories: the story with its counts, cover, new flag');
 select is((select is_new from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-17 09:00:00+00', null, null, null, 30)), false, '26 no longer new after 24 hours');
-select is((select count(*) from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00', pg_temp.zr_k(2), null, null, 30)), 0::bigint,
+select is((select count(*) from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:00+00', pg_temp.zr_k(2), null, null, 30)), 0::bigint,
           '27 the empty day is never listed');
-select is((select count(*) from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00', null, date '2026-06-15', pg_temp.zr_story(1), 30)), 0::bigint,
+select is((select count(*) from private.list_memories_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:00+00', null, date '2026-06-15', pg_temp.zr_story(1), 30)), 0::bigint,
           '28 keyset: nothing before the only story');
 select is(pg_temp.zr_try(format('select count(*)::text from private.list_memories_core(%L, now(), null, %L, null, 30)', pg_temp.zr_u(2), date '2026-06-15')),
           'ERR 22023 invalid_request', '29 keyset values go together or not at all');
 select is(pg_temp.zr_try(format('select count(*)::text from private.list_memories_core(%L, now(), null, null, null, 51)', pg_temp.zr_u(2))),
           'ERR 22023 invalid_request', '30 at most 50 per page');
-select is((select month::text || '=' || stories from private.list_memory_months_core(pg_temp.zr_u(2), timestamptz '2026-06-16 08:00:00+00', null)), '2026-06-01=1',
+select is((select month::text || '=' || stories from private.list_memory_months_core(pg_temp.zr_u(2), timestamptz '2026-06-16 06:00:00+00', null)), '2026-06-01=1',
           '31 months for date navigation');
 
 -- ===== who never sees it ==============================================================================================================

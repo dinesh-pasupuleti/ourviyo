@@ -22,7 +22,7 @@ type CircleInfo = { id: string; name: string };
 type MemberNames = ReadonlyMap<string, string>;
 
 /**
- * The morning reveal on Home (docs/STORY_DESIGN.md 5.1): per circle, "arriving" (the viewer's own 8 AM and who shared; no photo,
+ * The morning reveal on Home (docs/STORY_DESIGN.md 5.1): per circle, "arriving" (the circle's shared reveal time in the viewer's zone and who shared; no photo,
  * thumbnail or count, D6) and "ready" (the cover, New for 24 hours). Nothing for empty days (P5-D11).
  */
 export function HighlightCards({ circles, names }: { circles: readonly CircleInfo[]; names: MemberNames }) {

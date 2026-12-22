@@ -56,7 +56,7 @@ select is(private.reveal_instant('Pacific/Kiritimati', '2026-06-15 10:00:00+00',
 select is(private.reveal_instant('America/New_York', '2026-03-08 06:30:00+00', time '08:00'), '2026-03-08 12:00:00+00'::timestamptz, '36 08:00 after spring forward uses the new offset (EDT)');
 select is(private.reveal_instant('America/New_York', '2026-11-01 04:30:00+00', time '08:00'), '2026-11-01 13:00:00+00'::timestamptz, '37 08:00 on the fall-back day uses the new offset (EST)');
 select is(private.reveal_instant('Europe/London', '2026-06-15 07:00:00+00', time '09:30'), '2026-06-15 08:30:00+00'::timestamptz, '38 the reveal time is a parameter');
-select is(private.reveal_instant('Europe/London', '2026-06-15 07:00:00+00'), '2026-06-15 07:00:00+00'::timestamptz, '39 the two-argument form reads reveal_local_time from app_config (08:00)');
+select is(private.reveal_instant('Europe/London', '2026-06-15 07:00:00+00'), '2026-06-16 05:00:00+00'::timestamptz, '39 the two-argument form reads reveal_local_time from app_config (06:00; 06:00 BST on the 15th has passed, so the next morning)');
 
 -- ===== clock convenience and privileges ===================================================================
 select is((select private.local_date_now('Pacific/Kiritimati') between private.local_date_for('Pacific/Kiritimati', clock_timestamp() - interval '5 seconds')

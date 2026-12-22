@@ -17,7 +17,7 @@ select has_table('public', 'app_config', '1 app_config exists');
 select is((select relrowsecurity from pg_class where oid = 'public.app_config'::regclass), true, '2 app_config has RLS enabled');
 select is((select (max_circle_members, max_circles_per_user, photo_limit_options, default_photo_limit,
                    reveal_local_time, pending_upload_ttl_minutes)::text from public.app_config),
-          '(20,5,"{1,4,6}",4,08:00:00,30)', '3 exactly one row with the approved defaults');
+          '(20,5,"{1,4,6}",4,06:00:00,30)', '3 exactly one row with the approved defaults');
 select is((select count(*) from public.app_config), 1::bigint, '4 single row');
 select is(public.max_story_photos(), 120, '5 max_story_photos() is derived: 20 x 6 = 120');
 select throws_ok($$insert into public.app_config default values$$, '23505', null, '6 a second config row is rejected');

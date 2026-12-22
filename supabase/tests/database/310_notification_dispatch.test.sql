@@ -60,7 +60,7 @@ create function pg_temp.zd_claims(p_at timestamptz) returns text language sql as
 create function pg_temp.zd_n(p_user int) returns bigint language sql as $$
   select coalesce(sum(n), 0) from public.notification_daily_counts where user_id = pg_temp.zd_u(p_user) $$;
 
--- circle 1 (2026-06-15, UTC): users 1, 2, 3 post; 4 is a member who posted nothing. Tokens for 1, 2, 4. Finalized after midnight; reveal 2026-06-16 08:00Z.
+-- circle 1 (2026-06-15, UTC): users 1, 2, 3 post; 4 is a member who posted nothing. Tokens for 1, 2, 4. Finalized after midnight; reveal 2026-06-16 06:00Z.
 select pg_temp.zd_circle(1, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[1, 2, 3, 4]);
 select pg_temp.zd_post(1, 1, timestamptz '2026-06-15 07:00:00+00', 1), pg_temp.zd_post(1, 2, timestamptz '2026-06-15 13:00:00+00', 2), pg_temp.zd_post(1, 3, timestamptz '2026-06-15 18:00:00+00', 3);
 select private.finalize_story_core(pg_temp.zd_story(1), timestamptz '2026-06-16 00:00:00+00');
@@ -70,18 +70,18 @@ update public.story_member_reveals set notify_status = 'pending', notify_skip_re
 update public.push_tokens set updated_at = timestamptz '2026-06-14 00:00+00';   -- registered before every instant used below
 
 -- ===== highlight-ready claims ================================================================================================================
-select is(pg_temp.zd_claims(timestamptz '2026-06-16 07:59:59+00'), 'none', '1 nothing before the reveal instant');
-select is(pg_temp.zd_claims(timestamptz '2026-06-16 08:00:00+00'), '01:highlight,02:highlight,04:highlight', '2 at 08:00 members with a token and an accessible non-empty story are claimed (user 3 has no token)');
+select is(pg_temp.zd_claims(timestamptz '2026-06-16 05:59:59+00'), 'none', '1 nothing before the reveal instant');
+select is(pg_temp.zd_claims(timestamptz '2026-06-16 06:00:00+00'), '01:highlight,02:highlight,04:highlight', '2 at 06:00 members with a token and an accessible non-empty story are claimed (user 3 has no token)');
 select is((select string_agg(notify_status, ',' order by user_id) from public.story_member_reveals where story_id = pg_temp.zd_story(1) and user_id in (pg_temp.zd_u(1), pg_temp.zd_u(2), pg_temp.zd_u(3), pg_temp.zd_u(4))), 'claimed,claimed,pending,claimed', '3 the three are claimed; the one without a token stays pending');
-select is(pg_temp.zd_claims(timestamptz '2026-06-16 08:00:30+00'), 'none', '4 a second pass never re-claims (at most once)');
+select is(pg_temp.zd_claims(timestamptz '2026-06-16 06:00:30+00'), 'none', '4 a second pass never re-claims (at most once)');
 select is(pg_temp.zd_n(1) || '/' || pg_temp.zd_n(2), '1/1', '5 one budget slot taken per logical notification');
 select is((select count(*) from public.notification_claims where state = 'claimed'), 3::bigint, '6 three open claim rows');
 
 -- ===== recheck immediately before dispatch ====================================================================================================
 create temp table zd_c as select claim_id, user_id from public.notification_claims where state = 'claimed';
-create temp table zd_rc as select * from private.notify_recheck_core(timestamptz '2026-06-16 08:00:40+00', array(select claim_id from zd_c));
+create temp table zd_rc as select * from private.notify_recheck_core(timestamptz '2026-06-16 06:00:40+00', array(select claim_id from zd_c));
 select is((select count(*) from zd_rc), 3::bigint, '7 recheck passes all three');
-select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 08:00:41+00', array(select claim_id from zd_c))), 0::bigint, '7b a claim''s tokens are handed out ONCE: a second recheck returns nothing (no duplicate send)');
+select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 06:00:41+00', array(select claim_id from zd_c))), 0::bigint, '7b a claim''s tokens are handed out ONCE: a second recheck returns nothing (no duplicate send)');
 select is((select string_agg(distinct state, ',') from public.notification_claims where claim_id in (select claim_id from zd_c)), 'dispatching', '7c and the claims are now dispatching');
 update public.notification_claims set state = 'claimed' where claim_id in (select claim_id from zd_c);   -- fixture rewind, so the checks below can recheck each claim again
 select is((select tokens::text from zd_rc where user_id = pg_temp.zd_u(2)), '{' || pg_temp.zd_tok(2) || '}', '8 it returns that account''s CURRENT tokens');
@@ -90,16 +90,16 @@ select is((select story_id from zd_rc where user_id = pg_temp.zd_u(2)), pg_temp.
 select ok((select tag ~ '^[0-9a-f]{16}$' and tag = private.notification_tag(pg_temp.zd_u(2)) from zd_rc where user_id = pg_temp.zd_u(2)), '11 the account tag is returned for the payload');
 -- device token reassigned to another account before dispatch: user 4's token moves to user 9, user 4 has none left
 update public.push_tokens set user_id = pg_temp.zd_u(9) where token = pg_temp.zd_tok(4);
-select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 08:00:41+00', array(select claim_id from zd_c where user_id = pg_temp.zd_u(4)))), 0::bigint, '12 a token reassigned after the claim is NEVER used for the old account');
+select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 06:00:41+00', array(select claim_id from zd_c where user_id = pg_temp.zd_u(4)))), 0::bigint, '12 a token reassigned after the claim is NEVER used for the old account');
 select is((select state from public.notification_claims where claim_id = (select claim_id from zd_c where user_id = pg_temp.zd_u(4))) || '/' || pg_temp.zd_n(4), 'released/0', '13 the claim is closed and its budget slot refunded');
 select is((select notify_status from public.story_member_reveals where story_id = pg_temp.zd_story(1) and user_id = pg_temp.zd_u(4)), 'pending', '14 provably unsent, so the highlight goes back to pending (it can still be sent if a token returns, within 12 hours)');
 -- a member who leaves, and one who requests deletion, between claim and send
-update public.circle_memberships set left_at = timestamptz '2026-06-16 08:00:42+00', left_reason = 'left' where circle_id = pg_temp.zd_k(1) and user_id = pg_temp.zd_u(1);
-select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 08:00:43+00', array(select claim_id from zd_c where user_id = pg_temp.zd_u(1)))), 0::bigint, '15 a member who left in the meantime gets nothing');
+update public.circle_memberships set left_at = timestamptz '2026-06-16 06:00:42+00', left_reason = 'left' where circle_id = pg_temp.zd_k(1) and user_id = pg_temp.zd_u(1);
+select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 06:00:43+00', array(select claim_id from zd_c where user_id = pg_temp.zd_u(1)))), 0::bigint, '15 a member who left in the meantime gets nothing');
 select is(pg_temp.zd_n(1), 0::bigint, '16 refunded');
 -- preference turned off in the meantime
 update public.notification_prefs set highlight_ready_enabled = false where user_id = pg_temp.zd_u(2);
-select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 08:00:44+00', array(select claim_id from zd_c where user_id = pg_temp.zd_u(2)))), 0::bigint, '17 a preference switched off in the meantime is honoured');
+select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 06:00:44+00', array(select claim_id from zd_c where user_id = pg_temp.zd_u(2)))), 0::bigint, '17 a preference switched off in the meantime is honoured');
 update public.notification_prefs set highlight_ready_enabled = true where user_id = pg_temp.zd_u(2);
 select is((select state from public.notification_claims where claim_id = (select claim_id from zd_c where user_id = pg_temp.zd_u(2))), 'skipped', '18 and that claim is closed (it is not re-sent when the switch comes back on)');
 

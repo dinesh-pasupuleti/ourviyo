@@ -408,7 +408,7 @@ After the last scene dips: `storyCanvas`; the dark-palette `LogoMark` 48 dp; "Th
 | Row | min height 88 dp, padding 12/16. Left: cover 1:1 at 72 dp, `Radius.md`. Right: "Thursday 10 December" (`Type.bodyStrong`), circle name (`Type.caption`, `textSecondary`; hidden when filtered to one circle), Avatar stack 20 dp (up to 4, then "+N") with "12 photos" (`Type.micro`). "New" pill (as on Home) when `is_new`. Pressed: `backgroundSelected`. Tap opens the player; accessibility action "Browse photos" opens the collage. |
 | Jump list | bottom sheet of the months from `list_memory_months`: "December 2026 · 12", rows of 48 dp. Selecting one reloads with `p_before` = the first day of the following month. |
 | Paging | keyset. Footer "Loading earlier memories" with an indicator. |
-| Empty, no memories | `EmptyState` with `LogoMark`: "Your memories will gather here", "Each morning at 8:00, yesterday's moments from your circles arrive as a highlight." |
+| Empty, no memories | `EmptyState` with `LogoMark`: "Your memories will gather here", "Yesterday's moments from your circles arrive as one highlight, opening for the whole circle at the same time." |
 | Empty, filtered | "No highlights in Family yet." with a "Show all circles" ghost button |
 | Empty days | never listed: no row, no placeholder, no "nothing shared" entry (P5-D11, D7) |
 
@@ -422,7 +422,7 @@ After the last scene dips: `storyCanvas`; the dark-palette `LogoMark` 48 dp; "Th
 | Announcements | each step change (manual), "Afternoon, chapter 2 of 3" at chapter changes, "End of highlight", "Loading" once after 2 s, "Highlight is updating" in the collage |
 | Controls | "Pause highlight" or "Play highlight", "Close highlight", "Replay highlight", "Browse photos". The progress element (role `progressbar`): "Morning, scene 2 of 5" |
 | Screen reader on at open | starts paused in manual mode (like reduced motion); the chrome never hides |
-| Home card | arriving: "Family highlight arrives at 8:00 AM. Shared by Asha, Ben and 2 others." Ready: "Yesterday in Family, 12 photos, new. Play." |
+| Home card | arriving: "Family highlight arrives at 7:30 PM (the circle's shared reveal, in your time zone). Shared by Asha, Ben and 2 others." Ready: "Yesterday in Family, 12 photos, new. Play." |
 | Collage tile | "Photo by Asha, morning. Caption: ...". Hint: "Opens full screen" |
 | Viewer | "Photo 3 of 24 by Asha, morning", then the caption |
 | Memory row | "Thursday 10 December, Family, 12 photos by Asha, Ben and 3 others, new" |

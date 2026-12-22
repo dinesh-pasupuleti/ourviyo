@@ -33,7 +33,7 @@ export function highlightTitle(localDate: string, circleName: string, todayLocal
   return `${when} in ${circleName}`;
 }
 
-/** "8:00 AM" (or "tomorrow at 8:00 AM") for the viewer's own reveal time, in their zone. */
+/** "Arrives at 7:30 PM" (or "tomorrow at ...") for the circle's ONE shared reveal instant, shown in the viewer's own time zone. */
 export function arrivesLabel(revealAtMs: number, nowMs: number, timeZone: string): string {
   const time = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' }).format(new Date(revealAtMs));
   const dayOf = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));

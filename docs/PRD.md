@@ -44,7 +44,7 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 ### D1 Time zone model [Approved]
 - Strict hybrid model. Members submit according to their **local calendar day**.
 - A shared story date is finalized after **all eligible members' submission windows close**.
-- Each eligible member receives the finalized story at their **next eligible 8 AM local time**. An extra day of delay for international members is acceptable.
+- **Simultaneous circle-wide reveal [Approved, owner decision 2026-12-22; replaces the individual local 8 AM reveal; time changed to 6 AM the same day].** Memories open for **every eligible member of a circle at the same instant**: the first local **6 AM** at or after the moment the last member's daily photo window closes, in the (frozen) time zone whose window closes last. DST-aware. All members' highlight notifications are scheduled for that one instant (existing preferences, quiet hours and deduplication apply). A same-day joiner who moves the close later moves the shared reveal before anything is released. Revealed memories are never hidden again and finalized stories are never reopened. Each viewer sees the upcoming reveal time in their own time zone (for example 7:30 PM in India when California closes last).
 - No duplicate or overlapping submission windows during travel or DST transitions.
 - Story-date eligibility, time zone snapshots, windows, photo limit and reveal schedule are **frozen when the first eligible member's local story date begins**.
 - Time zone changes apply to the next unfrozen story date. A completed window is never reopened or duplicated.
@@ -63,7 +63,7 @@ Ourviyo is a private social memories app. Friends capture moments throughout the
 - **Camera and gallery follow the same rule (2026-12-04):** **both the capture and the successful commit must happen inside the eligible destination section**, evaluated independently for each circle. A camera photo captured in a previous section is **rejected**, never counted toward the next section, even if circles are chosen after the boundary. The time of destination selection or of `begin_submission` is **never** substituted for the capture time. If a section ends during selection, processing, upload or confirmation, the submission is rejected: *"This moment belongs to a section that has ended. Take a new photo to share in your current section."*
 
 ### D3 Morning reveal [Approved]
-- Reveal at the next eligible **8 AM local time**. The 8 AM reveal time is fixed for MVP and is not configurable per circle (a core part of the strict hybrid model).
+- Reveal for the whole circle at once at **6 AM local time in the zone that closes last** (see the simultaneous reveal decision above). The 6 AM reveal time is fixed for MVP and is not configurable per circle; it is the default for every circle, single-zone circles included.
 - Partial participation never blocks generation. No photos means no story.
 - All eligible members receive the same finalized content and ordering, subject to later privacy deletions.
 
@@ -137,7 +137,7 @@ Adaptive collage and partial participation:
 - **Send only if that section has no successful contribution** (the old "fewer than k photos" rule is superseded). Suppress a stale reminder after a successful submission or after the section has expired. Each reminder has a **section-specific idempotency key** (`capture:<story>:<user>:<section>`) so a section can never produce a duplicate.
 - **Superseded:** "Sections are reminder intervals only. They never restrict when a member may capture or submit." Sections are now the **submission windows themselves** (D2); reminders follow the same frozen boundaries.
 - Respect notification permissions, preferences, quiet hours, and the frozen story-day configuration (time zone, DST, travel). A new limit takes effect with the story date it applies to.
-- Reminders across multiple circles are consolidated where practical. The 8 AM highlight-ready notification is separate.
+- Reminders across multiple circles are consolidated where practical. The highlight-ready notification (sent at the circle's shared reveal instant) is separate.
 
 | Limit N | Reminder times (local) |
 |---|---|

@@ -75,7 +75,7 @@ export function ZonePrompt() {
       <ThemedText type="heading">Are you in a new time zone?</ThemedText>
       <ThemedText>Your phone is now set to {to.title} ({to.subtitle}). Ourviyo is using {from.title} ({from.subtitle}).</ThemedText>
       <ThemedText type="caption" themeColor="textSecondary">
-        Your day, reminders and 8 AM reveal follow your time zone. A switch applies from your next circle day; days already started keep their schedule, and you can change it again after 24 hours.
+        Your day and reminders follow your time zone. Memories open for the whole circle at once, shown in your time. A switch applies from your next circle day; days already started keep their schedule, and you can change it again after 24 hours.
       </ThemedText>
       <View style={styles.actions}>
         <Button label="Switch to my current time zone" onPress={() => void change(offer)} loading={busy} disabled={busy} />

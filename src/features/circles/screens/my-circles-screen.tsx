@@ -33,7 +33,7 @@ const NO_NAMES: ReadonlyMap<string, string> = new Map();   // member names are n
 const STEPS = [
   ['Share through the day', 'Add a few photos to the circles you choose.'],
   ['Wait for the reveal', "You can always see your own photos. Your friends' photos stay hidden until the story opens."],
-  ['Open it together at 8', "Your story opens at your first local 8 AM after everyone's day has ended."],
+  ['Open it together', "The story opens for everyone at the same moment: the first 6 AM after the last member's day has ended. You see the time in your own time zone."],
 ] as const;
 
 export function MyCirclesScreen() {

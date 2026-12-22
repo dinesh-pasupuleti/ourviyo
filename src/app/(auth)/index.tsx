@@ -19,10 +19,10 @@ export default function Welcome() {
       <View style={styles.hero}>
         <Wordmark size={72} />
         <ThemedText type="heading" style={styles.center}>
-          Little moments, opened together at 8.
+          Little moments, opened together.
         </ThemedText>
         <ThemedText themeColor="textSecondary" style={styles.center}>
-          A private journal you share with the few people who matter. Everyone adds photos through the day; your story opens at your first local 8 AM after everyone&apos;s day has ended.
+          A private journal you share with the few people who matter. Everyone adds photos through the day; the story opens for the whole circle at the same moment: the first 6 AM after the last member&apos;s day has ended.
         </ThemedText>
       </View>
       {ended ? <Banner kind="info" message="Your session ended. Please sign in again." /> : null}

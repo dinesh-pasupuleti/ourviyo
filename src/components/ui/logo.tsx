@@ -5,7 +5,7 @@ import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
- * Original Ourviyo mark: a ring (the circle of friends) holding a half sun on a horizon (the 8 AM reveal).
+ * Original Ourviyo mark: a ring (the circle of friends) holding a half sun on a horizon (the morning reveal).
  * Built from plain views so it needs no image dependency and follows the theme.
  */
 export function LogoMark({ size = 72, scheme }: { size?: number; scheme?: 'light' | 'dark' }) {

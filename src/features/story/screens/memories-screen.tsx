@@ -75,7 +75,7 @@ export function MemoriesScreen() {
             <Button label="Show all circles" variant="ghost" onPress={() => setCircle(null)} />
           </EmptyState>
         ) : (
-          <EmptyState illustration={<LogoMark size={56} />} title="Your memories will gather here" body="Each morning at 8:00, yesterday's moments from your circles arrive as a highlight." />
+          <EmptyState illustration={<LogoMark size={56} />} title="Your memories will gather here" body="Yesterday's moments from your circles arrive as one highlight, opening for the whole circle at the same time." />
         )
       ) : null}
       <SectionList

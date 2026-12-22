@@ -26,7 +26,7 @@ The app also checks each photo for nudity or sexual content on your phone, and d
 
 ## Who can see your photos
 
-Only members of the circles you choose, and only after their reveal time (8 AM). Someone who leaves or is removed loses access to the circle. Blocking hides photos in both directions.
+Only members of the circles you choose, and only after the circle's shared reveal time (6 AM in the time zone whose day ends last). Someone who leaves or is removed loses access to the circle. Blocking hides photos in both directions.
 
 Anyone who can see a photo can still take a screenshot or photograph the screen, so share only with people you trust.
 

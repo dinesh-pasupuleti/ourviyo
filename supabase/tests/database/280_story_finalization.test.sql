@@ -186,9 +186,9 @@ select is(private.build_manifest_v1(pg_temp.zf_story(1)), pg_temp.zf_m(pg_temp.z
 select is(private.finalize_story_core(pg_temp.zf_story(1), timestamptz '2026-06-16 01:00:00+00'), 'not_due', '22 finalizing again is a no-op');
 select is((select count(*) from public.story_manifests where story_id = pg_temp.zf_story(1)), 1::bigint, '23 still one manifest row');
 
--- viewing follows the per-viewer reveal (UTC members: first 08:00 at or after F = 06-16 08:00)
-select is(private.story_viewable(pg_temp.zf_u(2), pg_temp.zf_story(1), timestamptz '2026-06-16 07:59:59.999999+00'), false, '24 not viewable one microsecond before the viewer''s reveal');
-select is(private.story_viewable(pg_temp.zf_u(2), pg_temp.zf_story(1), timestamptz '2026-06-16 08:00:00+00'), true, '25 viewable at the reveal');
+-- viewing follows the shared reveal (the first 06:00 at or after F in the zone that closes last: here UTC, 06-16 06:00)
+select is(private.story_viewable(pg_temp.zf_u(2), pg_temp.zf_story(1), timestamptz '2026-06-16 05:59:59.999999+00'), false, '24 not viewable one microsecond before the shared reveal');
+select is(private.story_viewable(pg_temp.zf_u(2), pg_temp.zf_story(1), timestamptz '2026-06-16 06:00:00+00'), true, '25 viewable at the reveal');
 select is(private.story_viewable(pg_temp.zf_u(5), pg_temp.zf_story(1), timestamptz '2026-06-16 09:00:00+00'), false, '26 a non-member never');
 
 -- empty story (the other fixture stories are parked so the batch only sees stories 1 and 2)
