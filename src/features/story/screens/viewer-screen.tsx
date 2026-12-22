@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -70,6 +70,9 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
   const thumb = useSignedUrls(order.map((p) => p.id), 'thumb');
   const names = useMemo(() => new Map(story.contributors.map((c) => [c.userId, c.displayName])), [story.contributors]);
   const [chrome, setChrome] = useState(true);
+  // Web only: the pages need an explicit height. A horizontal list gives its pages the list's height on a phone, but not in the browser, where a
+  // page with only a width collapses to 0 px high and the photo (and its spinner and Retry) is there but invisible.
+  const [pageHeight, setPageHeight] = useState(0);
   const current = order[index];
   if (!current) return <Banner kind="info" message="This photo is no longer in the highlight." />;
   const nameOf = (p: StoryPost) => names.get(p.userId) ?? 'A friend';
@@ -98,13 +101,20 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
         keyExtractor={(p) => p.id}
         showsHorizontalScrollIndicator={false}
         onMomentumScrollEnd={(e) => setPosition(Math.round(e.nativeEvent.contentOffset.x / width))}
-        windowSize={3}
-        initialNumToRender={1}
+        // The browser does not always send "momentum end" (a swipe that lands on a page, a scripted scroll), and the counter, caption and the
+        // Report/Block buttons must always belong to the photo that is on screen: follow the scroll position itself.
+        onScroll={Platform.OS === 'web' ? (e) => setPosition(Math.round(e.nativeEvent.contentOffset.x / width)) : undefined}
+        scrollEventThrottle={32}
+        // On a phone only the pages near the one on screen are mounted. In the browser every page stays mounted (at most a few dozen): with
+        // pages unmounted, scroll-snapping lands on the wrong page after a fast swipe, because only mounted pages are snap points.
+        windowSize={Platform.OS === 'web' ? 41 : 3}
+        initialNumToRender={Platform.OS === 'web' ? order.length : 1}
+        onLayout={(e) => setPageHeight(Math.round(e.nativeEvent.layout.height))}
         renderItem={({ item, index: i }) => {
           const small = thumb(item.id);
           const uri = display(item.id) ?? small;
           return (
-            <Pressable style={{ width }} onPress={() => setChrome((c) => !c)} accessibilityLabel={`Photo ${i + 1} of ${order.length} by ${nameOf(item)}, ${CHAPTER_LABEL[item.chapter].toLowerCase()}`}>
+            <Pressable style={Platform.OS === 'web' ? { width, height: pageHeight } : { width }} onPress={() => setChrome((c) => !c)} accessibilityLabel={`Photo ${i + 1} of ${order.length} by ${nameOf(item)}, ${CHAPTER_LABEL[item.chapter].toLowerCase()}`}>
               <RetryImage postId={item.id} variant="display" uri={uri} placeholderUri={small} fit="contain" recyclingKey={item.id} transition={Motion.base} style={styles.fill} />
             </Pressable>
           );

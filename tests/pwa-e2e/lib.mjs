@@ -91,6 +91,7 @@ export function makeBackend() {
       case 'rpc/commit_submission': return json('committed');
       case 'rpc/get_submission_state': return json([]);
       case 'rpc/list_my_contributions': return json([{ post_id: P[0], circle_id: C1, circle_name: 'Weekend crew', local_date: today, slot: 1, section: null, caption: 'Mine', captured_at: iso(Date.now()), committed_at: iso(Date.now()), width: 1440, height: 1080, can_remove: true, can_replace: true }]);
+      case 'rpc/get_waiting_circles': return json([]);
       case 'rpc/get_highlight_status': return json([{ state: 'ready', circle_id: C1, story_id: STORY, local_date: today, reveal_at: iso(Date.now() - 3600e3), cover_post_id: P[0] }]);
       case 'rpc/get_story': return json(story());
       case 'rpc/list_memories': return json([{ story_id: STORY, circle_id: C1, circle_name: 'Weekend crew', local_date: today, photo_count: 3, contributor_count: 2, cover_post_id: P[0], reveal_at: iso(Date.now() - 3600e3), is_new: false, updating: false }]);
