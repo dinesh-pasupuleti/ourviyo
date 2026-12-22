@@ -437,7 +437,7 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
         )}
         {stalled ? (
           <View style={styles.stalled}>
-            <Button label="Retry" onPress={() => { setFailed(new Set()); requested.current.clear(); requestedThumbs.current.clear(); onRetry(); }} />
+            <Button label="Retry" onPress={() => { urls.invalidate(allIds, 'thumb'); urls.invalidate(allIds, 'display'); setFailed(new Set()); requested.current.clear(); requestedThumbs.current.clear(); onRetry(); }} />
             <Button label="Browse photos" variant="secondary" onPress={onBrowse} />
           </View>
         ) : null}

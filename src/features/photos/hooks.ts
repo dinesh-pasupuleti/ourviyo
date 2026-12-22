@@ -181,7 +181,11 @@ export function useSignedUrls(postIds: readonly string[], variant: Variant): (po
       const run = () => {
         void urls.ensure(postIds, variant).then(() => {
           if (!alive) return;
-          const at = urls.nextRefreshAt(postIds, variant);
+          // ask again when a URL goes stale, and also when a photo that could not be signed (a failed or refused request) may be asked for
+          // again: without the second timer one failed request left the photo blank for good
+          const refresh = urls.nextRefreshAt(postIds, variant);
+          const retry = urls.nextRetryAt(postIds, variant);
+          const at = refresh === null ? retry : retry === null ? refresh : Math.min(refresh, retry);
           if (at !== null) timer = setTimeout(run, Math.max(1000, at - Date.now()));
         });
       };

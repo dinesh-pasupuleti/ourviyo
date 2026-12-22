@@ -145,3 +145,34 @@ test('a signing refusal drops the last known URL too (review C4)', async () => {
   assert.equal(cache.get('a', 'display'), null);
   assert.equal(cache.last('a', 'display'), null, 'not authorized any more: the old URL is no longer used');
 });
+
+test('a failed request is retried by the hook timer: nextRetryAt reports when, and a fresh URL clears it', async () => {
+  let fail = true;
+  const { cache, advance } = setup((ids) => (fail ? { ok: false, retryAfterMs: 15_000 } : { ok: true, value: { urls: Object.fromEntries(ids.map((i) => [i, `https://x/${i}`])), ttlMs: 300_000 } }));
+  assert.equal(cache.nextRetryAt(['a'], 'display'), null); // nothing asked yet
+  await cache.ensure(['a'], 'display');
+  assert.equal(cache.get('a', 'display'), null);
+  assert.equal(cache.nextRetryAt(['a'], 'display'), 1_000_000 + 15_000);
+  assert.equal(cache.nextRefreshAt(['a'], 'display'), null); // no URL: the refresh timer alone would never fire again
+  advance(15_001);
+  assert.equal(cache.nextRetryAt(['a'], 'display'), null); // the wait is over: ask again
+  fail = false;
+  await cache.ensure(['a'], 'display');
+  assert.equal(cache.get('a', 'display'), 'https://x/a');
+  assert.equal(cache.nextRetryAt(['a'], 'display'), null);
+});
+
+test('invalidate (Retry) drops the URL and the wait so the next ensure asks at once', async () => {
+  let n = 0;
+  const { cache, calls } = setup((ids) => (n++ === 0 ? { ok: false, retryAfterMs: 60_000 } : { ok: true, value: { urls: Object.fromEntries(ids.map((i) => [i, `https://x/${i}`])), ttlMs: 300_000 } }));
+  await cache.ensure(['a'], 'thumb');
+  await cache.ensure(['a'], 'thumb');
+  assert.equal(calls.length, 1); // still waiting out the backoff
+  cache.invalidate(['a'], 'thumb');
+  await cache.ensure(['a'], 'thumb');
+  assert.equal(calls.length, 2);
+  assert.equal(cache.get('a', 'thumb'), 'https://x/a');
+  cache.invalidate(['a'], 'thumb');
+  assert.equal(cache.get('a', 'thumb'), null);
+  assert.equal(cache.last('a', 'thumb'), null); // an old URL is not shown after Retry
+});

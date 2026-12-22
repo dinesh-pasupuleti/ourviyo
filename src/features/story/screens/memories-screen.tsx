@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, View } from 'react-native';
@@ -16,6 +15,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { selectionFeedback } from '@/lib/haptics';
 
 import { useMyCircles } from '../../circles/hooks';
+import { RetryImage } from '../../photos/components/retry-image';
 import { useSignedUrls } from '../../photos/hooks';
 import { monthLabel, storyDateLabel } from '../format.ts';
 import { useMemories } from '../hooks.ts';
@@ -115,7 +115,7 @@ export function MemoriesScreen() {
               onPress={() => router.push({ pathname: '/story/[storyId]', params: { storyId: item.storyId } })}
               style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.backgroundSelected }]}>
               <View style={[styles.cover, { backgroundColor: theme.backgroundElement }]}>
-                {cover ? <Image source={{ uri: cover }} recyclingKey={item.storyId} cachePolicy="memory" contentFit="cover" transition={180} style={StyleSheet.absoluteFill} accessible={false} /> : null}
+                {item.coverPostId ? <RetryImage postId={item.coverPostId} variant="thumb" uri={cover} recyclingKey={item.storyId} transition={180} compact style={StyleSheet.absoluteFill} /> : null}
               </View>
               <View style={styles.rowText}>
                 <ThemedText type="bodyStrong">{date}</ThemedText>

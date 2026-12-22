@@ -17,7 +17,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { refreshVisible } from '@/lib/refresh';
 
 import { confirmAction } from '../../circles/confirmations.ts';
-import { PhotoImage } from '../components/photo-image';
+import { RetryImage } from '../components/retry-image';
 import { deleteContribution, removeSubmission } from '../api.ts';
 import { dayLabel } from '../destinations.ts';
 import { saveSummary } from '../save-photos.ts';
@@ -181,7 +181,7 @@ function ItemRow({ item, moment, uri, tz, onPress }: { item: Contribution; momen
       accessibilityLabel={`Photo in ${item.circleName}${moment ? `, ${moment}` : ''}${time ? `, added at ${time}` : ''}${item.caption ? `, caption: ${item.caption}` : ''}`}
       onPress={onPress}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement, borderColor: theme.border }]}>
-      <PhotoImage uri={uri} label="Photo thumbnail" style={styles.thumb} />
+      <RetryImage postId={item.postId} variant="thumb" uri={uri} label="Photo thumbnail" compact rounded style={styles.thumb} />
       <View style={styles.rowText}>
         <ThemedText type="bodyStrong">{item.circleName}</ThemedText>
         {moment ? <ThemedText type="caption" themeColor="textSecondary">{moment}</ThemedText> : null}
@@ -214,7 +214,7 @@ function Viewer(props: {
       <BackButton onPress={props.onClose} label="Back to my photos" disabled={props.busy} />
       <ThemedText type="heading">{item.circleName}</ThemedText>
       {props.notice ? <Banner kind={props.notice.kind} message={props.notice.text} /> : null}
-      <PhotoImage uri={url(item.postId)} label={`Your photo in ${item.circleName}`} fit="contain" style={{ width: '100%', aspectRatio: item.width > 0 && item.height > 0 ? item.width / item.height : 3 / 4 }} />
+      <RetryImage postId={item.postId} variant="display" uri={url(item.postId)} label={`Your photo in ${item.circleName}`} fit="contain" rounded style={{ width: '100%', aspectRatio: item.width > 0 && item.height > 0 ? item.width / item.height : 3 / 4 }} />
       {time ? <ThemedText type="caption" themeColor="textSecondary">{`${dayLabel(item.localDate, null)}, added at ${time}`}</ThemedText> : null}
       {moment ? <ThemedText type="caption" themeColor="textSecondary">{moment}</ThemedText> : null}
       {item.caption ? <ThemedText selectable>{item.caption}</ThemedText> : null}

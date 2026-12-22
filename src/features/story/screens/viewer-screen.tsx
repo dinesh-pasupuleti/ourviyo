@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -16,6 +15,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { useMyId } from '../../circles/hooks.ts';
 import { useSignedUrls } from '../../photos/hooks';
+import { RetryImage } from '../../photos/components/retry-image';
 import { PhotoActions } from '../../safety/photo-actions';
 import { collageRows, viewerOrder } from '../collage.ts';
 import { ChapterMark, CHAPTER_LABEL, PrivacyCover } from '../components/story-parts';
@@ -105,7 +105,7 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
           const uri = display(item.id) ?? small;
           return (
             <Pressable style={{ width }} onPress={() => setChrome((c) => !c)} accessibilityLabel={`Photo ${i + 1} of ${order.length} by ${nameOf(item)}, ${CHAPTER_LABEL[item.chapter].toLowerCase()}`}>
-              {uri ? <Image source={{ uri }} placeholder={small ? { uri: small } : null} placeholderContentFit="contain" recyclingKey={item.id} cachePolicy="memory" contentFit="contain" transition={Motion.base} style={styles.fill} accessible={false} /> : null}
+              <RetryImage postId={item.id} variant="display" uri={uri} placeholderUri={small} fit="contain" recyclingKey={item.id} transition={Motion.base} style={styles.fill} />
             </Pressable>
           );
         }}

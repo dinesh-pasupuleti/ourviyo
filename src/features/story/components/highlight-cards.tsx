@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -13,6 +12,7 @@ import { PressableScale } from '@/components/ui/pressable-scale';
 import { Motion, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
+import { RetryImage } from '../../photos/components/retry-image';
 import { useSignedUrls, useViewerTimeZone } from '../../photos/hooks';
 import { arrivesLabel, highlightTitle } from '../format.ts';
 import { useHighlightStatus } from '../hooks.ts';
@@ -74,7 +74,7 @@ function HighlightCard({ now, row, circleName, tz, names, cover, onPlay }: { now
       <View style={styles.ready}>
         {/* the picture plays too; screen readers use the Play button beside it */}
         <PressableScale onPress={onPlay} accessible={false} importantForAccessibility="no" style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}>
-          {cover ? <Image source={{ uri: cover }} cachePolicy="memory" contentFit="cover" transition={280} style={StyleSheet.absoluteFill} accessible={false} /> : null}
+          {row.coverPostId ? <RetryImage postId={row.coverPostId} variant="thumb" uri={cover} transition={280} compact style={StyleSheet.absoluteFill} /> : null}
         </PressableScale>
         <View style={styles.readyText}>
           <ThemedText type="heading">{title}</ThemedText>

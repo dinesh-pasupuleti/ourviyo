@@ -7,7 +7,7 @@ import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import type { CircleDay, DisplayState, SectionView } from '../sections.ts';
-import { PhotoImage } from './photo-image';
+import { RetryImage } from './retry-image';
 
 /** Every state has a glyph AND words, so meaning never depends on colour. Nothing here animates (reduced motion is moot). */
 const GLYPH: Record<DisplayState, string> = { upcoming: '○', active: '●', uploading: '↑', shared: '✓', missed: '–', unavailable: '·' };
@@ -55,7 +55,7 @@ export function SectionTimeline({ circleName, day, urlFor, onAdd }: { circleName
                   </ThemedText>
                 ) : null}
               </View>
-              {v.state === 'shared' && v.postId ? <PhotoImage uri={urlFor(v.postId)} label={`Your photo for moment ${v.section}`} style={styles.thumb} /> : null}
+              {v.state === 'shared' && v.postId ? <RetryImage postId={v.postId} variant="thumb" uri={urlFor(v.postId)} label={`Your photo for moment ${v.section}`} compact rounded style={styles.thumb} /> : null}
             </View>
             {v.canAdd ? <Button label="Add moment" accessibilityLabel={`Add moment to ${circleName}`} onPress={onAdd} /> : null}
           </View>

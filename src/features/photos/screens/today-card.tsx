@@ -8,7 +8,7 @@ import { Card } from '@/components/ui/card';
 import { ErrorRetry, Loading } from '@/components/ui/status-views';
 import { Spacing } from '@/constants/theme';
 
-import { PhotoImage } from '../components/photo-image';
+import { RetryImage } from '../components/retry-image';
 import { SectionTimeline } from '../components/section-timeline';
 import { nextOptionBoundary, overdueBoundary, summarizeToday } from '../destinations.ts';
 import { deadlineText, timeLeftText } from '../eligibility.ts';
@@ -93,7 +93,7 @@ export function TodayCard() {
           {legacyPhotos.length > 0 ? (
             <View style={styles.thumbs}>
               {legacyPhotos.map((m) => (
-                <PhotoImage key={m.postId} uri={url(m.postId)} label={`Your photo in ${m.circleName}`} style={styles.thumb} />
+                <RetryImage key={m.postId} postId={m.postId} variant="thumb" uri={url(m.postId)} label={`Your photo in ${m.circleName}`} compact rounded style={styles.thumb} />
               ))}
             </View>
           ) : null}

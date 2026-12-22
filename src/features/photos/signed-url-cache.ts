@@ -21,6 +21,10 @@ export type UrlCache = {
   ensure(postIds: readonly string[], variant: Variant): Promise<void>;
   /** Earliest time (ms) at which one of these entries becomes stale, or null if none is cached. */
   nextRefreshAt(postIds: readonly string[], variant: Variant): number | null;
+  /** Earliest time (ms) at which a photo that has NO usable URL (a failed or refused request) may be asked for again, or null if none is waiting. */
+  nextRetryAt(postIds: readonly string[], variant: Variant): number | null;
+  /** Forgets these photos' URLs and any wait, so the next ensure() asks again at once (a person pressed Retry). */
+  invalidate(postIds: readonly string[], variant: Variant): void;
   clear(): void;
   subscribe(listener: () => void): () => void;
   size(): number;
@@ -57,6 +61,24 @@ export function createUrlCache(deps: UrlCacheDeps): UrlCache {
         if (e && (min === null || e.staleAt < min)) min = e.staleAt;
       }
       return min;
+    },
+    nextRetryAt(ids, v) {
+      const now = deps.now();
+      let min: number | null = null;
+      for (const id of ids) {
+        if (fresh(id, v)) continue;
+        const b = blockedUntil.get(key(id, v));
+        if (b !== undefined && b > now && (min === null || b < min)) min = b;
+      }
+      return min;
+    },
+    invalidate(ids, v) {
+      for (const id of ids) {
+        entries.delete(key(id, v));
+        lastKnown.delete(key(id, v));
+        blockedUntil.delete(key(id, v));
+      }
+      notify();
     },
     async ensure(ids, v) {
       const now = deps.now();

@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
@@ -13,6 +12,7 @@ import { ErrorRetry, Loading } from '@/components/ui/status-views';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
+import { RetryImage } from '../../photos/components/retry-image';
 import { useSignedUrls } from '../../photos/hooks';
 import { collageRows, type CollageRow } from '../collage.ts';
 import { ChapterMark, CHAPTER_LABEL, PrivacyCover } from '../components/story-parts';
@@ -58,7 +58,7 @@ function Collage({ story, onPlay, onOpen }: { story: StoryView; onPlay: () => vo
       accessibilityHint="Opens full screen"
       onPress={() => onOpen(p.id)}
       style={({ pressed }) => [styles.tile, { width: size, height: size, backgroundColor: theme.backgroundElement, opacity: pressed ? 0.85 : 1 }, style]}>
-      {thumb(p.id) ? <Image source={{ uri: thumb(p.id)! }} recyclingKey={p.id} cachePolicy="memory" contentFit="cover" transition={180} style={StyleSheet.absoluteFill} accessible={false} /> : null}
+      <RetryImage postId={p.id} variant="thumb" uri={thumb(p.id)} recyclingKey={p.id} transition={180} compact style={StyleSheet.absoluteFill} />
       <View style={styles.tileAvatar}>
         <Avatar name={nameOf(p.userId)} seed={p.userId} size={20} />
       </View>
