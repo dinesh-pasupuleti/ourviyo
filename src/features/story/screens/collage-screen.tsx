@@ -16,6 +16,7 @@ import { RetryImage } from '../../photos/components/retry-image';
 import { useSignedUrls } from '../../photos/hooks';
 import { collageRows, type CollageRow } from '../collage.ts';
 import { ChapterMark, CHAPTER_LABEL, PrivacyCover } from '../components/story-parts';
+import { weekLabel } from '../../social/model.ts';
 import { namesLine, storyDateLabel } from '../format.ts';
 import { usePrivacyCovered, useStory } from '../hooks.ts';
 import type { StoryPost, StoryView } from '../manifest.ts';
@@ -78,12 +79,12 @@ function Collage({ story, onPlay, onOpen }: { story: StoryView; onPlay: () => vo
       removeClippedSubviews
       ListHeaderComponent={
         <View style={styles.header}>
-          <ThemedText type="title">{storyDateLabel(story.localDate)}</ThemedText>
+          <ThemedText type="title">{story.rewind ? `Weekly rewind · ${weekLabel(story.localDate)}` : storyDateLabel(story.localDate)}</ThemedText>
           <ThemedText type="body" themeColor="textSecondary">{story.circleName}</ThemedText>
           <ThemedText type="caption" themeColor="textSecondary">{`${story.posts.length} photo${story.posts.length === 1 ? '' : 's'} by ${namesLine(story.contributors.map((c) => c.displayName))}`}</ThemedText>
           {story.updating ? <Banner kind="info" message="This highlight is updating after a change. The story will be back shortly." /> : null}
           {unsupported ? <Banner kind="info" message="Update Ourviyo to play this story. You can still browse every photo." /> : null}
-          {story.manifest ? <Button label="Play story" onPress={onPlay} /> : null}
+          {story.manifest ? <Button label={story.rewind ? 'Play Rewind' : 'Play story'} onPress={onPlay} /> : null}
         </View>
       }
     />

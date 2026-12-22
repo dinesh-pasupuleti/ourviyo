@@ -76,6 +76,25 @@ insert into zz_allowed_execute values ('private.api_authorize_image_access(uuid[
 -- Migration 23 (story_read_access, Phase 5): read API for highlights and memories
 insert into zz_allowed_execute values ('public.get_story(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_story(uuid)'::regprocedure, 'authenticated');
+-- Engagement features (20261223090000): reactions, comments, streaks, weekly rewinds
+insert into zz_allowed_execute values ('public.set_photo_reaction(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_photo_reaction(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_photo_social(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_photo_social(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_photo_reactions(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_photo_reactions(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.add_photo_comment(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_add_photo_comment(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_photo_comments(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_photo_comments(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.delete_photo_comment(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_delete_photo_comment(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.report_comment(uuid,text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_report_comment(uuid,text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_circle_streak(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_circle_streak(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_week_rewinds(uuid,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_week_rewinds(uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memory_months(uuid)'::regprocedure, 'authenticated');

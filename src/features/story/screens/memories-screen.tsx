@@ -15,6 +15,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { selectionFeedback } from '@/lib/haptics';
 
 import { useMyCircles } from '../../circles/hooks';
+import { RewindsSection } from '../../social/rewinds-section';
 import { RetryImage } from '../../photos/components/retry-image';
 import { useSignedUrls } from '../../photos/hooks';
 import { monthLabel, storyDateLabel } from '../format.ts';
@@ -83,6 +84,7 @@ export function MemoriesScreen() {
         keyExtractor={(r) => r.storyId}
         stickySectionHeadersEnabled
         contentContainerStyle={styles.list}
+        ListHeaderComponent={<RewindsSection circleId={circle} />}
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl

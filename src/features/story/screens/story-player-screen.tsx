@@ -18,6 +18,7 @@ import { selectionFeedback } from '@/lib/haptics';
 import { usePhotos } from '../../photos/provider';
 import { SceneView, type ImageSource } from '../components/scene-view';
 import { CHAPTER_LABEL, PrivacyCover, ProgressSegments, StoryText, TitleCard } from '../components/story-parts';
+import { weekLabel } from '../../social/model.ts';
 import { namesLine, storyDateLabel } from '../format.ts';
 import { useManualMode, usePrivacyCovered, useStory } from '../hooks.ts';
 import { pickTemplate } from '../layouts.ts';
@@ -358,7 +359,7 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
   const boxW = Math.min(stage.width, stage.height * BOX_ASPECT);
   const box = { width: boxW, height: boxW / BOX_ASPECT };
 
-  const dateLine = `${storyDateLabel(story.localDate)} · ${story.circleName}`;
+  const dateLine = `${story.rewind ? `Weekly rewind · ${weekLabel(story.localDate)}` : storyDateLabel(story.localDate)} · ${story.circleName}`;
   const chapterLine = (ci: number) => {
     if (ci === 0) return dateLine;
     const ids = manifest.chapters[ci]?.scenes.flatMap((s) => s.posts) ?? [];
@@ -451,7 +452,7 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
 }
 
 function EndCard({ story, names, onReplay, onBrowse, onClose }: { story: StoryView; names: string[]; onReplay: () => void; onBrowse: () => void; onClose: () => void }) {
-  const day = storyDateLabel(story.localDate).split(' ')[0];
+  const day = story.rewind ? 'Your week' : storyDateLabel(story.localDate).split(' ')[0];
   return (
     <View style={[styles.fill, styles.center, styles.endCard]}>
       <LogoMark size={48} scheme="dark" />

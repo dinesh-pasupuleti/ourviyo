@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { COMMENT_MAX, countdownParts, emojiFor, milestoneToCelebrate, parseComment, parseComments, parseReactors, parseRewindRows, parseSocialRows, parseStreak, reactionTotal, relativeTime, weekLabel } from '../src/features/social/model.ts';
+
+const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+test('exactly the six reactions map to their emoji', () => {
+  assert.equal(emojiFor('heart'), '❤️');
+  assert.equal(emojiFor('tear'), '🥹');
+});
+
+test('social rows keep only the six keys and sane counts', () => {
+  const m = parseSocialRows([
+    { post_id: U(1), reactions: { heart: 2, fire: 1, thumbs: 9, laugh: -1, wow: 1.5 }, mine: 'fire', comment_count: 3 },
+    { post_id: 'nope', reactions: {}, mine: null, comment_count: 0 },
+    { post_id: U(2), reactions: null, mine: 'bogus', comment_count: -2 },
+  ]);
+  assert.equal(m.size, 2);
+  const a = m.get(U(1))!;
+  assert.deepEqual(a.counts, { heart: 2, fire: 1 });
+  assert.equal(a.mine, 'fire');
+  assert.equal(reactionTotal(a), 3);
+  assert.equal(m.get(U(2))!.mine, null);
+  assert.equal(m.get(U(2))!.comments, 0);
+  assert.equal(parseSocialRows('x').size, 0);
+});
+
+test('reactors and comments are validated and de-duplicated', () => {
+  assert.equal(parseReactors([{ user_id: U(1), display_name: 'Asha', reaction: 'heart' }, { user_id: U(2), reaction: 'zzz' }, null]).length, 1);
+  const c = { id: U(5), user_id: U(1), display_name: 'Asha', body: 'Lovely', created_at: '2026-06-15T10:00:00Z', mine: true };
+  assert.equal(parseComment(c)?.mine, true);
+  assert.equal(parseComment({ ...c, body: '' }), null);
+  assert.equal(parseComment({ ...c, body: 'x'.repeat(COMMENT_MAX + 1) }), null);
+  assert.equal(parseComments([c, c, { ...c, id: U(6) }]).length, 2);
+  assert.equal(parseComment({ ...c, display_name: '' })?.displayName, 'Member');
+});
+
+test('relative time wording', () => {
+  const now = Date.parse('2026-06-15T12:00:00Z');
+  assert.equal(relativeTime(now - 10_000, now), 'just now');
+  assert.equal(relativeTime(now - 5 * 60_000, now), '5 min ago');
+  assert.equal(relativeTime(now - 3 * 3_600_000, now), '3 h ago');
+  assert.equal(relativeTime(now - 30 * 3_600_000, now), 'Yesterday');
+  assert.equal(relativeTime(now + 5_000, now), 'just now');
+});
+
+test('streak parsing and milestones', () => {
+  assert.deepEqual(parseStreak([{ current_streak: 4, longest_streak: 9, today_complete: true, last_complete_date: '2026-06-14' }]), { current: 4, longest: 9, todayComplete: true, lastCompleteDate: '2026-06-14' });
+  assert.equal(parseStreak([{ current_streak: 5, longest_streak: 2, today_complete: false, last_complete_date: null }]), null);
+  assert.equal(parseStreak([]), null);
+  assert.equal(milestoneToCelebrate(2, 0), null);
+  assert.equal(milestoneToCelebrate(3, 0), 3);
+  assert.equal(milestoneToCelebrate(3, 3), null);
+  assert.equal(milestoneToCelebrate(8, 3), 7);
+  assert.equal(milestoneToCelebrate(31, 0), 30);   // jumped past some: the highest reached
+  assert.equal(milestoneToCelebrate(0, 7), null);
+});
+
+test('rewind rows and week labels', () => {
+  const rows = parseRewindRows([{ rewind_id: U(1), circle_id: U(2), circle_name: 'Family', week_start: '2026-12-14', photo_total: 30, moment_count: 12, cover_post_id: U(3) }, { rewind_id: 'x' }]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.momentCount, 12);
+  assert.equal(weekLabel('2026-12-14'), '14–20 December');
+  assert.equal(weekLabel('2026-12-28'), '28 December – 3 January');
+});
+
+test('countdown wording and the next change', () => {
+  assert.equal(countdownParts(5 * 3_600_000 + 12 * 60_000 - 30_000).text, '5 h 12 min');
+  assert.equal(countdownParts(3 * 3_600_000).text, '3 h');
+  assert.equal(countdownParts(12 * 60_000).text, '12 min');
+  assert.equal(countdownParts(61_000).text, '61 s');
+  assert.equal(countdownParts(0).text, 'now');
+  assert.equal(countdownParts(-5).nextTickMs, 0);
+  // never reads 0 min while waiting; rolls over exactly at the minute
+  assert.equal(countdownParts(100_000).text, '2 min');
+  assert.equal(countdownParts(100_000).nextTickMs, 10_000);        // seconds phase begins at 90 s
+  assert.equal(countdownParts(10 * 60_000 + 5_000).nextTickMs, 5_000);
+  assert.equal(countdownParts(45_300).nextTickMs, 300);
+  assert.ok(countdownParts(7 * 3_600_000).nextTickMs <= 60_000);
+});

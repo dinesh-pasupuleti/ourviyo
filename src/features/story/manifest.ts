@@ -37,6 +37,8 @@ export type StoryView = {
   circleId: string;
   circleName: string;
   localDate: string;
+  /** A weekly rewind: `localDate` is then the Monday of the week. */
+  rewind: boolean;
   revision: number;
   updating: boolean;
   revealAtMs: number | null;
@@ -165,7 +167,7 @@ export function parseStory(raw: unknown): StoryView | null {
   }
   const m = updating ? { manifest: null, problem: null } : parseManifest(raw.manifest, parsedPosts, storyId);
   return {
-    storyId, circleId, circleName: circleName.slice(0, 80), localDate, revision, updating,
+    storyId, circleId, circleName: circleName.slice(0, 80), localDate, rewind: raw.rewind === true, revision, updating,
     revealAtMs: isoMs(revealAt), manifest: m.manifest, manifestProblem: m.problem, posts: parsedPosts, contributors: people,
   };
 }

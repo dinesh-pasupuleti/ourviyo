@@ -1477,6 +1477,30 @@ export type Database = {
         Returns: string
       }
       get_story: { Args: { p_story: string }; Returns: Json }
+      get_photo_social: {
+        Args: { p_posts: string[] }
+        Returns: { comment_count: number; mine: string | null; post_id: string; reactions: Json }[]
+      }
+      set_photo_reaction: { Args: { p_post: string; p_reaction?: string }; Returns: undefined }
+      list_photo_reactions: {
+        Args: { p_post: string }
+        Returns: { display_name: string; reacted_at: string; reaction: string; user_id: string }[]
+      }
+      list_photo_comments: {
+        Args: { p_before?: string; p_limit?: number; p_post: string }
+        Returns: { body: string; created_at: string; display_name: string; id: string; mine: boolean; user_id: string }[]
+      }
+      add_photo_comment: { Args: { p_body: string; p_post: string }; Returns: Json }
+      delete_photo_comment: { Args: { p_comment: string }; Returns: undefined }
+      report_comment: { Args: { p_comment: string; p_note?: string; p_reason: string }; Returns: undefined }
+      get_circle_streak: {
+        Args: { p_circle: string }
+        Returns: { current_streak: number; last_complete_date: string | null; longest_streak: number; today_complete: boolean }[]
+      }
+      list_week_rewinds: {
+        Args: { p_circle?: string; p_limit?: number }
+        Returns: { circle_id: string; circle_name: string; cover_post_id: string | null; moment_count: number; photo_total: number; rewind_id: string; week_start: string }[]
+      }
       get_submission_options: {
         Args: Record<PropertyKey, never>
         Returns: {

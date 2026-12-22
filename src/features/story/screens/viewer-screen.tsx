@@ -17,6 +17,10 @@ import { useMyId } from '../../circles/hooks.ts';
 import { useSignedUrls } from '../../photos/hooks';
 import { RetryImage } from '../../photos/components/retry-image';
 import { PhotoActions } from '../../safety/photo-actions';
+import { CommentsSheet } from '../../social/comments-sheet';
+import { ReactionBar } from '../../social/reaction-bar';
+import { usePhotoSocial } from '../../social/use-photo-social';
+import { Button } from '@/components/ui/button';
 import { collageRows, viewerOrder } from '../collage.ts';
 import { ChapterMark, CHAPTER_LABEL, PrivacyCover } from '../components/story-parts';
 import { usePrivacyCovered, useStory } from '../hooks.ts';
@@ -70,6 +74,9 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
   const thumb = useSignedUrls(order.map((p) => p.id), 'thumb');
   const names = useMemo(() => new Map(story.contributors.map((c) => [c.userId, c.displayName])), [story.contributors]);
   const [chrome, setChrome] = useState(true);
+  const social = usePhotoSocial(useMemo(() => order.map((p) => p.id), [order]));
+  const [commentsFor, setCommentsFor] = useState<string | null>(null);
+  const [socialError, setSocialError] = useState<string | null>(null);
   // Web only: the photo area gets an explicit height = the window minus the safe-area insets, the top bar and the caption panel (both measured, so
   // a longer caption or more buttons shrinks the photo instead of pushing Report and Block off the screen). A horizontal list gives its pages the
   // list's height on a phone, but in the browser a page with only a width collapses to 0 px, and one sized from its own measured height can
@@ -132,12 +139,36 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
         <ScrollView style={styles.panel} contentContainerStyle={styles.panelBody}>
           <View style={styles.who}>
             <Avatar name={nameOf(current)} seed={current.userId} size={32} />
-            <ThemedText type="bodyStrong">{nameOf(current)}</ThemedText>
+            <ThemedText type="bodyStrong" style={styles.fill}>{nameOf(current)}</ThemedText>
+            <Button
+              label={social.get(current.id).comments > 0 ? `Comments (${social.get(current.id).comments})` : 'Comment'}
+              size="sm"
+              variant="secondary"
+              onPress={() => setCommentsFor(current.id)}
+            />
           </View>
           {current.caption ? <ThemedText type="body">{current.caption}</ThemedText> : null}
+          {socialError ? <Banner kind="error" message={socialError} /> : null}
+          <ReactionBar
+            social={social.get(current.id)}
+            onReact={(next) => {
+              setSocialError(null);
+              void social.react(current.id, next).then((m) => m && setSocialError(m));
+            }}
+          />
           {current.userId !== me ? <PhotoActions key={current.id} postId={current.id} authorId={current.userId} authorName={nameOf(current)} onDone={onActed} /> : null}
         </ScrollView>
       </Animated.View>
+      {commentsFor ? (
+        <CommentsSheet
+          key={commentsFor}
+          postId={commentsFor}
+          authorName={commentsFor === current.id ? (current.userId === me ? 'you' : nameOf(current)) : 'them'}
+          visible
+          onClose={() => setCommentsFor(null)}
+          onCountChange={(d) => social.bumpComments(commentsFor, d)}
+        />
+      ) : null}
     </View>
   );
 }

@@ -26,6 +26,7 @@ import { memberCountLabel, sortMembers } from '../members.ts';
 import { mapAcceptOutcome, transferView } from '../transfer.ts';
 import { MEMBER_CAP } from '../types.ts';
 import { useActionRunner } from '../use-action-runner.ts';
+import { StreakCard } from '../../social/streak-card';
 import { useResource } from '../use-resource.ts';
 
 export function CircleDetailScreen({ circleId }: { circleId: string }) {
@@ -77,6 +78,7 @@ export function CircleDetailScreen({ circleId }: { circleId: string }) {
         <ThemedText themeColor="textSecondary">{describeLimits(circle.currentPhotoLimit, circle.pendingLimit)}</ThemedText>
       </View>
       {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
+      <StreakCard circleId={circleId} memberCount={members.length} />
 
       {view.kind === 'incoming' ? (
         <Card>

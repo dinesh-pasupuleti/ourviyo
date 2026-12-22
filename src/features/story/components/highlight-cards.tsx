@@ -16,6 +16,7 @@ import { RetryImage } from '../../photos/components/retry-image';
 import { useSignedUrls, useViewerTimeZone } from '../../photos/hooks';
 import { arrivesLabel, highlightTitle } from '../format.ts';
 import { useHighlightStatus } from '../hooks.ts';
+import { RevealCountdown } from './reveal-countdown';
 import type { HighlightStatus } from '../manifest.ts';
 
 type CircleInfo = { id: string; name: string };
@@ -26,7 +27,7 @@ type MemberNames = ReadonlyMap<string, string>;
  * thumbnail or count, D6) and "ready" (the cover, New for 24 hours). Nothing for empty days (P5-D11).
  */
 export function HighlightCards({ circles, names }: { circles: readonly CircleInfo[]; names: MemberNames }) {
-  const { rows } = useHighlightStatus();
+  const { rows, reload } = useHighlightStatus();
   const router = useRouter();
   const tz = useViewerTimeZone();
   const covers = useSignedUrls(rows.flatMap((r) => (r.state === 'ready' && r.coverPostId ? [r.coverPostId] : [])), 'thumb');
@@ -40,7 +41,7 @@ export function HighlightCards({ circles, names }: { circles: readonly CircleInf
   return (
     <Animated.View entering={FadeIn.duration(Motion.base)} style={styles.list}>
       {rows.map((r) => (
-        <HighlightCard key={`${r.circleId}-${r.state}`} now={now} row={r} circleName={circleName(r.circleId)} tz={tz} names={names} cover={r.state === 'ready' && r.coverPostId ? covers(r.coverPostId) : null}
+        <HighlightCard key={`${r.circleId}-${r.state}`} onDue={() => void reload()} now={now} row={r} circleName={circleName(r.circleId)} tz={tz} names={names} cover={r.state === 'ready' && r.coverPostId ? covers(r.coverPostId) : null}
           onPlay={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]', params: { storyId: r.storyId } }) : undefined}
           onBrowse={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]/collage', params: { storyId: r.storyId } }) : undefined} />
       ))}
@@ -49,7 +50,7 @@ export function HighlightCards({ circles, names }: { circles: readonly CircleInf
   );
 }
 
-function HighlightCard({ now, row, circleName, tz, names, cover, onPlay, onBrowse }: { now: number; row: HighlightStatus; circleName: string; tz: string; names: MemberNames; cover: string | null; onPlay?: () => void; onBrowse?: () => void }) {
+function HighlightCard({ now, row, circleName, tz, names, cover, onPlay, onBrowse, onDue }: { onDue: () => void; now: number; row: HighlightStatus; circleName: string; tz: string; names: MemberNames; cover: string | null; onPlay?: () => void; onBrowse?: () => void }) {
   const theme = useTheme();
   if (row.state === 'arriving') {
     const who = row.contributorIds.map((id) => names.get(id)).filter((n): n is string => !!n);
@@ -60,6 +61,7 @@ function HighlightCard({ now, row, circleName, tz, names, cover, onPlay, onBrows
         <View style={styles.wash}><DawnBackdrop height={48} /></View>
         <ThemedText type="heading">{circleName}</ThemedText>
         <ThemedText type="body" themeColor="textSecondary">{arrives}</ThemedText>
+        <RevealCountdown revealAtMs={row.revealAtMs} onDue={onDue} />
         <View style={styles.avatars}>
           {row.contributorIds.filter((id) => names.has(id)).slice(0, 5).map((id) => <Avatar key={id} name={names.get(id)!} seed={id} size={28} />)}
           <ThemedText type="caption" themeColor="textSecondary">{shared}</ThemedText>
