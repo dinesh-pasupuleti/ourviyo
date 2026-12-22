@@ -234,5 +234,6 @@ export function compareRevisions(before: StoryView, after: StoryView): RevisionC
   if (before.posts.some((p) => !now.has(p.id))) return 'photos_removed';
   if (after.updating || after.manifest === null) return before.updating && after.updating ? 'same' : 'updating';   // still updating: nothing new to react to (review A3)
   if (before.manifest && after.manifest && before.manifest.contentHash === after.manifest.contentHash) return 'same';
+  if (after.posts.some((p) => !before.posts.some((q) => q.id === p.id))) return 'regenerated';   // photos came back (an unblock) or were added: a different highlight
   return before.revision === after.revision ? 'same' : 'regenerated';
 }

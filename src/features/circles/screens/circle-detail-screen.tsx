@@ -14,6 +14,7 @@ import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import { blockMember, fetchBlockedMembers, unblockMember } from '../../safety/api.ts';
+import { useBlockChange } from '../../safety/use-block-change.ts';
 import { confirmBlock } from '../../safety/confirmations.ts';
 import { acceptOwnershipTransfer, cancelOwnershipTransfer, declineOwnershipTransfer, leaveCircle } from '../api.ts';
 import { Chip } from '../components/chip';
@@ -33,6 +34,7 @@ export function CircleDetailScreen({ circleId }: { circleId: string }) {
   const me = useMyId();
   const { resource, refetch } = useCircleDetail(circleId);
   const blocked = useResource(fetchBlockedMembers);
+  const runBlockChange = useBlockChange();
   const reloadBlocked = blocked.refetch;
   const reload = useCallback(async () => {
     await Promise.all([refetch(), reloadBlocked()]);
@@ -119,7 +121,7 @@ export function CircleDetailScreen({ circleId }: { circleId: string }) {
         {sortMembers(members, me).map((m) => (
           <MemberRow key={m.user_id} member={m} isMe={m.user_id === me}>
             {m.user_id === me ? null : blockedIds.has(m.user_id) ? (
-              <Button label="Unblock" size="sm" variant="secondary" loading={busy === m.user_id} disabled={lock} onPress={() => void perform(m.user_id, () => unblockMember(m.user_id), { success: 'Unblocked.' })} />
+              <Button label="Unblock" size="sm" variant="secondary" loading={busy === m.user_id} disabled={lock} onPress={() => void perform(m.user_id, () => runBlockChange(() => unblockMember(m.user_id)), { success: 'Unblocked.' })} />
             ) : (
               <Button
                 label="Block"
@@ -127,7 +129,7 @@ export function CircleDetailScreen({ circleId }: { circleId: string }) {
                 variant="ghost"
                 loading={busy === m.user_id}
                 disabled={lock}
-                onPress={() => confirmBlock(m.display_name || 'this member', () => void perform(m.user_id, () => blockMember(m.user_id), { success: 'Blocked. You no longer see each other\u2019s photos.' }))}
+                onPress={() => confirmBlock(m.display_name || 'this member', () => void perform(m.user_id, () => runBlockChange(() => blockMember(m.user_id)), { success: 'Blocked. You no longer see each other\u2019s photos.' }))}
               />
             )}
           </MemberRow>

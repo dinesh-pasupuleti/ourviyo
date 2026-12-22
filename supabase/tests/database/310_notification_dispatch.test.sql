@@ -7,7 +7,7 @@ set local search_path = extensions, public, pg_catalog;
 -- for any live run and keep the lock: this file's ticks are then never skipped, and no live heartbeat lands between them.
 do $lock$ begin perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick')); end $lock$;
 
-select plan(113);
+select plan(116);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00', reminder_lead_minutes = 30, notifications_enabled = true, daily_notification_cap = 10;
 
@@ -352,6 +352,25 @@ select private.scheduler_tick(timestamptz '2026-06-16 16:05:00+00');
 select ok((select note like '%notify_credentials%' and not ok from public.job_runs where job = 'tick' order by started_at desc limit 1), '58za a recent credential error turns the heartbeat red with a class');
 select private.scheduler_tick(timestamptz '2026-06-16 16:40:00+00');
 select ok((select (note is null or note not like '%notify_credentials%') from public.job_runs where job = 'tick' order by started_at desc limit 1), '58zb and it clears when the error is more than 30 minutes old');
+
+-- ===== a block made after the claim, before the send: nothing visible to the recipient is left, so no push ====================================
+insert into auth.users (id, email, raw_user_meta_data) select pg_temp.zd_u(g), 'zd-' || g || '@example.invalid', json_build_object('timezone', 'UTC')::jsonb from generate_series(10, 11) g;
+update public.profiles set onboarded_at = now(), age_confirmed_at = now() where id in (pg_temp.zd_u(10), pg_temp.zd_u(11));
+update public.notification_prefs set push_opt_in_at = timestamptz '2026-06-01 00:00+00' where user_id in (pg_temp.zd_u(10), pg_temp.zd_u(11));
+insert into auth.sessions (id, user_id) values (pg_temp.zd_s(10), pg_temp.zd_u(10)), (pg_temp.zd_s(11), pg_temp.zd_u(11));
+select pg_temp.zd_circle(12, date '2026-06-15', timestamptz '2026-06-15 00:00:00+00', array[10, 11]);
+select pg_temp.zd_post(12, 11, timestamptz '2026-06-15 10:00:00+00', 1);
+select private.finalize_story_core(pg_temp.zd_story(12), timestamptz '2026-06-16 00:00:00+00');
+insert into public.push_tokens (token, user_id, platform) values (pg_temp.zd_tok(10), pg_temp.zd_u(10), 'ios');
+select pg_temp.zd_fix();
+update public.push_tokens set updated_at = timestamptz '2026-06-14 00:00+00' where user_id = pg_temp.zd_u(10);
+update public.story_member_reveals set notify_status = 'pending', notify_skip_reason = null, reveal_at = timestamptz '2026-06-16 17:00:00+00' where story_id = pg_temp.zd_story(12);
+select pg_temp.zd_claims(timestamptz '2026-06-16 17:00:00+00');
+create temp table zd_c12 as select claim_id from public.notification_claims where user_id = pg_temp.zd_u(10) and state = 'claimed' and kind = 'highlight';
+select is((select count(*) from zd_c12), 1::bigint, '59 the viewer''s highlight is claimed (their only visible photo is the other member''s)');
+insert into public.member_blocks (blocker_id, blocked_id) values (pg_temp.zd_u(10), pg_temp.zd_u(11));
+select is((select count(*) from private.notify_recheck_core(timestamptz '2026-06-16 17:00:03+00', array(select claim_id from zd_c12))), 0::bigint, '60 a block made after the claim means nothing is sent: every photo is hidden from the recipient');
+select is((select notify_status from public.story_member_reveals where story_id = pg_temp.zd_story(12) and user_id = pg_temp.zd_u(10)) || '/' || pg_temp.zd_n(10), 'skipped/0', '61 the highlight is skipped (not retried) and its budget slot refunded');
 
 select * from finish();
 rollback;

@@ -259,6 +259,34 @@ for (const [name, path] of [['the Home highlight card', '/'], ['an archived memo
     await a.ctx.close();
   });
 }
+
+// ---- blocking: the server answers with the filtered story; the app drops its signed URLs and image memory and reloads at once ----------------------------
+await H.section('block from the viewer: the story is asked for again and the highlight comes back without the blocked person', async () => {
+  const full = playerStory([1, 1, 1, 1], (n) => `Caption ${n}`);
+  const without = (st, drop) => { const keep = st.posts.filter((p) => p.user_id !== drop); const ids = new Set(keep.map((p) => p.id));
+    return { ...st, posts: keep, contributors: st.contributors.filter((c) => c.user_id !== drop),
+      manifest: { ...st.manifest, content_hash: 'c'.repeat(64), photo_count: keep.length, duration_ms: keep.length * 3000, collage: { order: keep.map((p) => p.id) },
+        chapters: [{ ...st.manifest.chapters[0], scenes: st.manifest.chapters[0].scenes.filter((sc) => sc.posts.every((i) => ids.has(i))) }] } }; };
+  const be = H.backend(); let blocked = false; let gets = 0; let signs = 0;
+  const served = () => (blocked ? without(full, uid(2)) : full);
+  be.net.hook = (path, body, route, json, req) => {
+    if (path === '/rest/v1/rpc/get_story') { gets++; return json(served()), 1; }
+    if (path.includes('sign-images')) signs++;
+    if (path === '/rest/v1/rpc/block_member') blocked = true;
+    return playerHook(full)(path, body, route, json, req);
+  };
+  const a = await H.app(b, { be, path: `/story/${L.STORY}/photo/${pid(2)}` });
+  await H.until(async () => photoIn(await probe(a.page)) !== null, 20000);
+  await H.wait(800);
+  const getsBefore = gets, signsBefore = signs;
+  await a.page.locator('[role="button"]').filter({ hasText: /^Block U2$/ }).first().click().catch(async () => { await a.page.getByText(/^Block U2/).last().click(); });
+  await a.page.locator('[data-ourviyo-dialog] button').filter({ hasText: /^Block/ }).first().click({ timeout: 8000 });
+  H.check((await H.until(async () => gets > getsBefore, 8000)) > 0, 'the story is asked for again right after the block');
+  H.check(blocked, 'block_member was called');
+  H.check(!(served().posts.some((p) => p.user_id === uid(2))), 'the server answer has none of the blocked person photos');
+  H.check(served().manifest.photo_count === 3 && served().manifest.chapters[0].scenes.length === 3, 'and a highlight of the 3 remaining photos (no empty scene)');
+  await a.ctx.close();
+});
 for (const [name, path, min] of [['the collage', `/story/${L.STORY}/collage`, 6], ['the Memories list covers', '/memories', 1]]) {
   await H.section(`${name} show real picture pixels`, async () => {
     const be = H.backend(); be.net.hook = hook;

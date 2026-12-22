@@ -9,12 +9,14 @@ import { Spacing } from '@/constants/theme';
 import { blockMember, reportPhoto } from './api.ts';
 import { confirmBlock } from './confirmations.ts';
 import { REPORT_REASONS } from './reasons.ts';
+import { useBlockChange } from './use-block-change.ts';
 
 /** Report this photo or block its author. Shown only for other people's photos. `onDone` reloads what the viewer may see. */
 export function PhotoActions({ postId, authorId, authorName, onDone }: { postId: string; authorId: string; authorName: string; onDone: (message: string) => void }) {
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const runBlockChange = useBlockChange();
 
   async function run(call: () => ReturnType<typeof blockMember>, message: string) {
     if (busy) return;
@@ -42,7 +44,7 @@ export function PhotoActions({ postId, authorId, authorName, onDone }: { postId:
       ) : (
         <View style={styles.row}>
           <Button label="Report photo" size="sm" variant="ghost" disabled={busy} onPress={() => setChoosing(true)} />
-          <Button label={`Block ${authorName}`} size="sm" variant="ghost" loading={busy} onPress={() => confirmBlock(authorName, () => void run(() => blockMember(authorId), `${authorName} is blocked.`))} />
+          <Button label={`Block ${authorName}`} size="sm" variant="ghost" loading={busy} onPress={() => confirmBlock(authorName, () => void run(() => runBlockChange(() => blockMember(authorId)), `${authorName} is blocked.`))} />
         </View>
       )}
     </View>

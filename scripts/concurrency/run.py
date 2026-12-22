@@ -942,7 +942,7 @@ def s_join_vs_finalize_reveal():
     st = must(f"select status, finalize_after::text as f, (finalize_after + interval '1 minute')::text as asof from public.daily_stories where id = '{story}'", readonly=True)[0]
     if st["status"] == "open":                                         # the join held the circle: finalization was busy; run it again after the (extended) close
         fin = must(f"select private.finalize_story_core('{story}'::uuid, '{st['asof']}'::timestamptz) as r")[0]["r"]
-    rows = must(f"select user_id::text as u, reveal_at::text as r, (r.reveal_at = private.shared_reveal_at(r.story_id)) as shared from public.story_member_reveals r where story_id = '{story}'", readonly=True)
+    rows = must(f"select user_id::text as u, reveal_at::text as r, (r.reveal_at >= (select s.finalize_after from public.daily_stories s where s.id = r.story_id)) as shared from public.story_member_reveals r where story_id = '{story}'", readonly=True)
     final = must(f"select status from public.daily_stories where id = '{story}'", readonly=True)[0]["status"]
     windows = must(f"select count(*) as n from public.member_day_windows where story_id = '{story}' and user_id = '{uid(2)}'", readonly=True)[0]["n"]
     users = [r["u"] for r in rows]

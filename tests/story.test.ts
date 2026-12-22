@@ -307,3 +307,12 @@ test('previous always goes back one frame, even well into the current one (tap l
   const third = tl.steps[3]!;
   assert.equal(previousTarget(tl, 3, true, third.startMs + 4000, false), tl.steps[2]!.startMs, 'manual mode: the step before, not a restart');
 });
+
+test('photos coming back (an unblock) make the open highlight a different one; a block removes photos', () => {
+  const full = parseStory(storyJson())!;
+  const fewer = parseStory(storyJson({ posts: [post(1), post(3), post(4), post(5)] }, manifest({ photo_count: 4, content_hash: 'b'.repeat(64), collage: { order: [id(1), id(3), id(4), id(5)] }, chapters: [
+    { key: 'morning', title_ms: 1200, scenes: [{ layout: 'g2l0', variant: 1, ms: 5200, posts: [id(1), id(3)] }] }, { key: 'evening', title_ms: 1200, scenes: [{ layout: 'g2l0', variant: 3, ms: 7000, posts: [id(4), id(5)] }] }] })))!;
+  assert.ok(full && fewer);
+  assert.equal(compareRevisions(full, fewer), 'photos_removed', 'a block: photos disappear, caches are dropped');
+  assert.equal(compareRevisions(fewer, full), 'regenerated', 'an unblock: photos return, the player rebuilds');
+});

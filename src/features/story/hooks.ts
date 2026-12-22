@@ -133,6 +133,13 @@ export function useMemories(circleId: string | null) {
   useFocusEffect(
     useCallback(() => {
       void reload();
+      // back in the foreground, or a block/unblock elsewhere: ask the server again (what is hidden or restored may have changed)
+      const sub = AppState.addEventListener('change', (s) => s === 'active' && void reload());
+      const off = subscribeRefresh(() => reload());
+      return () => {
+        sub.remove();
+        off();
+      };
     }, [reload]),
   );
   return { state, reload, loadMore };
