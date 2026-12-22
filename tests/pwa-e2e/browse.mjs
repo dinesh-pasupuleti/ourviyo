@@ -98,6 +98,167 @@ await H.section('while the link is still being fetched, a spinner box has a real
   H.check(box.some((r) => r.w > 200 && r.h > 300), 'the loading placeholder fills the page');
   await a.ctx.close();
 });
+
+// ---- the viewer on different screens and caption lengths: contributor, caption, Report and Block must be fully on screen -------------------------------
+const longCaption = 'A long caption that fills the whole line and then some more words so it wraps over several lines of text, 100 chars.'.slice(0, 100);
+const captionOf = { none: null, short: 'Sunset', long: longCaption };
+let captionMode = 'long';
+function hookCaptions(path, body, route, json, req) {
+  if (path === '/rest/v1/rpc/get_story') { const st = story(); st.posts = st.posts.map((p, i) => ({ ...p, caption: captionOf[captionMode] ? `${captionOf[captionMode]}` : null })); return json(st), 1; }
+  return hook(path, body, route, json, req);
+}
+const sizes = [['iPhone SE 1st gen', 320, 568], ['iPhone SE', 375, 667], ['iPhone 15', 393, 852], ['iPhone 15 Pro Max', 430, 932]];
+for (const [name, w, h] of sizes) for (const mode of ['none', 'short', 'long']) {
+  await H.section(`viewer fits ${name} (${w}x${h}), caption: ${mode}`, async () => {
+    captionMode = mode;
+    const be = H.backend(); be.net.hook = hookCaptions;
+    const a = await H.app(b, { be, path: `/story/${L.STORY}/photo/${ids[1]}` });
+    await a.page.setViewportSize({ width: w, height: h });
+    await H.until(async () => photoIn(await probe(a.page)) !== null, 20000);
+    await H.wait(800);
+    const m = await a.page.evaluate(() => {
+      const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height, w: r.width }; };
+      const byText = (t) => [...document.querySelectorAll('[role="button"], div, span')].filter((e) => e.textContent.trim() === t && e.children.length <= 1).pop();
+      const report = [...document.querySelectorAll('[role="button"]')].find((e) => /^Report photo$/.test(e.getAttribute('aria-label') ?? ''));
+      const block = [...document.querySelectorAll('[role="button"]')].find((e) => /^Block /.test(e.getAttribute('aria-label') ?? ''));
+      const img = [...document.querySelectorAll('img')].map((i) => ({ r: i.getBoundingClientRect(), nat: [i.naturalWidth, i.naturalHeight] })).find((x) => x.r.left >= -1 && x.r.left < innerWidth && x.r.height > 10);
+      return { vh: innerHeight, vw: innerWidth, report: box(report), block: box(block), caption: box(byText('Sunset')), img: img ? { h: img.r.height, w: img.r.width, nat: img.nat } : null };
+    });
+    console.log('  note ' + JSON.stringify({ vh: m.vh, report: m.report && [Math.round(m.report.top), Math.round(m.report.bottom)], img: m.img && [Math.round(m.img.w), Math.round(m.img.h)] }));
+    H.check(m.report !== null && m.block !== null, 'Report photo and Block buttons exist');
+    H.check(m.report && m.block && m.report.top >= 0 && m.report.bottom <= m.vh && m.block.bottom <= m.vh && m.block.right <= m.vw && m.report.left >= 0, 'both buttons are fully inside the screen (bottom ' + Math.round(m.report?.bottom) + ' of ' + m.vh + ')');
+    H.check(m.img !== null && m.img.h >= Math.min(220, m.vh * 0.3), 'the photo keeps a usable height (' + Math.round(m.img?.h) + ' px)');
+    await a.ctx.close();
+  });
+}
+
+// paging from a photo with a short caption to one with a long caption makes the panel taller: the buttons must stay on screen
+for (const [name, w, h] of [['iPhone SE', 375, 667], ['iPhone 15', 393, 852]]) {
+  await H.section(`viewer ${name}: paging to a longer caption keeps Report and Block on screen`, async () => {
+    const be = H.backend();
+    be.net.hook = (path, body, route, json, req) => {
+      if (path === '/rest/v1/rpc/get_story') { const st = story(); st.posts = st.posts.map((p, i) => ({ ...p, user_id: L.FRIEND, caption: i % 3 === 0 ? null : i % 3 === 1 ? 'Sunset' : longCaption })); return json(st), 1; }
+      return hook(path, body, route, json, req);
+    };
+    const a = await H.app(b, { be, path: `/story/${L.STORY}/photo/${ids[0]}` });
+    await a.page.setViewportSize({ width: w, height: h });
+    await H.until(async () => photoIn(await probe(a.page)) !== null, 20000);
+    const state = () => a.page.evaluate(() => {
+      const r = [...document.querySelectorAll('[role="button"]')].find((e) => /^Report photo$/.test(e.getAttribute('aria-label') ?? ''))?.getBoundingClientRect();
+      const bl = [...document.querySelectorAll('[role="button"]')].find((e) => /^Block /.test(e.getAttribute('aria-label') ?? ''))?.getBoundingClientRect();
+      const img = [...document.querySelectorAll('img')].map((i) => i.getBoundingClientRect()).find((x) => x.left > -2 && x.left < innerWidth - 50 && x.height > 10);
+      return { vh: innerHeight, rb: r?.bottom, bb: bl?.bottom, ih: img?.height, docH: document.documentElement.scrollHeight };
+    });
+    const seen = [];
+    for (const k of [0, 1, 2, 3, 5, 2, 4, 0]) {
+      await a.page.evaluate((k) => { const el = [...document.querySelectorAll('*')].find((e) => e.scrollWidth > e.clientWidth + 100 && getComputedStyle(e).overflowX !== 'visible' && e.querySelector('img')); el.scrollLeft = el.clientWidth * k; }, k);
+      await H.until(async () => (await counter(a)) === String(k + 1), 5000);
+      await H.wait(500);
+      const m = await state(); seen.push([k + 1, Math.round(m.rb), Math.round(m.ih), m.docH]);
+      H.check(m.rb !== undefined && m.rb <= m.vh && m.bb <= m.vh, `photo ${k + 1}: buttons end at ${Math.round(m.rb)} of ${m.vh} (photo ${Math.round(m.ih)} px high)`);
+    }
+    console.log('  note ' + JSON.stringify(seen));
+    await a.ctx.close();
+  });
+}
+
+// ---- the player: left tap = previous frame, right tap = next frame, captions on every collage density -----------------------------------------------------
+const uid = (n) => `88888888-8888-4888-8888-${String(n).padStart(12, '0')}`;
+const pid = (n) => `99999999-9999-4999-8999-${String(n).padStart(12, '0')}`;
+function playerStory(scenes, caption) {
+  // scenes: list of photo counts; posts are portrait, one contributor each (U1, U2, ...)
+  let n = 0; const posts = []; const sc = [];
+  for (const count of scenes) { const ps = []; for (let i = 0; i < count; i++) { n++; posts.push({ id: pid(n), user_id: uid(n), width: 1080, height: 1440, caption: caption(n), chapter: 'morning', order: n - 1 }); ps.push(pid(n)); } sc.push({ layout: `g${count}l0`, variant: 0, ms: 3000, posts: ps }); }
+  return { story_id: L.STORY, circle_id: L.C1, circle_name: 'Weekend crew', local_date: today, revision: 1, updating: false, reveal_at: new Date(Date.now() - 3600e3).toISOString(), posts,
+    contributors: posts.map((p, i) => ({ user_id: p.user_id, display_name: `U${i + 1}` })),
+    manifest: { manifest_version: 1, generator_version: '1', story_id: L.STORY, revision: 1, photo_count: n, cover_post_id: pid(1), duration_ms: sc.length * 3000, content_hash: 'a'.repeat(64), collage: { order: posts.map((p) => p.id) },
+      chapters: [{ key: 'morning', title_ms: 0, scenes: sc }] } };
+}
+const playerHook = (st) => (path, body, route, json, req) => {
+  if (path === '/rest/v1/rpc/get_story') return json(st), 1;
+  if (path.startsWith('/img/')) { const i = Number(path.slice(5).split('-').pop()) || 1; return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'image/webp', body: readFileSync(`${dir}${names[(i - 1) % names.length]}.display.webp`) }), 1; }
+};
+const stepLabel = (a) => a.page.evaluate(() => [...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label')).find((l) => /^Morning: /.test(l)) ?? null);
+const tapAt = (a, fx, fy = 0.5) => a.page.mouse.click(393 * fx, 852 * fy);
+await H.section('player taps: right = next frame, left = previous frame, timer restarts, first and last frames', async () => {
+  const be = H.backend(); be.net.hook = playerHook(playerStory([1, 1, 1, 1], () => null));
+  const a = await H.app(b, { be, path: `/story/${L.STORY}` });
+  const at = async (u) => (await H.until(async () => (await stepLabel(a))?.endsWith(`by U${u}`), 15000)) > 0;
+  H.check(await at(1), 'it starts on the first photo');
+  await tapAt(a, 0.85); H.check(await at(2), 'a tap on the right goes to the NEXT photo (2)');
+  await tapAt(a, 0.85); H.check(await at(3), 'a tap on the right again goes to photo 3');
+  await H.wait(1500);   // 1.5 s into photo 3: a tap on the left must still go back to 2, not restart 3
+  await tapAt(a, 0.12); H.check(await at(2), 'a tap on the left goes to the PREVIOUS photo (2), even 1.5 s into photo 3');
+  await tapAt(a, 0.12); H.check(await at(1), 'and again back to photo 1');
+  await tapAt(a, 0.12); await H.wait(400); H.check(await at(1), 'on the first photo a left tap stays on it');
+  await tapAt(a, 0.85); await at(2);
+  await H.wait(2000); H.check(await at(2), 'the timer restarted at the tap: 2 s later it is still photo 2 (3 s per photo)');
+  H.check((await H.until(async () => (await stepLabel(a))?.endsWith('by U3'), 4000)) > 0, 'and playback goes on by itself afterwards');
+  await tapAt(a, 0.85);
+  H.check(await at(4), 'tapping on reaches the last photo (4)');
+  await tapAt(a, 0.12); H.check(await at(3), 'a left tap on the last photo goes back to 3');
+  await tapAt(a, 0.85); await at(4);
+  await tapAt(a, 0.85);
+  H.check(await H.until(H.has(a.page, /Replay/), 5000) > 0, 'a right tap on the last photo ends the highlight (end card)');
+  await a.ctx.close();
+});
+await H.section('player: the Pause button and a tap on the controls do not move the story; paused taps step manually', async () => {
+  const be = H.backend(); be.net.hook = playerHook(playerStory([1, 1, 1, 1], () => null));
+  const a = await H.app(b, { be, path: `/story/${L.STORY}` });
+  await H.until(async () => (await stepLabel(a)) !== null, 15000);
+  await a.page.getByRole('button', { name: 'Pause highlight' }).click();
+  await H.wait(300);
+  const frozen = await stepLabel(a);
+  await H.wait(4000);
+  H.check((await stepLabel(a)) === frozen, 'paused: it stays on the same photo for 4 s (no auto advance), the Pause tap itself did not step');
+  await tapAt(a, 0.85); await H.wait(400);
+  H.check((await stepLabel(a)) !== frozen, 'paused: a right tap steps forward');
+  await tapAt(a, 0.12); await H.wait(400);
+  H.check((await stepLabel(a)) === frozen, 'paused: a left tap steps back');
+  await a.ctx.close();
+});
+const cap = { s: 'Sunset', m: 'Coffee with the whole gang before everyone left', l: 'A long caption that fills the whole line and then some more words so it wraps over several lines of text, 100 chars.'.slice(0, 100) };
+for (const [label, scenes] of [['1 photo', [1]], ['2 photos', [2]], ['3 photos', [3]], ['4 photos', [4]], ['6 photos', [6]]]) {
+  await H.section(`captions in a scene of ${label}: shown with the contributor, inside the screen, no overlap`, async () => {
+    const be = H.backend(); be.net.hook = playerHook(playerStory(scenes, (n) => (n % 3 === 0 ? cap.s : n % 3 === 1 ? cap.m : cap.l)));
+    const a = await H.app(b, { be, path: `/story/${L.STORY}` });
+    await H.until(async () => (await stepLabel(a)) !== null, 15000);
+    await H.wait(1900);
+    const info = await a.page.evaluate(() => {
+      const vw = innerWidth, vh = innerHeight;
+      const els = [...document.querySelectorAll('div, span')].filter((e) => e.children.length === 0 && /^(Sunset|Coffee with|A long caption)/.test(e.textContent.trim()));
+      const rects = els.map((e) => { const r = e.getBoundingClientRect(); return { t: e.textContent.trim().slice(0, 12), l: r.left, r: r.right, top: r.top, b: r.bottom, vis: getComputedStyle(e).opacity }; });
+      const overlap = rects.some((x, i) => rects.some((y, j) => j > i && x.l < y.r && y.l < x.r && x.top < y.b && y.top < x.b));
+      return { rects, vw, vh, overlap, inside: rects.every((x) => x.l >= -1 && x.r <= vw + 1 && x.top >= 0 && x.b <= vh) };
+    });
+    await a.page.screenshot({ path: `${L.WORK}/shots/captions-${label.replace(' ', '-')}.png` });
+    console.log('  note ' + JSON.stringify(info.rects.map((r) => [r.t, Math.round(r.top), Math.round(r.b)])));
+    H.check(info.rects.length >= scenes[0], `${info.rects.length} captions rendered for ${scenes[0]} photo(s)`);
+    H.check(info.inside, 'every caption is inside the screen');
+    H.check(!info.overlap, 'no two captions overlap');
+    await a.ctx.close();
+  });
+}
+
+// ---- every revealed memory card offers both Play memories (primary) and Browse photos (secondary) ---------------------------------------------------------
+for (const [name, path] of [['the Home highlight card', '/'], ['an archived memory (Memories)', '/memories']]) {
+  await H.section(`${name}: Play memories and Browse photos`, async () => {
+    const be = H.backend(); be.net.hook = hook;
+    const a = await H.app(b, { be, path });
+    const play = a.page.getByRole('button', { name: /Play memories$/ }).first();
+    const browse = a.page.getByRole('button', { name: /Browse photos$/ }).first();
+    H.check(await H.until(async () => (await play.count()) > 0 && (await browse.count()) > 0, 20000) > 0, 'both buttons are on the card');
+    const [pb, bb] = [await play.boundingBox(), await browse.boundingBox()];
+    H.check(pb && bb && pb.width > 40 && bb.width > 40 && pb.y + pb.height <= 852 && bb.y + bb.height <= 852, 'both are visible and fully on screen');
+    await browse.click();
+    H.check(await H.until(async () => a.page.url().endsWith(`/story/${L.STORY}/collage`), 10000) > 0, 'Browse photos opens the photo grid directly (no playback needed)');
+    await a.page.goBack();
+    await H.until(async () => (await a.page.getByRole('button', { name: /Play memories$/ }).count()) > 0, 10000);
+    await a.page.getByRole('button', { name: /Play memories$/ }).first().click();
+    H.check(await H.until(async () => /\/story\/[0-9a-f-]+$/.test(new URL(a.page.url()).pathname) && !a.page.url().includes('collage'), 10000) > 0, 'Play memories opens the animated highlight');
+    await a.ctx.close();
+  });
+}
 for (const [name, path, min] of [['the collage', `/story/${L.STORY}/collage`, 6], ['the Memories list covers', '/memories', 1]]) {
   await H.section(`${name} show real picture pixels`, async () => {
     const be = H.backend(); be.net.hook = hook;

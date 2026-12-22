@@ -41,14 +41,15 @@ export function HighlightCards({ circles, names }: { circles: readonly CircleInf
     <Animated.View entering={FadeIn.duration(Motion.base)} style={styles.list}>
       {rows.map((r) => (
         <HighlightCard key={`${r.circleId}-${r.state}`} now={now} row={r} circleName={circleName(r.circleId)} tz={tz} names={names} cover={r.state === 'ready' && r.coverPostId ? covers(r.coverPostId) : null}
-          onPlay={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]', params: { storyId: r.storyId } }) : undefined} />
+          onPlay={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]', params: { storyId: r.storyId } }) : undefined}
+          onBrowse={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]/collage', params: { storyId: r.storyId } }) : undefined} />
       ))}
       <Button label="Memories" variant="ghost" onPress={() => router.push('/memories')} />
     </Animated.View>
   );
 }
 
-function HighlightCard({ now, row, circleName, tz, names, cover, onPlay }: { now: number; row: HighlightStatus; circleName: string; tz: string; names: MemberNames; cover: string | null; onPlay?: () => void }) {
+function HighlightCard({ now, row, circleName, tz, names, cover, onPlay, onBrowse }: { now: number; row: HighlightStatus; circleName: string; tz: string; names: MemberNames; cover: string | null; onPlay?: () => void; onBrowse?: () => void }) {
   const theme = useTheme();
   if (row.state === 'arriving') {
     const who = row.contributorIds.map((id) => names.get(id)).filter((n): n is string => !!n);
@@ -78,7 +79,10 @@ function HighlightCard({ now, row, circleName, tz, names, cover, onPlay }: { now
         </PressableScale>
         <View style={styles.readyText}>
           <ThemedText type="heading">{title}</ThemedText>
-          <Button label="Play" size="sm" onPress={onPlay} accessibilityLabel={`${title}${isNew ? ', new' : ''}. Play`} />
+          <View style={styles.buttons}>
+            <Button label="Play memories" size="sm" onPress={onPlay} accessibilityLabel={`${title}${isNew ? ', new' : ''}. Play memories`} />
+            <Button label="Browse photos" size="sm" variant="secondary" onPress={onBrowse} accessibilityLabel={`${title}. Browse photos`} />
+          </View>
         </View>
         {isNew ? (
           <View style={[styles.newPill, { backgroundColor: theme.primary }]}>
@@ -98,5 +102,6 @@ const styles = StyleSheet.create({
   ready: { flexDirection: 'row', gap: Spacing.three, alignItems: 'center' },
   cover: { width: 96, height: 96, borderRadius: Radius.md, overflow: 'hidden' },
   readyText: { flex: 1, gap: Spacing.two, alignItems: 'flex-start' },
+  buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   newPill: { position: 'absolute', top: 0, right: 0, borderRadius: Radius.pill, paddingVertical: 2, paddingHorizontal: 8 },
 });

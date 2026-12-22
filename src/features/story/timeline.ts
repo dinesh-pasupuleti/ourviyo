@@ -11,7 +11,20 @@ export type Step =
 
 export type Timeline = { steps: Step[]; totalMs: number; chapters: { key: ChapterKey; startMs: number; endMs: number }[] };
 
-export function buildTimeline(m: Manifest): Timeline {
+/**
+ * Time to read a caption: a short lead-in plus about 18 characters a second, never more than 8 s. The caption appears with the photo (after
+ * its entrance), so the scene must last at least that long.
+ */
+export function captionReadMs(caption: string | null): number {
+  if (!caption) return 0;
+  return Math.min(8000, 1600 + 55 * caption.length);
+}
+
+/**
+ * `dwell(scene)` (optional, client side only) is the least time a scene needs on this device, for example to read its captions. A scene is
+ * lengthened to it and never shortened, so the server's duration stays the minimum. Without it the timeline totals the manifest duration.
+ */
+export function buildTimeline(m: Manifest, dwell?: (scene: Scene) => number): Timeline {
   const steps: Step[] = [];
   const chapters: Timeline['chapters'] = [];
   let t = 0;
@@ -21,14 +34,23 @@ export function buildTimeline(m: Manifest): Timeline {
       steps.push({ kind: 'title', chapter: c.key, chapterIndex: ci, startMs: t, ms: c.titleMs });
       t += c.titleMs;
     }
-    c.scenes.forEach((scene, si) => {
+    c.scenes.forEach((planned, si) => {
+      const ms = Math.max(planned.ms, dwell ? dwell(planned) : 0);
+      const scene = ms === planned.ms ? planned : { ...planned, ms };
       // stories of 1-4 photos have no introduction card: the chapter name rides over the chapter's first scene
-      steps.push({ kind: 'scene', chapter: c.key, chapterIndex: ci, sceneIndex: si, startMs: t, ms: scene.ms, scene, overlayTitle: c.titleMs === 0 && si === 0 });
-      t += scene.ms;
+      steps.push({ kind: 'scene', chapter: c.key, chapterIndex: ci, sceneIndex: si, startMs: t, ms, scene, overlayTitle: c.titleMs === 0 && si === 0 });
+      t += ms;
     });
     chapters.push({ key: c.key, startMs: start, endMs: t });
   });
   return { steps, totalMs: t, chapters };
+}
+
+/** The least a scene needs so the longest caption among its photos can be read once the photos have come in; 0 when none has a caption. */
+export function sceneDwellMs(captions: readonly (string | null)[]): number {
+  const read = Math.max(0, ...captions.map(captionReadMs));
+  if (read === 0) return 0;
+  return read + (captions.length > 1 ? 900 : 300);
 }
 
 /** Index of the step playing at elapsed time `ms` (clamped to the story). */

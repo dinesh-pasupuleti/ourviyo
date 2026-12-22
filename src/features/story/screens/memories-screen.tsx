@@ -106,12 +106,13 @@ export function MemoriesScreen() {
           const cover = item.coverPostId ? covers(item.coverPostId) : null;
           const date = storyDateLabel(item.localDate);
           return (
+            <View>
             <PressableScale
               scaleTo={0.98}
               accessibilityRole="button"
               accessibilityLabel={`${date}, ${item.circleName}, ${item.photoCount} photos by ${item.contributorCount} friend${item.contributorCount === 1 ? '' : 's'}${item.isNew ? ', new' : ''}`}
-              accessibilityActions={[{ name: 'browse', label: 'Browse photos' }]}
-              onAccessibilityAction={() => router.push({ pathname: '/story/[storyId]/collage', params: { storyId: item.storyId } })}
+              
+              
               onPress={() => router.push({ pathname: '/story/[storyId]', params: { storyId: item.storyId } })}
               style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.backgroundSelected }]}>
               <View style={[styles.cover, { backgroundColor: theme.backgroundElement }]}>
@@ -128,6 +129,11 @@ export function MemoriesScreen() {
                 </View>
               ) : null}
             </PressableScale>
+            <View style={styles.actions}>
+              <Button label="Play memories" size="sm" onPress={() => router.push({ pathname: '/story/[storyId]', params: { storyId: item.storyId } })} accessibilityLabel={`${date}, ${item.circleName}. Play memories`} />
+              <Button label="Browse photos" size="sm" variant="secondary" onPress={() => router.push({ pathname: '/story/[storyId]/collage', params: { storyId: item.storyId } })} accessibilityLabel={`${date}, ${item.circleName}. Browse photos`} />
+            </View>
+            </View>
           );
         }}
         ListFooterComponent={state.loadingMore ? <ActivityIndicator accessibilityLabel="Loading earlier memories" /> : undefined}
@@ -167,6 +173,7 @@ const styles = StyleSheet.create({
   row: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: Spacing.three, paddingVertical: 12, paddingHorizontal: Spacing.three },
   cover: { width: 72, height: 72, borderRadius: Radius.md, overflow: 'hidden' },
   rowText: { flex: 1, gap: 2 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, paddingHorizontal: Spacing.three, paddingBottom: Spacing.two, paddingLeft: Spacing.three + 72 + Spacing.three },
   newPill: { borderRadius: Radius.pill, paddingVertical: 2, paddingHorizontal: 8 },
   scrim: { flex: 1, justifyContent: 'flex-end' },
   sheet: { maxHeight: '60%', padding: Spacing.four, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, gap: Spacing.two },

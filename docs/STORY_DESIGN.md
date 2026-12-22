@@ -336,6 +336,8 @@ In the box's top band (y 0 to 0.0889, above every `g1*` rect), left-aligned with
 | Caption (single-photo scenes only, P5-D3) | 8 dp below the name row, same left edge, width = frame width | `Type.body` (16/24) `storyText`, plain text, maxScale 1.5 | 3 lines, ellipsis (100 characters normally fit in 2 to 3 lines; the full caption is always in the viewer and collage) |
 | Multi-photo tiles | Chip inside the tile, bottom-left, inset 8 dp: `storyScrim` pill (`Radius.pill`), padding 2 dp vertical and 8 dp horizontal | `Type.micro` (12/16, 500), `storyText`, maxScale 1.3 | max width = tile width − 16 dp. Tiles narrower than 128 dp show the first word of the display name, with ellipsis. |
 
+**Captions on collage tiles (2026-12-22).** A tile that has a caption and is at least 96 x 110 dp shows a `storyScrim` band across its foot (flat translucent scrim, no gradient dependency): the contributor's name (bold micro) over the caption (`Type.micro`, or `Type.caption` on tiles at least 200 x 280 dp), 1 line on small tiles, 2 from 140 dp high and 3 from 200 dp high, truncated with an ellipsis, band at most 42% of the tile. The band fades in and rises 10 dp with its tile (same delay as the tile, none with reduced motion). Tiles without a caption, or too small, keep the name chip below. Single-photo scenes keep the name and caption under the photo, which now fade and rise too. Reading time: a scene lasts at least `1.6 s + 55 ms x characters` (at most 8 s) of its longest caption, plus 0.3 s (one photo) or 0.9 s (several), and never less than the server's planned time, so the server duration stays the minimum.
+
 Clutter control for 4 to 6 photo scenes: chips carry no avatar and are text only. They appear only after their tile has settled (staggered with the tiles, never all at once) and never sit on a tile's top edge. Names appear on every photo even when one person contributed several tiles. Captions never appear in multi-photo scenes. `storyTextSecondary` never appears on a photo.
 
 ## 7. Progress and controls
@@ -352,8 +354,8 @@ Clutter control for 4 to 6 photo scenes: chips carry no avatar and are text only
 
 | Gesture | Action |
 |---|---|
-| Tap, left third | previous scene (title cards are skipped going backward; on the first scene, restart it) |
-| Tap, right two thirds | next scene (on a title card, skip to the chapter's first scene; after the last scene, the end card) |
+| Tap, left third (by position on screen) | previous frame, always: one step back however long the current frame has played (title cards are skipped going backward; on the first frame it starts over). Playback keeps running, or stays paused if it was paused; the frame's timer restarts |
+| Tap, right two thirds | next frame (on a title card, skip to the chapter's first scene; after the last scene, the end card) |
 | Horizontal swipe (about 64 dp) | left: next scene, right: previous, with the same rules as the taps and a selection haptic. The content follows a quarter of the finger's movement and settles back |
 | Press and hold ≥ 280 ms | pause while held, chrome row hidden for a clean view; release resumes |
 | Vertical pan down | close: the content follows the finger (translateY, plus scale 1.00 to 0.94), close past 96 dp or a fling; otherwise it springs back over 280 ms (timing, not spring) |

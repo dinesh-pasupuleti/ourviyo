@@ -102,7 +102,7 @@ end $f$;
 create function pg_temp.zk_ends(p_u int, p_circle int) returns text language sql as $$
   select string_agg(to_char(e.ends_at at time zone w.tz, 'HH24:MI'), ',' order by e.k)
     from public.member_day_windows w join public.daily_stories s on s.id = w.story_id
-    cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer) e
+    cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer, w.tz) e
    where s.circle_id = pg_temp.zk_k(p_circle) and w.user_id = pg_temp.zk_u(p_u) $$;
 create function pg_temp.zk_hm(t timestamptz) returns text language sql immutable as $$ select to_char(t at time zone 'UTC', 'HH24:MI:SS.US') $$;
 
@@ -588,7 +588,7 @@ select private.insert_section_reminders((select id from public.daily_stories whe
 select private.insert_section_reminders((select id from public.daily_stories where circle_id = pg_temp.zk_k(29)), null, timestamptz '2026-06-15 00:00:00+00');
 select is((select count(*) from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.zk_k(29)), (select n from zk_rc0), 'R51 re-running the reminder insert (re-freeze) creates no duplicate rows');
 select is((select count(*) from public.capture_reminders r join public.daily_stories s on s.id = r.story_id join public.member_day_windows w on w.story_id = s.id and w.user_id = r.user_id
-             cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer) e
+             cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer, w.tz) e
             where s.circle_id = pg_temp.zk_k(9) and e.k = r.k and r.send_at <> e.ends_at - interval '30 minutes'), 0::bigint, 'R52 on a 17-hour DST day every reminder is exactly 30 minutes before its section end');
 select is((select count(*) > 0 from public.capture_reminders r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.zk_k(9)), true, 'R53 and those reminders exist');
 update public.app_config set reminder_lead_minutes = 300;
@@ -598,7 +598,7 @@ select is((select count(*) from public.capture_reminders r join public.daily_sto
 
 -- ===== DST-length days and the last-section midnight codes ==============================================================================================
 create temp table zk_nu as select e.k, e.starts_at, e.ends_at from public.member_day_windows w join public.daily_stories s on s.id = w.story_id
-  cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer) e where s.circle_id = pg_temp.zk_k(9);
+  cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer, w.tz) e where s.circle_id = pg_temp.zk_k(9);
 create temp table zk_j1 as select pg_temp.zk_b(14, 270, (select ends_at from zk_nu where k = 1) - interval '5 minutes', 9) as v;
 select pg_temp.zk_objs(pg_temp.zk_post((select v from zk_j1)));
 select is(pg_temp.zk_commit(14, pg_temp.zk_post((select v from zk_j1)), (select ends_at from zk_nu where k = 1) - interval '1 microsecond'), 'ready', 'R55 17-hour day (Nuuk): commit one microsecond before the end of section 1 succeeds');
@@ -606,7 +606,7 @@ create temp table zk_j2 as select pg_temp.zk_b(14, 271, (select ends_at from zk_
 select pg_temp.zk_objs(pg_temp.zk_post((select v from zk_j2)));
 select is(pg_temp.zk_commit(14, pg_temp.zk_post((select v from zk_j2)), (select ends_at from zk_nu where k = 2)), 'ERR P0001 section_closed', 'R56 17-hour day: commit at the end of section 2 is section_closed');
 create temp table zk_ni as select e.k, e.starts_at, e.ends_at from public.member_day_windows w join public.daily_stories s on s.id = w.story_id
-  cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer) e where s.circle_id = pg_temp.zk_k(10);
+  cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer, w.tz) e where s.circle_id = pg_temp.zk_k(10);
 create temp table zk_j3 as select pg_temp.zk_ready(15, 272, (select starts_at from zk_ni where k = 1), (select starts_at from zk_ni where k = 1) + interval '5 minutes', 10) as v;
 select is(pg_temp.zk_b(15, 273, (select ends_at from zk_ni where k = 1) - interval '1 microsecond', 10, 'camera', null, null, pg_temp.zk_post((select v from zk_j3))) ~ '\|pending$', true, 'R57 19-hour day (Nuuk): a replacement one microsecond before the end of section 1 is accepted');
 select is(pg_temp.zk_b(15, 274, (select ends_at from zk_ni where k = 1), 10, 'camera', null, null, pg_temp.zk_post((select v from zk_j3))), 'ERR P0001 section_closed', 'R58 19-hour day: and a replacement at the end is refused');
@@ -626,7 +626,7 @@ update public.member_day_windows w set opens_at = clock_timestamp() - interval '
  where w.story_id in (select id from public.daily_stories where circle_id = (select circle::uuid from zk_st));
 create temp table zk_sp as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid, null, 'camera', %L, 0))$$, (select circle from zk_st), pg_temp.zk_r(300), pg_temp.zk_at(clock_timestamp()))) as post;
 select is((select (d.expires_at = e.ends_at)::text from public.daily_posts d join public.member_day_windows w on w.story_id = d.story_id and w.user_id = d.user_id
-             join public.daily_stories s on s.id = d.story_id cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer) e
+             join public.daily_stories s on s.id = d.story_id cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer, w.tz) e
             where d.id = (select post::uuid from zk_sp) and e.k = 1), 'true', 'R64 the pending post of the real-clock circle expires exactly at the section end (10 minutes away, not 30)');
 select is(pg_temp.zk_as(24, format($$insert into storage.objects (bucket_id, name) select 'photos', display_path from public.daily_posts where id = %L::uuid returning 'inserted'$$, (select post from zk_sp))), 'inserted', 'R65 an upload before the section end is allowed');
 -- the section is over: shift the window so section 1 ended an hour ago, and apply the cap the post would have had (its expires_at is the section end)

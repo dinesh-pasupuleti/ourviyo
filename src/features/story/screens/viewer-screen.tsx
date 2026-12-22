@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { Avatar } from '@/components/ui/avatar';
@@ -70,9 +70,15 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
   const thumb = useSignedUrls(order.map((p) => p.id), 'thumb');
   const names = useMemo(() => new Map(story.contributors.map((c) => [c.userId, c.displayName])), [story.contributors]);
   const [chrome, setChrome] = useState(true);
-  // Web only: the pages need an explicit height. A horizontal list gives its pages the list's height on a phone, but not in the browser, where a
-  // page with only a width collapses to 0 px high and the photo (and its spinner and Retry) is there but invisible.
-  const [pageHeight, setPageHeight] = useState(0);
+  // Web only: the photo area gets an explicit height = the window minus the safe-area insets, the top bar and the caption panel (both measured, so
+  // a longer caption or more buttons shrinks the photo instead of pushing Report and Block off the screen). A horizontal list gives its pages the
+  // list's height on a phone, but in the browser a page with only a width collapses to 0 px, and one sized from its own measured height can
+  // never shrink again (the screen container there grows with its content).
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [topHeight, setTopHeight] = useState(0);
+  const [panelHeight, setPanelHeight] = useState(0);
+  const photoHeight = Math.max(120, Math.floor(windowHeight - insets.top - insets.bottom - topHeight - panelHeight));
   const current = order[index];
   if (!current) return <Banner kind="info" message="This photo is no longer in the highlight." />;
   const nameOf = (p: StoryPost) => names.get(p.userId) ?? 'A friend';
@@ -80,7 +86,7 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
 
   return (
     <View style={styles.fill}>
-      <Animated.View style={[styles.top, fade]} pointerEvents={chrome ? 'auto' : 'none'}>
+      <Animated.View style={[styles.top, fade]} pointerEvents={chrome ? 'auto' : 'none'} onLayout={(e) => setTopHeight(Math.round(e.nativeEvent.layout.height))}>
           <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.icon} hitSlop={8}>
             <ThemedText type="heading">✕</ThemedText>
           </Pressable>
@@ -91,9 +97,10 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
           </View>
       </Animated.View>
       <GestureDetector gesture={gesture}>
-      <View style={styles.fill} collapsable={false}>
+      <View style={Platform.OS === 'web' ? { height: photoHeight } : styles.fill} collapsable={false}>
       <FlatList
         data={order}
+        style={styles.list}
         horizontal
         pagingEnabled
         initialScrollIndex={start}
@@ -109,12 +116,11 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
         // pages unmounted, scroll-snapping lands on the wrong page after a fast swipe, because only mounted pages are snap points.
         windowSize={Platform.OS === 'web' ? 41 : 3}
         initialNumToRender={Platform.OS === 'web' ? order.length : 1}
-        onLayout={(e) => setPageHeight(Math.round(e.nativeEvent.layout.height))}
         renderItem={({ item, index: i }) => {
           const small = thumb(item.id);
           const uri = display(item.id) ?? small;
           return (
-            <Pressable style={Platform.OS === 'web' ? { width, height: pageHeight } : { width }} onPress={() => setChrome((c) => !c)} accessibilityLabel={`Photo ${i + 1} of ${order.length} by ${nameOf(item)}, ${CHAPTER_LABEL[item.chapter].toLowerCase()}`}>
+            <Pressable style={Platform.OS === 'web' ? { width, height: photoHeight } : { width }} onPress={() => setChrome((c) => !c)} accessibilityLabel={`Photo ${i + 1} of ${order.length} by ${nameOf(item)}, ${CHAPTER_LABEL[item.chapter].toLowerCase()}`}>
               <RetryImage postId={item.id} variant="display" uri={uri} placeholderUri={small} fit="contain" recyclingKey={item.id} transition={Motion.base} style={styles.fill} />
             </Pressable>
           );
@@ -122,7 +128,7 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
       />
       </View>
       </GestureDetector>
-      <Animated.View style={fade} pointerEvents={chrome ? 'auto' : 'none'}>
+      <Animated.View style={fade} pointerEvents={chrome ? 'auto' : 'none'} onLayout={(e) => setPanelHeight(Math.round(e.nativeEvent.layout.height))}>
         <ScrollView style={styles.panel} contentContainerStyle={styles.panelBody}>
           <View style={styles.who}>
             <Avatar name={nameOf(current)} seed={current.userId} size={32} />
@@ -137,7 +143,9 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
+  // minHeight 0: a flex child never shrinks below its content by default, so a taller caption panel pushed Report and Block off the screen
+  fill: { flex: 1, minHeight: 0 },
+  list: { flex: 1, minHeight: 0 },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.two },
   icon: { width: Layout.minTouch, height: Layout.minTouch, alignItems: 'center', justifyContent: 'center' },
   chapter: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingRight: Spacing.two },

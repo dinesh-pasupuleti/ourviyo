@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 
 import { Avatar } from '@/components/ui/avatar';
-import { Radius, Spacing, StoryMotion } from '@/constants/theme';
+import { Radius, Spacing, StoryMotion, StoryPalette } from '@/constants/theme';
 
 import { assignSlots, fitFor, heroIndex, LAYOUTS, type Template } from '../layouts.ts';
 import type { ChapterKey, Scene, StoryPost } from '../manifest.ts';
@@ -102,7 +102,11 @@ function SingleFrame(p: FrameProps) {
     const s = singleTransform(tau, life, p.move, p.reduced);
     return { transform: [{ translateX: s.tx * fw }, { translateY: s.ty * fh }, { scale: s.scale }] };
   });
-  const meta = useAnimatedStyle(() => ({ opacity: chipOpacity(p.elapsed.value - p.startMs, 280, p.reduced) }));
+  // the name and caption come up with the photo: a fade and a small rise (no motion when reduced)
+  const meta = useAnimatedStyle(() => {
+    const e = chipOpacity(p.elapsed.value - p.startMs, 280, p.reduced);
+    return { opacity: e, transform: [{ translateY: p.reduced ? 0 : 10 * (1 - e) }] };
+  });
   const name = p.nameOf(p.post.userId);
   return (
     <>
@@ -144,16 +148,31 @@ function Tile(p: FrameProps & { index: number; count: number; hero: boolean }) {
   const chip = useAnimatedStyle(() => ({ opacity: chipOpacity(p.elapsed.value - p.startMs, delay + ENTER_MS, p.reduced) }));
   const fullName = p.nameOf(p.post.userId);
   const name = tw < 128 ? (fullName.split(/\s+/)[0] ?? fullName) : fullName;
+  // a captioned tile carries its name and caption on a translucent band at its foot, sized to the tile (never more than about 40% of it);
+  // tiles too small to read a caption on keep the name chip
+  const caption = p.post.caption && tw >= 96 && th >= 110 ? p.post.caption : null;
+  const lines = th >= 200 ? 3 : th >= 140 ? 2 : 1;
+  const band = useAnimatedStyle(() => {
+    const e = chipOpacity(p.elapsed.value - p.startMs, delay + ENTER_MS, p.reduced);
+    return { opacity: e, transform: [{ translateY: p.reduced ? 0 : 10 * (1 - e) }] };
+  });
   return (
     <Animated.View style={[styles.frame, { left, top, width: tw, height: th }, tile]}>
       <Animated.View style={[StyleSheet.absoluteFill, inner]}>
         <Photo source={p.sourceOf(p.post.id)} onError={() => p.onImageError(p.post.id)} fit={fitFor(tw / th, p.post.width / p.post.height)} />
       </Animated.View>
-      <Animated.View style={[styles.chip, { maxWidth: tw - 16 }, chip]}>
-        <Pill>
-          <StoryText type="micro" numberOfLines={1}>{name}</StoryText>
-        </Pill>
-      </Animated.View>
+      {caption ? (
+        <Animated.View style={[styles.band, { maxHeight: th * 0.42 }, band]}>
+          <StoryText type="micro" style={styles.bold} numberOfLines={1}>{name}</StoryText>
+          <StoryText type={tw >= 200 && th >= 280 ? 'caption' : 'micro'} numberOfLines={lines} maxScale={1.3}>{caption}</StoryText>
+        </Animated.View>
+      ) : (
+        <Animated.View style={[styles.chip, { maxWidth: tw - 16 }, chip]}>
+          <Pill>
+            <StoryText type="micro" numberOfLines={1}>{name}</StoryText>
+          </Pill>
+        </Animated.View>
+      )}
     </Animated.View>
   );
 }
@@ -164,5 +183,6 @@ const styles = StyleSheet.create({
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   bold: { fontWeight: '600' },
   chip: { position: 'absolute', left: 8, bottom: 8 },
+  band: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 2, paddingVertical: 6, paddingHorizontal: 8, backgroundColor: StoryPalette.storyScrim, overflow: 'hidden' },
   overlay: { position: 'absolute', left: 0, top: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
 });

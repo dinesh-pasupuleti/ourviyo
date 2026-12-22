@@ -35,7 +35,7 @@ await H.section('Kolkata: left open 23:30 on 31 Dec, resumed 08:05 on 1 Jan, tok
   await a.jump('2027-01-01T08:05:00+05:30');
   const before = a.net.refreshes;
   await H.show(a.page);
-  await see(a, /Weekend crew Play New/, 'morning, across the year boundary: the ready card with Play is shown without any tap');
+  await see(a, /Weekend crew.*Play memories.*Browse photos/, 'morning, across the year boundary: the ready card with Play memories and Browse photos is shown without any tap');
   if (/Today in Weekend crew/.test(await H.text(a.page))) H.note('for the first seconds the card is titled "Today in Weekend crew" (stale clock state, corrected by the 60 s tick)');
   await a.ff(61_000);
   await see(a, /Yesterday in Weekend crew/, 'within a minute: "Yesterday in Weekend crew"');
@@ -43,7 +43,7 @@ await H.section('Kolkata: left open 23:30 on 31 Dec, resumed 08:05 on 1 Jan, tok
   H.check(a.net.anon.length === 0, 'no REST call went out unauthenticated: ' + a.net.anon.join(','));
   H.check(await a.page.evaluate(() => window.__same === 1), 'same page: no reload or reinstall was needed');
   H.check(!/Arrives/.test(await H.text(a.page)), 'the arriving card is gone');
-  await H.tap(a.page, 'Play');
+  await H.tap(a.page, 'Play memories');
   H.check(await H.until(() => a.page.url().includes('/story/')), 'the highlight opens');
   await a.ctx.close();
 });

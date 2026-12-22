@@ -2,7 +2,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { AccessibilityInfo, Pressable, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedReaction, useReducedMotion as useReanimatedReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,7 +24,7 @@ import { pickTemplate } from '../layouts.ts';
 import type { StoryPost, StoryView } from '../manifest.ts';
 import { entryTransition, sceneMoves, type Transition } from '../motion.ts';
 import { planPreload, signingNeeded } from '../preload.ts';
-import { buildTimeline, nextStart, previousStart, previousTarget, restOffset, resumeIndex, stepSummary, type Step, type Timeline } from '../timeline.ts';
+import { buildTimeline, nextStart, sceneDwellMs, previousStart, previousTarget, restOffset, resumeIndex, stepSummary, type Step, type Timeline } from '../timeline.ts';
 
 const KEEP_AWAKE_TAG = 'ourviyo-story';
 const BOX_ASPECT = 0.5;
@@ -88,8 +88,9 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
   const reducedNow = useReanimatedReducedMotion();   // synchronous
   const reducedLive = useReducedMotion();             // follows live changes
   const reduced = reducedNow || reducedLive || manual;   // `manual` was decided before the first frame (P5-D6); Play still available
-  const tl: Timeline = useMemo(() => buildTimeline(manifest), [manifest]);
   const posts = useMemo(() => new Map<string, StoryPost>(story.posts.map((p) => [p.id, p])), [story.posts]);
+  // a scene with captions stays long enough to read the longest one (after the photos have come in)
+  const tl: Timeline = useMemo(() => buildTimeline(manifest, (scene) => sceneDwellMs(scene.posts.map((id) => posts.get(id)?.caption ?? null))), [manifest, posts]);
   const names = useMemo(() => new Map(story.contributors.map((c) => [c.userId, c.displayName])), [story.contributors]);
   const nameOf = useCallback((userId: string) => names.get(userId) ?? 'A friend', [names]);
   const nameOfPost = useCallback((postId: string) => nameOf(posts.get(postId)?.userId ?? ''), [nameOf, posts]);
@@ -311,7 +312,8 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
     return t;
   };
   const next = () => seek(skipTitles(nextStart(tl, elapsed.get()), 1));
-  const previous = () => seek(skipTitles(previousTarget(tl, index, manual || !playing, elapsed.get(), ended), -1));
+  // Instagram-style: previous always goes back one frame (the first frame starts over); it never just restarts a frame that has played a while
+  const previous = () => seek(skipTitles(previousTarget(tl, index, true, elapsed.get(), ended), -1));
   const replay = () => {
     seek(0, false);
     setPlaying(!manual);
@@ -350,6 +352,7 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
   };
 
   // ----- layout: a fixed 1:2 box fitted into the stage -----
+  const { width: windowWidth } = useWindowDimensions();
   const [stage, setStage] = useState({ width: 0, height: 0 });
   const onStage = (e: LayoutChangeEvent) => setStage({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height });
   const boxW = Math.min(stage.width, stage.height * BOX_ASPECT);
@@ -417,7 +420,8 @@ function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose,
               const from = touchStart.current;
               touchStart.current = null;
               if (from && Math.hypot(e.nativeEvent.pageX - from.x, e.nativeEvent.pageY - from.y) > TAP_SLOP) return;
-              if (e.nativeEvent.locationX < stage.width / 3) goPrevious();
+              // by position on the screen (pageX): locationX is relative to whatever view took the touch, and missing in some browsers
+              if (e.nativeEvent.pageX < windowWidth / 3) goPrevious();
               else goNext();
             }}>
             <View style={[styles.box, { width: box.width, height: box.height }]} pointerEvents="none">

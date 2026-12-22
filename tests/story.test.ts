@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { compareRevisions, parseHighlightRows, parseLayout, parseManifest, parseMemoryRows, parseMonthRows, parseStory, type StoryPost } from '../src/features/story/manifest.ts';
 import { batches, planPreload, signingCallsBound, signingNeeded } from '../src/features/story/preload.ts';
-import { buildTimeline, chapterProgress, nextStart, previousStart, previousTarget, restOffset, resumeIndex, stepIndexAt, stepSummary } from '../src/features/story/timeline.ts';
+import { buildTimeline, captionReadMs, chapterProgress, nextStart, previousStart, previousTarget, restOffset, resumeIndex, sceneDwellMs, stepIndexAt, stepSummary } from '../src/features/story/timeline.ts';
 import { decideManual } from '../src/features/story/manual-mode.ts';
 import { sceneOpacity } from '../src/features/story/motion.ts';
 
@@ -277,4 +277,33 @@ test('signing is requested in a few batches, not once per scene step (review A2)
     assert.ok(planPreload(tl, i).load.every((id) => fresh.has(id)), `step ${i}: everything about to load is signed`);
   }
   assert.ok(calls <= 4, `a full 120-photo playback needed ${calls} display signing calls`);
+});
+
+test('caption reading time: none is free, grows with length, is capped', () => {
+  assert.equal(captionReadMs(null), 0);
+  assert.equal(captionReadMs(''), 0);
+  assert.ok(captionReadMs('Hi') < captionReadMs('Coffee with the whole gang before everyone left'));
+  assert.equal(captionReadMs('x'.repeat(5000)), 8000);
+  assert.equal(sceneDwellMs([null, null]), 0, 'a scene without captions needs no extra time');
+  assert.ok(sceneDwellMs(['a', 'b']) > sceneDwellMs(['a']), 'several photos need a little longer than one');
+  assert.equal(sceneDwellMs([null, 'a long one '.repeat(10)]), captionReadMs('a long one '.repeat(10)) + 900, 'the longest caption decides');
+});
+
+test('a scene is lengthened to its reading time, never shortened; without a dwell function the server duration holds', () => {
+  const m = parseStory(storyJson())?.manifest;
+  assert.ok(m);
+  assert.equal(buildTimeline(m).totalMs, m.durationMs, 'no dwell function: exactly the server duration');
+  assert.equal(buildTimeline(m, () => 0).totalMs, m.durationMs, 'a dwell of zero changes nothing');
+  assert.equal(buildTimeline(m, () => 100).totalMs, m.durationMs, 'a dwell shorter than the plan never shortens a scene');
+  const longer = buildTimeline(m, (scene) => scene.ms + 2000);
+  assert.equal(longer.totalMs, m.durationMs + 2000 * 3, 'each of the 3 scenes got 2 s more');
+  let t = 0;
+  for (const st of longer.steps) { assert.equal(st.startMs, t, 'steps stay contiguous'); t += st.ms; }
+  assert.equal(t, longer.totalMs);
+});
+
+test('previous always goes back one frame, even well into the current one (tap left)', () => {
+  const tl = buildTimeline(parseStory(storyJson())!.manifest!);
+  const third = tl.steps[3]!;
+  assert.equal(previousTarget(tl, 3, true, third.startMs + 4000, false), tl.steps[2]!.startMs, 'manual mode: the step before, not a restart');
 });

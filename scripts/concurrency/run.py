@@ -915,6 +915,49 @@ def s_commit_vs_finalize():
     return ok and not deadlock, f"commit={commit[:40]} finalize={fin[:40]} then={fin2} status={m['status']} manifest==ready={consistent}"
 
 
+def s_join_vs_finalize_reveal():
+    """Simultaneous reveal (migration 20261222150000): a same-day joiner whose window closes LATER races finalization of the open story.
+    Either the join lands first (the close moves out, finalization is busy and succeeds on retry, every row carries ONE reveal instant)
+    or finalization wins (the story is finalized, the joiner is not admitted to it, the owner's reveal is untouched). Never two instants,
+    never a duplicate row, never a deadlock."""
+    setup_users(2)
+    circle = new_circle(1)
+    ready_post(1, circle)
+    story = story_of(circle)
+    must("update public.profiles set timezone = 'Pacific/Pago_Pago' where id = '" + uid(2) + "';")       # UTC-11: closes hours after a UTC owner
+    must(f"insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) select '{circle}', '{uid(2)}', 'member', s.local_date + 1 "
+         f"from public.daily_stories s where s.id = '{story}';")
+    # the story closes in 30 minutes (the live tick, which only finalizes due stories, leaves it alone); finalization is called with an as-of after that close
+    must(f"update public.daily_stories set finalize_after = now() + interval '30 minutes' where id = '{story}';")
+    before = must(f"select finalize_after::text as f, (finalize_after + interval '1 minute')::text as asof from public.daily_stories where id = '{story}'", readonly=True)[0]
+    owner_before = must(f"select reveal_at::text as r from public.story_member_reveals where story_id = '{story}'", readonly=True)
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        f1 = ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nselect (select private.admit_member_to_open_days('{circle}'::uuid, '{uid(2)}'::uuid, pg_catalog.clock_timestamp())::text) as res, pg_sleep({HOLD});")
+        f2 = ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nselect (select private.finalize_story_core('{story}'::uuid, '{before['asof']}'::timestamptz)) as res, pg_sleep({HOLD});")
+        res = [("ERR " + e) if e else str(r[0]["res"]) for r, e in (f1.result(), f2.result())]
+    admit, fin = res
+    deadlock = [x for x in res if "40P01" in x or "57014" in x or "unexpected status" in x]
+    st = must(f"select status, finalize_after::text as f, (finalize_after + interval '1 minute')::text as asof from public.daily_stories where id = '{story}'", readonly=True)[0]
+    if st["status"] == "open":                                         # the join held the circle: finalization was busy; run it again after the (extended) close
+        fin = must(f"select private.finalize_story_core('{story}'::uuid, '{st['asof']}'::timestamptz) as r")[0]["r"]
+    rows = must(f"select user_id::text as u, reveal_at::text as r, (r.reveal_at = private.shared_reveal_at(r.story_id)) as shared from public.story_member_reveals r where story_id = '{story}'", readonly=True)
+    final = must(f"select status from public.daily_stories where id = '{story}'", readonly=True)[0]["status"]
+    windows = must(f"select count(*) as n from public.member_day_windows where story_id = '{story}' and user_id = '{uid(2)}'", readonly=True)[0]["n"]
+    users = [r["u"] for r in rows]
+    distinct = len({r["r"] for r in rows})
+    if admit not in ("null", "None", ""):                              # the join landed first
+        ok = (final == "finalized" and fin == "finalized" and len(rows) == 2 and len(set(users)) == 2 and distinct == 1
+              and all(r["shared"] for r in rows) and windows == 1 and st["f"] > before["f"])
+        how = "join first"
+    else:                                                              # finalization landed first: the joiner is not admitted to a finalized story
+        ok = (final == "finalized" and len(rows) == 1 and distinct == 1 and windows == 0
+              and rows[0]["r"] == owner_before[0]["r"])
+        how = "finalize first"
+    return ok and not deadlock, f"{how}: admit={admit[:12]} finalize={fin[:24]} status={final} rows={len(rows)} distinct_reveals={distinct} joiner_window={windows}"
+
+
 def s_commit_vs_circle_deletion():
     """A commit races the deletion of its circle: no deadlock or lock timeout; the circle ends deleted (or already purged); its story is
     never finalized (skipped) and nothing of it is ever viewable."""
@@ -1202,7 +1245,7 @@ SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double
                                          s_same_request_race, s_camera_previous_section_race, s_commit_vs_remove_member, s_commit_vs_leave, s_boundary_adjacent_begins, s_two_members_same_section,
                                          s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls, s_claim_race,
                                          s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue,
-                                         s_commit_vs_finalize, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
+                                         s_commit_vs_finalize, s_join_vs_finalize_reveal, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
                                          s_delete_vs_regenerate, s_account_deletion_vs_finalize, s_finalize_after_commit_in_flight,
                                          s_notify_two_claimers, s_notify_budget_cap, s_notify_recheck_once, s_notify_complete_vs_release, s_notify_receipt_lease,
                                          s_notify_token_move_race, s_notify_register_vs_signout, s_notify_reassign_vs_recheck, s_notify_revoke_vs_recheck)}

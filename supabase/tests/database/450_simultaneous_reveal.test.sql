@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 do $lock$ begin perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick')); end $lock$;
-select plan(29);
+select plan(40);
 
 update public.app_config set active_day_start = '06:00', max_circle_members = 20, max_circles_per_user = 5;
 create function pg_temp.su(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000450' || lpad(to_hex(n), 4, '0'))::uuid $$;
@@ -92,6 +92,26 @@ select ok(not has_function_privilege('authenticated', 'private.shared_reveal_at(
           and not has_function_privilege('service_role', 'private.shared_reveal_at(uuid)', 'execute'), '27 shared_reveal_at is not executable by client or service roles');
 select is((select pg_get_userbyid(p.proowner) from pg_proc p where p.oid = 'private.shared_reveal_at(uuid)'::regprocedure), 'postgres', '28 owned by postgres');
 select is((select (p.proconfig)[1] from pg_proc p where p.oid = 'private.shared_reveal_at(uuid)'::regprocedure), 'search_path=""', '29 fixed empty search_path');
+
+-- the two orders of a same-day join and finalization (the real two-session race is scripts/concurrency s_join_vs_finalize_reveal; the locks make
+-- every outcome one of these two orders). JOIN FIRST: finalization with the OLD close is not due, and the extended close finalizes later with one instant.
+select pg_temp.scircle(8, timestamptz '2026-12-21 14:00:00+00', array[1]);
+insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values (pg_temp.sk(8), pg_temp.su(4), 'member', private.next_unfrozen_date(pg_temp.sk(8)));
+select private.admit_member_to_open_days(pg_temp.sk(8), pg_temp.su(4), timestamptz '2026-12-21 14:38:14+00');
+select is(private.finalize_story_core((select id from public.daily_stories where circle_id = pg_temp.sk(8)), timestamptz '2026-12-21 18:31:00+00'), 'not_due', '30 join first: finalizing at the OLD close is not due (the joiner''s window is still open)');
+select is(private.finalize_story_core((select id from public.daily_stories where circle_id = pg_temp.sk(8)), timestamptz '2026-12-22 08:01:00+00'), 'empty', '31 join first: it finalizes after the extended close');
+select is(pg_temp.distinct_reveals(8), 1::bigint, '32 join first: ONE reveal instant for the circle');
+select is((select count(*) from public.story_member_reveals r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.sk(8)), 2::bigint, '33 join first: one row per member, no duplicates');
+select is(pg_temp.rev(8, 1), timestamptz '2026-12-22 14:00:00+00', '34 join first: the owner''s reveal is the extended one');
+-- FINALIZE FIRST: the story is finalized before the join; the joiner is not admitted to it and nobody''s reveal moves.
+select pg_temp.scircle(9, timestamptz '2026-12-21 14:00:00+00', array[1]);
+insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date) values (pg_temp.sk(9), pg_temp.su(4), 'member', private.next_unfrozen_date(pg_temp.sk(9)));
+select is(private.finalize_story_core((select id from public.daily_stories where circle_id = pg_temp.sk(9)), timestamptz '2026-12-21 18:31:00+00'), 'empty', '35 finalize first: finalized at the original close');
+select is(private.admit_member_to_open_days(pg_temp.sk(9), pg_temp.su(4), timestamptz '2026-12-21 18:32:00+00'), null::date, '36 finalize first: the late joiner is not admitted to the finalized day');
+select is(pg_temp.rev(9, 1), timestamptz '2026-12-22 00:30:00+00', '37 finalize first: the owner''s reveal did not move');
+select is((select count(*) from public.story_member_reveals r join public.daily_stories s on s.id = r.story_id where s.circle_id = pg_temp.sk(9)), 1::bigint, '38 finalize first: the joiner has no row in the finalized story');
+select is((select count(*) from public.member_day_windows w join public.daily_stories s on s.id = w.story_id where s.circle_id = pg_temp.sk(9) and w.user_id = pg_temp.su(4)), 0::bigint, '39 finalize first: and no window');
+select is((select finalize_after from public.daily_stories where circle_id = pg_temp.sk(9)), timestamptz '2026-12-21 18:30:00+00', '40 finalize first: the closed story''s close was not moved');
 
 select * from finish();
 rollback;

@@ -62,7 +62,7 @@ await section('session survives a reload', async () => {
 });
 
 await section('story player', async () => {
-  await btn(page, 'Play').catch(() => tap(page, 'Play'));
+  await btn(page, 'Play memories').catch(() => tap(page, 'Play memories'));
   check(await see(page, 'Morning'), 'title card');
   check(path(page) === '/story/' + L.STORY, 'story route');
   await page.getByLabel('Pause highlight').click();
@@ -86,9 +86,10 @@ await section('story player', async () => {
 });
 
 await section('collage, photo viewer, report and block', async () => {
-  await btn(page, 'Play').catch(() => tap(page, 'Play'));
-  check(await see(page, 'Browse photos', 25000), 'end card again');
-  await tap(page, 'Browse photos');
+  await btn(page, 'Play memories').catch(() => tap(page, 'Play memories'));
+  check(await see(page, 'Replay', 60000), 'end card again');   // captioned scenes stay long enough to read
+  // the Home card underneath the player now has a Browse photos button too (inert while the player is open): tap the live one
+  await page.locator('xpath=//div[normalize-space(text())="Browse photos" and not(ancestor-or-self::*[@inert])]').first().click({ timeout: 8000 });
   check(await see(page, 'Play story'), 'collage');
   const tiles = page.getByRole('button', { name: /Sam|photo/i });
   await page.locator('[aria-label*="Sam"][role="button"], [aria-label*="Sam"][tabindex="0"]').last().click();
@@ -265,7 +266,7 @@ await section('dark mode and reduced motion', async () => {
   check(await see(a.page, 'Hello, Tess', 15000), 'home in dark mode');
   check((await a.page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(23, 18, 15)', 'dark page background');
   await a.page.screenshot({ path: L.WORK + '/shots/20-dark.png' });
-  await btn(a.page, 'Play').catch(() => tap(a.page, 'Play'));
+  await btn(a.page, 'Play memories').catch(() => tap(a.page, 'Play memories'));
   await L.wait(4500);
   check(await a.page.getByLabel('Play highlight').count() > 0, 'reduced motion: the story waits for a tap instead of autoplaying');
   await a.ctx.close();
