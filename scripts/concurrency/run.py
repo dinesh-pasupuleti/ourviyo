@@ -958,6 +958,36 @@ def s_join_vs_finalize_reveal():
     return ok and not deadlock, f"{how}: admit={admit[:12]} finalize={fin[:24]} status={final} rows={len(rows)} distinct_reveals={distinct} joiner_window={windows}"
 
 
+def s_comment_vs_photo_delete():
+    """Engagement follow-up (migration 20261223150000): a comment and a reaction race a photo being deleted. The deleting transaction is held open
+    (its trigger has already removed the interactions); the writes start meanwhile. They must WAIT for the photo row (shared lock), then find the
+    photo gone and refuse: no comment or reaction may be stored on a photo that is no longer ready."""
+    setup_users(2)
+    circle = new_circle(1)
+    story = story_of(circle)
+    post = str(uuidlib.uuid4())
+    must(f"insert into public.circle_memberships (circle_id, user_id, role, first_eligible_date, joined_at) select '{circle}', '{uid(2)}', 'member', s.local_date, now() - interval '3 days' "
+         f"from public.daily_stories s where s.id = '{story}';")
+    must(f"insert into public.daily_posts (id, circle_id, user_id, story_id, local_date, slot, section, status, request_id, captured_at, captured_at_source, width, height, display_path, thumb_path, committed_at) "
+         f"select '{post}', s.circle_id, '{uid(1)}', s.id, s.local_date, 1, 1, 'ready', gen_random_uuid(), now(), 'camera_client', 1080, 1440, "
+         f"s.circle_id || '/' || '{post}' || '/display.webp', s.circle_id || '/' || '{post}' || '/thumb.webp', now() from public.daily_stories s where s.id = '{story}';")
+    must(f"update public.daily_stories set status = 'finalized', finalize_after = now() - interval '2 hours' where id = '{story}';")
+    must(f"insert into public.story_member_reveals (story_id, user_id, reveal_at) select '{story}', u, now() - interval '1 hour' from unnest(array['{uid(1)}'::uuid, '{uid(2)}'::uuid]) u "
+         f"on conflict (story_id, user_id) do update set reveal_at = excluded.reveal_at;")
+    now = must("select extract(epoch from clock_timestamp())::float8 as t", readonly=True)[0]["t"]
+    start = round(now + LEAD, 3)
+    with cf.ThreadPoolExecutor(max_workers=3) as ex:
+        fd = ex.submit(query, f"select pg_sleep_until(to_timestamp({start}));\nupdate public.daily_posts set status = 'deleted' where id = '{post}';\nselect pg_sleep(3);\nselect 1 as x;")
+        fc = ex.submit(query, f"select pg_sleep_until(to_timestamp({start + 1.0}));\nselect private.add_photo_comment_core('{uid(2)}'::uuid, clock_timestamp(), '{post}'::uuid, 'late comment')::text as res;")
+        fr = ex.submit(query, f"select pg_sleep_until(to_timestamp({start + 1.0}));\nselect private.set_photo_reaction_core('{uid(2)}'::uuid, clock_timestamp(), '{post}'::uuid, 'fire')::text as res;")
+        d, c, r = fd.result(), fc.result(), fr.result()
+    left = must(f"select (select count(*) from public.photo_comments where post_id = '{post}') as c, (select count(*) from public.photo_reactions where post_id = '{post}') as r", readonly=True)[0]
+    errs = [str(x[1]) for x in (c, r)]
+    refused = all("not_available" in e for e in errs)
+    ok = refused and left["c"] == 0 and left["r"] == 0 and not d[1]
+    return ok, f"comment_err={errs[0][:40]} reaction_err={errs[1][:40]} stored_comments={left['c']} stored_reactions={left['r']}"
+
+
 def s_commit_vs_circle_deletion():
     """A commit races the deletion of its circle: no deadlock or lock timeout; the circle ends deleted (or already purged); its story is
     never finalized (skipped) and nothing of it is ever viewable."""
@@ -1245,7 +1275,7 @@ SCENARIOS = {f.__name__[2:]: f for f in (s_join_at_limit, s_circle_cap, s_double
                                          s_same_request_race, s_camera_previous_section_race, s_commit_vs_remove_member, s_commit_vs_leave, s_boundary_adjacent_begins, s_two_members_same_section,
                                          s_delete_vs_begin, s_begin_vs_circle_deletion, s_candidates_vs_commit_remove_sweeper, s_two_candidate_calls, s_claim_race,
                                          s_claim_skip_locked, s_lease_fencing, s_complete_vs_fail, s_dead_letter_requeue,
-                                         s_commit_vs_finalize, s_join_vs_finalize_reveal, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
+                                         s_commit_vs_finalize, s_join_vs_finalize_reveal, s_comment_vs_photo_delete, s_commit_vs_circle_deletion, s_two_finalizers, s_two_deletions_finalized_story,
                                          s_delete_vs_regenerate, s_account_deletion_vs_finalize, s_finalize_after_commit_in_flight,
                                          s_notify_two_claimers, s_notify_budget_cap, s_notify_recheck_once, s_notify_complete_vs_release, s_notify_receipt_lease,
                                          s_notify_token_move_race, s_notify_register_vs_signout, s_notify_reassign_vs_recheck, s_notify_revoke_vs_recheck)}

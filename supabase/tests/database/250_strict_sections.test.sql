@@ -621,10 +621,20 @@ select is(pg_temp.zk_b(32, 282, timestamptz '2026-06-16 00:00:00+00', 18, 'camer
 
 -- ===== Storage INSERT policy: the section end closes uploads although the whole-day window is open ==========================================
 create temp table zk_st as select pg_temp.zk_as(24, $$select public.create_circle('ZKS')::text$$) as circle;
--- section 1 ends in 10 minutes: window 8 hours long, active start 110 minutes ago
-update public.member_day_windows w set opens_at = clock_timestamp() - interval '2 hours', active_opens_at = clock_timestamp() - interval '110 minutes', closes_at = clock_timestamp() - interval '110 minutes' + interval '8 hours'
+-- Sections are fixed LOCAL wall-clock times (migration 20261222140000), so "now is inside section 1" depends on the time of day. Put the real clock at
+-- 08:xx local in a fixed-offset zone: section 1 (06:00 to 10:30 for four photos) is then the current one whatever the hour of the run.
+create temp table zk_tz as select z.name, date_trunc('day', clock_timestamp() at time zone z.name) as ws
+  from (select 'Etc/GMT' || case when o = 0 then '' when o > 0 then '-' || o::text else '+' || (-o)::text end as name
+          from (select case when x > 14 then x - 24 else x end as o from (select (8 - extract(hour from clock_timestamp() at time zone 'UTC')::int + 24) % 24 as x) q) r) z;
+-- the window is the local day 06:00 to 24:00; the clock is inside section 1
+update public.member_day_windows w set tz = (select name from zk_tz), opens_at = (select (ws + interval '6 hours') at time zone name from zk_tz), active_opens_at = (select (ws + interval '6 hours') at time zone name from zk_tz),
+       closes_at = (select (ws + interval '24 hours') at time zone name from zk_tz)
  where w.story_id in (select id from public.daily_stories where circle_id = (select circle::uuid from zk_st));
-create temp table zk_sp as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid, null, 'camera', %L, 0))$$, (select circle from zk_st), pg_temp.zk_r(300), pg_temp.zk_at(clock_timestamp()))) as post;
+-- the pending post is begun 10 minutes before the real end of section 1 (the core takes the instant, so this holds at any hour of the run)
+create temp table zk_se as select e.k, e.starts_at, e.ends_at from public.member_day_windows w join public.daily_stories s on s.id = w.story_id
+  cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer, w.tz) e where s.circle_id = (select circle::uuid from zk_st);
+create temp table zk_sp as select (select r.post_id::text from private.begin_submission_core(pg_temp.zk_u(24), (select min(ends_at) - interval '10 minutes' from zk_se where k = 1), (select circle::uuid from zk_st), pg_temp.zk_r(300), null, 'camera',
+  pg_temp.zk_at((select min(ends_at) - interval '10 minutes' from zk_se where k = 1)), 0) r) as post;
 select is((select (d.expires_at = e.ends_at)::text from public.daily_posts d join public.member_day_windows w on w.story_id = d.story_id and w.user_id = d.user_id
              join public.daily_stories s on s.id = d.story_id cross join lateral private.section_effective(w.active_opens_at, w.opens_at, w.closes_at, s.photo_limit::integer, w.tz) e
             where d.id = (select post::uuid from zk_sp) and e.k = 1), 'true', 'R64 the pending post of the real-clock circle expires exactly at the section end (10 minutes away, not 30)');
@@ -637,7 +647,8 @@ select is((select (w.opens_at <= clock_timestamp() and clock_timestamp() < w.clo
 select is(pg_temp.zk_as(24, format($$insert into storage.objects (bucket_id, name) select 'photos', thumb_path from public.daily_posts where id = %L::uuid returning 'inserted'$$, (select post from zk_sp))) like 'ERR 42501%', true, 'R67 yet an upload after the section end is refused by the Storage INSERT policy');
 -- a pending replacement behaves the same
 delete from public.daily_posts where id = (select post::uuid from zk_sp);
-update public.member_day_windows w set opens_at = clock_timestamp() - interval '2 hours', active_opens_at = clock_timestamp() - interval '110 minutes', closes_at = clock_timestamp() - interval '110 minutes' + interval '8 hours'
+update public.member_day_windows w set tz = (select name from zk_tz), opens_at = (select (ws + interval '6 hours') at time zone name from zk_tz), active_opens_at = (select (ws + interval '6 hours') at time zone name from zk_tz),
+       closes_at = (select (ws + interval '24 hours') at time zone name from zk_tz)
  where w.story_id in (select id from public.daily_stories where circle_id = (select circle::uuid from zk_st));
 create temp table zk_sr as select pg_temp.zk_as(24, format($$select (select post_id::text from public.begin_submission(%L::uuid, %L::uuid, null, 'camera', %L, 0))$$, (select circle from zk_st), pg_temp.zk_r(301), pg_temp.zk_at(clock_timestamp()))) as post;
 select pg_temp.zk_objs((select post::uuid from zk_sr));

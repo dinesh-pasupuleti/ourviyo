@@ -104,13 +104,16 @@ select is(pg_temp.zb_seen(3), pg_temp.zb_want((select p1 from zb_p), (select p2 
 select is(pg_temp.zb_rows(2, 'select count(*)::text from public.daily_posts where user_id = ' || quote_literal(pg_temp.zb_u(1))), '0', '8 table reads hide it too');
 select is(pg_temp.zb_rows(2, 'select count(*)::text from storage.objects where bucket_id = ''photos'''), '0', '9 direct Storage reads stay closed');
 select is((pg_temp.zb_get(2, now(), pg_temp.zb_story(1))::jsonb -> 'posts') @> jsonb_build_array(jsonb_build_object('user_id', pg_temp.zb_u(1))), false, '10 the story omits the blocked author');
-select is((select (j ->> 'manifest') is null and not (j ->> 'updating')::boolean from (select pg_temp.zb_get(2, now(), pg_temp.zb_story(1))::jsonb as j) x), true,
-          '11 no manifest (it names every photo), and not shown as updating');
+-- since 20261222170000 a viewer with hidden photos gets their OWN manifest, built without them (the shared one names every photo and stays unreadable)
+select is((select (j -> 'manifest') is not null and not (j ->> 'updating')::boolean and position((select p1::text from zb_p) in (j ->> 'manifest')) = 0
+                  and position(pg_temp.zb_u(1)::text in j::text) = 0 from (select pg_temp.zb_get(2, now(), pg_temp.zb_story(1))::jsonb as j) x), true,
+          '11 the blocker gets a manifest that names none of the blocked person''s photos (nor the person), and is not shown as updating');
 select is((select photo_count from private.list_memories_core(pg_temp.zb_u(2), now(), null, null, null, 10)), 2, '12 memories count only what the viewer may see');
 select is(pg_temp.zb_rows(2, 'select count(*)::text from public.list_blocked_members()'), '1', '13 the blocker sees the list');
 select is(pg_temp.zb_rows(1, 'select count(*)::text from public.list_blocked_members()'), '0', '14 the blocked person does not');
 select is(pg_temp.zb_rows(2, 'select count(*)::text from public.member_blocks'), 'ERR 42501 permission denied for table member_blocks', '15 the table itself is closed');
-select is((pg_temp.zb_get(1, now(), pg_temp.zb_story(1))::jsonb ->> 'manifest'), null, '11a nor does the blocked person get one');
+select is((select (j -> 'manifest') is not null and position((select p2::text from zb_p) in (j ->> 'manifest')) = 0 and position(pg_temp.zb_u(2)::text in j::text) = 0
+                  from (select pg_temp.zb_get(1, now(), pg_temp.zb_story(1))::jsonb as j) x), true, '11a and the blocked person gets one that names none of the blocker''s photos');
 select isnt((pg_temp.zb_get(3, now(), pg_temp.zb_story(1))::jsonb ->> 'manifest'), null, '11b others keep the animated highlight');
 select is(pg_temp.zb_rows(1, 'select count(*)::text from public.story_manifests') || ',' || pg_temp.zb_rows(3, 'select count(*)::text from public.story_manifests'), '0,1',
           '11c the table follows the same rule');

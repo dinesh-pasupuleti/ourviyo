@@ -9,7 +9,7 @@ const CONTACT = SUPPORT_EMAIL ? `email ${SUPPORT_EMAIL}` : 'use the contact addr
 
 export const PRIVACY: LegalDoc = {
   title: 'Privacy policy',
-  updated: '21 December 2026',
+  updated: '23 December 2026',
   sections: [
     { heading: 'Who runs Ourviyo', body: [`Ourviyo is a small ${REGISTRATION_OPEN ? 'private' : 'invitation-only'} photo journal run by an individual developer. To ask a question or make a request, ${CONTACT}.`] },
     {
@@ -17,7 +17,8 @@ export const PRIVACY: LegalDoc = {
       body: [
         'Your email address, display name, time zone, and the time you confirmed you are 18 or older.',
         'The photos and captions you share, the time each photo was taken, and which circle it went to.',
-        'Circle memberships, invitations (stored in scrambled form), people you block and photos you report.',
+        'Circle memberships, invitations (stored in scrambled form), people you block, and photos and comments you report.',
+        'The reactions and comments you add to photos, with your name and the time.',
         'If you turn on notifications: a push token for your device (on iPhone, a web-push address from Apple\u2019s push service), your notification settings, and short delivery records that hold no photo, name or message.',
         'Technical records needed to run and protect the service, such as sign-in events with an IP address.',
       ],
@@ -33,6 +34,7 @@ export const PRIVACY: LegalDoc = {
       heading: 'Who can see your photos',
       body: [
         'Only members of the circles you choose, and only after the circle\'s shared reveal time (6 AM in the time zone whose day ends last). Someone who leaves or is removed loses access to the circle. Blocking hides photos in both directions.',
+        'Reactions and comments on a photo can be seen by the members who can see that photo, with the name of the person who made them. Blocking hides them in both directions. If someone leaves a circle, the comments they already made stay for the members who remain.',
         'Anyone who can see a photo can still take a screenshot or photograph the screen, so share only with people you trust.',
         'The developer can access stored data to run the service, handle reports and fix faults.',
       ],
@@ -49,7 +51,8 @@ export const PRIVACY: LegalDoc = {
       heading: 'Keeping and deleting',
       body: [
         'Photos stay until you delete them, the circle is deleted, or you delete your account. To keep the service running we may one day keep photos for a limited time only. If so, the app will warn you at least 14 days before any of your photos can be removed, so you can save them to your phone first.',
-        'You can delete your account in Settings. This removes your profile, photos and memberships. Reports you made are deleted with it.',
+        'You can delete your account in Settings. This removes your profile, photos and memberships. Reports you made are deleted with it. Deleting a photo deletes the reactions and comments on it, and deleting your account deletes the reactions and comments you made.',
+        'When someone reports a comment, a copy of its text is kept for the developer to review it, for at most 90 days, or less if the photo or the account is deleted first.',
         'Backups may keep copies for up to 35 days before they are destroyed. If we ever have to restore from a backup, things deleted after it was made could come back; tell us and we will delete them again. Sign-in security records may be kept by our provider for longer.',
       ],
     },

@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(42);
+select plan(51);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -152,6 +152,28 @@ select is(pg_temp.zb_as(3, format('select public.report_comment(%L, %L)::text', 
 select is(pg_temp.comments(3, (select c1 from zb_p)) like '%two%', false, '39 the reported comment is hidden from the reporter at once');
 select is(pg_temp.comments(6, (select c1 from zb_p)) like '%two%', true, '40 and stays for everyone else; the operator keeps a snapshot');
 select is(pg_temp.zb_as(1, format('select public.report_comment(%L, %L)::text', (select id from public.photo_comments where body = 'three'), 'other')), 'ERR P0002 not_available', '41 you cannot report your own comment');
+
+-- follow-ups (20261223150000): former members, report retention, the delete race
+select is(pg_temp.comment(7, (select a1 from zb_p), 'I was here'), 'I was here', '42 a member (later to leave) comments');
+update public.circle_memberships set left_at = now(), left_reason = 'left' where circle_id = pg_temp.zb_k(1) and user_id = pg_temp.zb_u(7);
+select is(pg_temp.comments(3, (select a1 from zb_p)) like '%I was here%', true, '43 (control) an unaffected member sees it too');
+select is(pg_temp.comments(1, (select a1 from zb_p)) like '%I was here%', true, '44 after the member leaves, their comment stays for the members who remain');
+select is(pg_temp.social(1, (select a1 from zb_p)) like '%|%|1', true, '45 and it is still counted');
+insert into public.comment_reports (reporter_id, comment_id, post_id, reported_user_id, circle_id, body_snapshot, reason, created_at)
+  select pg_temp.zb_u(3), null, (select c1 from zb_p), pg_temp.zb_u(1), pg_temp.zb_k(1), 'old evidence', 'other', now() - interval '91 days';
+insert into public.comment_reports (reporter_id, comment_id, post_id, reported_user_id, circle_id, body_snapshot, reason, created_at)
+  select pg_temp.zb_u(3), null, (select c1 from zb_p), pg_temp.zb_u(1), pg_temp.zb_k(1), 'recent evidence', 'other', now() - interval '89 days';
+select is(private.purge_comment_reports(), 1, '46 the daily purge removes reported text older than 90 days');
+select is((select string_agg(body_snapshot, ',') from public.comment_reports where body_snapshot like '%evidence'), 'recent evidence', '47 and keeps the newer');
+update public.daily_posts set status = 'deleted' where id = (select c1 from zb_p);
+select is((select count(*) from public.comment_reports where post_id = (select c1 from zb_p)), 0::bigint, '48 deleting the photo removes the report snapshots at once');
+insert into public.comment_reports (reporter_id, comment_id, post_id, reported_user_id, circle_id, body_snapshot, reason)
+  select pg_temp.zb_u(3), null, null, pg_temp.zb_u(7), pg_temp.zb_k(1), 'account evidence', 'other';
+delete from public.profiles where id = pg_temp.zb_u(7);
+select is((select count(*) from public.comment_reports where body_snapshot = 'account evidence'), 0::bigint, '48b deleting the author''s account removes the report snapshots at once');
+select is((select (schedule, command, active, username)::text from cron.job where jobname = 'ourviyo_purge_comment_reports'), '("23 3 * * *","select private.purge_comment_reports()",t,postgres)', '49 the purge is scheduled daily');
+select ok(pg_get_functiondef('private.add_photo_comment_core(uuid,timestamptz,uuid,text)'::regprocedure) like '%for share%' and pg_get_functiondef('private.set_photo_reaction_core(uuid,timestamptz,uuid,text)'::regprocedure) like '%for share%'
+          and not has_function_privilege('authenticated', 'private.purge_comment_reports()', 'execute'), '50 writes lock the photo row before the access check (no comment survives a concurrent delete); the purge is not client-callable');
 
 select * from finish();
 rollback;

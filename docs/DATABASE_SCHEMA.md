@@ -153,3 +153,4 @@ See `docs/RELEASE.md`.
 
 ## Engagement additions (migration `20261223090000`)
 `photo_reactions`, `photo_comments`, `comment_reports`, `interaction_counters`, `profanity_terms`, `weekly_rewinds`; all with RLS and no client grants. Functions: `set_photo_reaction`, `get_photo_social`, `list_photo_reactions`, `add_photo_comment`, `list_photo_comments`, `delete_photo_comment`, `report_comment`, `get_circle_streak`, `list_week_rewinds` (public wrappers, `authenticated` only), `get_story` now also resolves a rewind id. Rollback: `supabase/rollback/20261223090000_engagement_features.sql`.
+Follow-up `20261223150000`: `private.purge_comment_reports()` (90-day retention, cron `ourviyo_purge_comment_reports`), report snapshots also leave with a photo that stops being ready, rewinds up to 30 moments, writes lock the photo row (`for share`).

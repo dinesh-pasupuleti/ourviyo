@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(26);
+select plan(28);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -103,16 +103,15 @@ create function pg_temp.rid(p_user int, k int, d date) returns uuid language sql
   select (pg_temp.zb_as(p_user, format('select rewind_id::text from public.list_week_rewinds(%L) where week_start = %L', pg_temp.zb_k(k), d)))::uuid $$;
 create function pg_temp.rw(p_user int, p_id uuid) returns jsonb language sql as $$ select (pg_temp.zb_try(format('select private.get_story_core(%L, now(), %L)::text', pg_temp.zb_u(p_user), p_id)))::jsonb $$;
 
--- circle 1: users 1, 2, 3; weeks Mon 1 June and Mon 8 June; the 8 June week is the one under test. User 1 is prolific (24 photos), 2 posts 4, 3 posts 2.
+-- circle 1: users 1, 2, 3; weeks Mon 1 June and Mon 8 June; the 8 June week is the one under test. User 1 is prolific (42 photos), 2 posts 4, 3 posts 2.
 select pg_temp.zc(1, date '2026-06-01', timestamptz '2026-06-16 03:00:00+00', array[1, 2, 3]);
 -- week of 1 June (1 to 7): only two photos in all: no rewind
 select pg_temp.sday(1, date '2026-06-02', array[1]); select pg_temp.sp(1, 2, date '2026-06-04');
 -- week of 8 June (8 to 14)
 do $d$ declare d date; i int; begin
   for d in select x::date from generate_series(date '2026-06-08', date '2026-06-14', interval '1 day') x loop
-    for i in 1..3 loop perform pg_temp.sp(1, 1, d, i); end loop;                   -- 3 a day from user 1 (21)
+    for i in 1..6 loop perform pg_temp.sp(1, 1, d, i); end loop;                   -- 6 a day from user 1 (42)
   end loop;
-  perform pg_temp.sp(1, 1, date '2026-06-10', 4); perform pg_temp.sp(1, 1, date '2026-06-10', 5); perform pg_temp.sp(1, 1, date '2026-06-10', 6);   -- a prolific Wednesday (24)
   perform pg_temp.sp(1, 2, date '2026-06-08'); perform pg_temp.sp(1, 2, date '2026-06-10'); perform pg_temp.sp(1, 2, date '2026-06-12'); perform pg_temp.sp(1, 2, date '2026-06-14');
   perform pg_temp.sp(1, 3, date '2026-06-09'); perform pg_temp.sp(1, 3, date '2026-06-13');
 end $d$;
@@ -120,7 +119,7 @@ update public.daily_posts set caption = 'Cap ' || left(id::text, 4) where circle
 select pg_temp.close_day(1, d::date) from generate_series(date '2026-06-01', date '2026-06-14', interval '1 day') d;
 update public.story_member_reveals set reveal_at = now() - interval '1 hour' where story_id in (select id from public.daily_stories where circle_id = pg_temp.zb_k(1));
 
-select is(pg_temp.wk(1, 1) like '2026-06-08/12/30', true, '1 the completed week is listed with 12 moments picked from 30 photos; the 2-photo week is not');
+select is(pg_temp.wk(1, 1) like '2026-06-08/30/48', true, '1 the completed week is listed with 30 moments picked from 48 photos; the 2-photo week is not');
 select is(pg_temp.wk(1, 1) not like '%2026-06-01%', true, '2 a quiet week (fewer than 3 photos) has no rewind');
 select is(pg_temp.wk(1, 1), pg_temp.wk(2, 1), '3 members of the circle see the same list');
 select is(pg_temp.wk(5, 1), 'none', '4 an outsider gets no rewinds');
@@ -129,23 +128,26 @@ select is(pg_temp.rid(1, 1, date '2026-06-08'), pg_temp.rid(1, 1, date '2026-06-
 create temp table rw as select pg_temp.rw(1, pg_temp.rid(1, 1, date '2026-06-08')) as j, pg_temp.rid(1, 1, date '2026-06-08') as id;
 select is((select j ->> 'rewind' from rw), 'true', '6 get_story serves the rewind in the story shape, flagged as a rewind');
 select is((select j ->> 'story_id' from rw), (select id::text from rw), '7 and under its own id');
-select is((select jsonb_array_length(j -> 'posts') from rw), 12, '8 12 moments');
-select is((select (j -> 'manifest' ->> 'photo_count')::int from rw), 12, '9 the manifest is built for exactly those 12');
+select is((select jsonb_array_length(j -> 'posts') from rw), 30, '8 30 moments');
+select is((select (j -> 'manifest' ->> 'photo_count')::int from rw), 30, '9 the manifest is built for exactly those 30');
 select ok((select bool_and((sc ->> 'layout') ~ ('^g' || jsonb_array_length(sc -> 'posts') || 'l')) from rw, jsonb_array_elements(j -> 'manifest' -> 'chapters') c, jsonb_array_elements(c -> 'scenes') sc), '10 every scene layout fits its photos (no empty slots)');
-select ok((select count(distinct (p ->> 'user_id')) = 3 from rw, jsonb_array_elements(j -> 'posts') p), '11 all three contributors are in it, though one posted 24 of 30');
+select ok((select count(distinct (p ->> 'user_id')) = 3 from rw, jsonb_array_elements(j -> 'posts') p), '11 all three contributors are in it, though one posted 42 of 48');
 select ok((select count(distinct d.local_date) = 7 from rw, jsonb_array_elements(j -> 'posts') p join public.daily_posts d on d.id = (p ->> 'id')::uuid), '12 every day of the week is represented');
-select ok((select count(*) filter (where p ->> 'user_id' = pg_temp.zb_u(1)::text) <= 6 from rw, jsonb_array_elements(j -> 'posts') p), '13 the prolific member holds at most half of the moments');
+select ok((select count(*) filter (where p ->> 'user_id' = pg_temp.zb_u(1)::text) <= 24 from rw, jsonb_array_elements(j -> 'posts') p), '13 the prolific member holds 24 of the 30 moments: everyone else''s photos all fit first');
 select ok((select bool_and(p ->> 'caption' is not null) filter (where p ->> 'user_id' = pg_temp.zb_u(2)::text) from rw, jsonb_array_elements(j -> 'posts') p), '14 captions travel with the photos');
 select ok((select count(*) = 3 from rw, jsonb_array_elements(j -> 'contributors') c), '15 contributor names are included');
+
+select ok((select count(*) filter (where p ->> 'user_id' = pg_temp.zb_u(2)::text) = 4 and count(*) filter (where p ->> 'user_id' = pg_temp.zb_u(3)::text) = 2 from rw, jsonb_array_elements(j -> 'posts') p), '15a every photo of the less active members is included before the prolific one fills the rest (4 and 2)');
+select ok((select (j -> 'manifest' ->> 'duration_ms')::int between 40000 and 70000 from rw), '15b the playback time scales with the 30 photos (about 50 seconds, not the 12-photo 28)');
 
 -- privacy: blocks, deletion, access
 select is(pg_temp.zb_as(1, format('select public.block_member(%L)::text', pg_temp.zb_u(2))), 'null', '16 user 1 blocks user 2');
 select ok((select not exists (select 1 from jsonb_array_elements(pg_temp.rw(1, (select id from rw)) -> 'posts') p where p ->> 'user_id' = pg_temp.zb_u(2)::text)), '17 the blocker''s rewind has none of the blocked member''s photos');
 select ok(position(pg_temp.zb_u(2)::text in (pg_temp.rw(1, (select id from rw)))::text) = 0, '18 nor their id, name or caption anywhere in it');
-select ok((select jsonb_array_length(pg_temp.rw(3, (select id from rw)) -> 'posts') = 12 and exists (select 1 from jsonb_array_elements(pg_temp.rw(3, (select id from rw)) -> 'posts') p where p ->> 'user_id' = pg_temp.zb_u(2)::text)), '19 another member''s rewind is unaffected');
+select ok((select jsonb_array_length(pg_temp.rw(3, (select id from rw)) -> 'posts') = 30 and exists (select 1 from jsonb_array_elements(pg_temp.rw(3, (select id from rw)) -> 'posts') p where p ->> 'user_id' = pg_temp.zb_u(2)::text)), '19 another member''s rewind is unaffected');
 select is(pg_temp.zb_as(1, format('select public.unblock_member(%L)::text', pg_temp.zb_u(2))), 'null', '20 unblocked');
 update public.daily_posts set status = 'deleted' where id in (select (p ->> 'id')::uuid from rw, jsonb_array_elements(j -> 'posts') p limit 2);
-select is((select jsonb_array_length(pg_temp.rw(1, (select id from rw)) -> 'posts')), 12, '21 a deleted photo disappears from the rewind (the next moment takes its place)');
+select is((select jsonb_array_length(pg_temp.rw(1, (select id from rw)) -> 'posts')), 30, '21 a deleted photo disappears from the rewind (the next moment takes its place)');
 select ok((select not exists (select 1 from jsonb_array_elements(pg_temp.rw(1, (select id from rw)) -> 'posts') p join public.daily_posts d on d.id = (p ->> 'id')::uuid where d.status <> 'ready')), '22 and no deleted photo is ever in it');
 select is((pg_temp.zb_try(format('select private.get_story_core(%L, now(), %L)::text', pg_temp.zb_u(5), (select id from rw)))), 'ERR P0002 not_available', '23 an outsider cannot open someone else''s rewind');
 
