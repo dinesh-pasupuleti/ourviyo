@@ -21,7 +21,7 @@ if (await age.count()) await age.last().click();
 await page.getByText("Yes, that's right").click(); await L.wait(400); await page.getByRole('button', { name: /Continue|Start|Done|Finish/ }).last().click();
 await L.wait(3500);
 console.log('sent:', JSON.stringify(sent));
-const passed = sent?.p_time_zone === 'Europe/London' && /Hello, Tess/.test(await L.text(page));
+const passed = sent?.p_time_zone === 'Europe/London' && /Good (morning|afternoon|evening|night), Tess/.test(await L.text(page));
 if (!passed) process.exitCode = 1;
 console.log(passed ? 'ok   onboarding completes with the detected time zone and lands on Home' : 'FAIL onboarding: ' + (await L.text(page)).slice(0, 700));
 console.log(problems);

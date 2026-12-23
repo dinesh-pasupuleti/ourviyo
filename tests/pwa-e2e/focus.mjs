@@ -27,7 +27,7 @@ for (const otpDelay of [0, 120, 900]) {
       if (/Verification code/.test(label)) focused++;
       // type as a person with the keyboard up would: into whatever has focus, without the test focusing anything
       await a.page.keyboard.type('123456', { delay: 80 });
-      if (await H.until(H.has(a.page, /Hello, Tess/), 8000)) signedIn++;
+      if (await H.until(H.has(a.page, /Good (morning|afternoon|evening|night), Tess/), 8000)) signedIn++;
       else if (i === 0) H.note(`focus was on: ${label}`);
     } finally { await a.ctx.close(); }
   }

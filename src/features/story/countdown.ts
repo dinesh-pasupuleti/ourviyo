@@ -10,7 +10,7 @@ import { countdownParts } from '../social/model.ts';
  * app is in the background and recomputes at once on return (a changed time zone or clock needs nothing special: the target is absolute).
  * `onDue` fires once when the time is reached.
  */
-export function useCountdown(targetMs: number, onDue?: () => void): { text: string; due: boolean } {
+export function useCountdown(targetMs: number, onDue?: () => void): { text: string; due: boolean; remainingMs: number } {
   const read = () => targetMs - (Date.now() + (freshServerOffsetMs() ?? 0));
   const [remaining, setRemaining] = useState(read);
   const dueRef = useRef(onDue);
@@ -44,5 +44,5 @@ export function useCountdown(targetMs: number, onDue?: () => void): { text: stri
       if (timer) clearTimeout(timer);
     };
   }, [targetMs]);
-  return { text: countdownParts(remaining).text, due: remaining <= 0 };
+  return { text: countdownParts(remaining).text, due: remaining <= 0, remainingMs: Math.max(0, remaining) };
 }

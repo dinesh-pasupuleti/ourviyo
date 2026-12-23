@@ -57,7 +57,7 @@ await H.section('signed out on the server overnight (refresh token revoked)', as
   await see(a, /Continue with email/, 'on resume: the signed-out screen');
   H.check((await blobs(a)).length === 0, 'no photo in the DOM');
   H.check(await alive(a, before) === 0, 'the object URLs are revoked');
-  H.check(!/Weekend crew|Hello, Tess/.test(await H.text(a.page)), 'no circle or name visible');
+  H.check(!/Weekend crew|Good (morning|afternoon|evening|night), Tess/.test(await H.text(a.page)), 'no circle or name visible');
   H.check(await a.page.evaluate(() => localStorage.getItem('ourviyo-auth') === null), 'no stored session');
   await a.ctx.close();
 });
@@ -105,7 +105,7 @@ await H.section('account switch in the same installed app', async () => {
   await a.page.getByRole('button', { name: 'Send code', exact: true }).click();
   await see(a, /Check your email/, 'code screen');
   await a.page.locator('input').last().pressSequentially('123456', { delay: 80 });
-  await see(a, /Hello, Bea/, 'B is signed in');
+  await see(a, /Good (morning|afternoon|evening|night), Bea/, 'B is signed in');
   await H.wait(2500);
   const t = await H.text(a.page);
   H.check(!/Weekend crew|Family|Tess/.test(t), "nothing of A's circles or name");

@@ -45,9 +45,9 @@ await section('sign in with email code + Turnstile', async () => {
   const otp = backend.state.calls.find((c) => c.path === '/auth/v1/otp');
   check(otp?.body?.gotrue_meta_security?.captcha_token === 'XXXX.DUMMY.TOKEN.1', 'OTP request carries the Turnstile token');
   await page.locator('input').last().pressSequentially('123456', { delay: 80 });
-  check(await see(page, 'Hello, Tess', 15000), 'signed in, Home shown');
+  check(await see(page, /Good (morning|afternoon|evening|night), Tess/, 15000), 'signed in, Home shown');
   await L.wait(2500);
-  check(await see(page, 'Hello, Tess', 15000), 'Home shown after the reload');
+  check(await see(page, /Good (morning|afternoon|evening|night), Tess/, 15000), 'Home shown after the reload');
   check(await page.evaluate(() => !window.__signedOutPage), 'sign-in replaced the page');
   check(await page.locator('script[src*="challenges.cloudflare.com"]').count() === 0 && await page.evaluate(() => !window.turnstile), 'the signed-in page has no Turnstile script');
   check(JSON.stringify(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('ourviyo-auth')))) === '["ourviyo-auth"]', 'the session is one localStorage value');
@@ -58,7 +58,7 @@ await section('sign in with email code + Turnstile', async () => {
 
 await section('session survives a reload', async () => {
   await page.reload();
-  check(await see(page, 'Hello, Tess', 15000), 'still signed in after reload');
+  check(await see(page, /Good (morning|afternoon|evening|night), Tess/, 15000), 'still signed in after reload');
 });
 
 await section('story player', async () => {
@@ -119,7 +119,7 @@ await section('block', async () => {
 
 await section('memories', async () => {
   await page.goto(L.APP + '/');
-  await tap(page, 'Memories');
+  await tap(page, 'All memories ›');
   check(await see(page, /Weekend crew/), 'memories list');
   check(await at(page, '/memories'), 'route'); await L.wait(800);
   await page.goBack(); await L.wait(1500);
@@ -256,14 +256,14 @@ await section('password sign-in (reviewer account) uses the CAPTCHA token', asyn
   await L.wait(2500);
   const c = a.backend.state.calls.find((x) => x.path === '/auth/v1/token' && x.body?.password);
   check(!!c?.body?.gotrue_meta_security?.captcha_token, 'password grant carries a Turnstile token');
-  check(await see(a.page, 'Hello, Tess', 15000) && await a.page.locator('script[src*="challenges.cloudflare.com"]').count() === 0, 'password sign-in also lands in a page without Turnstile');
+  check(await see(a.page, /Good (morning|afternoon|evening|night), Tess/, 15000) && await a.page.locator('script[src*="challenges.cloudflare.com"]').count() === 0, 'password sign-in also lands in a page without Turnstile');
   await a.ctx.close();
 });
 
 await section('dark mode and reduced motion', async () => {
   const a = await L.newApp(b, { signedIn: true, context: { colorScheme: 'dark', reducedMotion: 'reduce' } });
   await a.page.goto(L.APP + '/');
-  check(await see(a.page, 'Hello, Tess', 15000), 'home in dark mode');
+  check(await see(a.page, /Good (morning|afternoon|evening|night), Tess/, 15000), 'home in dark mode');
   check((await a.page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(23, 18, 15)', 'dark page background');
   await a.page.screenshot({ path: L.WORK + '/shots/20-dark.png' });
   await btn(a.page, 'Play memories').catch(() => tap(a.page, 'Play memories'));
@@ -297,7 +297,7 @@ await section('frame guard without any headers', async () => {
   check(scripts.length === 0 && (await f.evaluate(() => document.getElementById('root').childElementCount)) === 0, 'framed: no app script is requested and nothing is mounted');
   check(a.backend.state.calls.length === 0, 'framed: no backend call');
   await a.page.goto(L.APP + '/');
-  check(await see(a.page, 'Hello, Tess', 15000), 'control: the same document mounts top-level');
+  check(await see(a.page, /Good (morning|afternoon|evening|night), Tess/, 15000), 'control: the same document mounts top-level');
   await a.ctx.close();
 });
 

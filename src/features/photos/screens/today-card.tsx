@@ -77,7 +77,7 @@ export function TodayCard() {
 
   return (
     <View style={styles.stack}>
-      <ThemedText type="heading">Today</ThemedText>
+      <ThemedText type="heading">Today’s moments</ThemedText>
       {days.map((d) => (
         <SectionTimeline key={d.circleId} circleName={list.find((c) => c.id === d.circleId)?.name ?? 'Circle'} day={d} urlFor={url} onAdd={add} />
       ))}

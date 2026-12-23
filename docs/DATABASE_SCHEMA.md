@@ -161,3 +161,6 @@ Follow-up `20261223150000`: `private.purge_comment_reports()` (90-day retention,
 `mystery_skips(circle_id, user_id, local_date, created_at)` (migration `20261224150000`), primary key `(circle_id, user_id, local_date)`; RLS enabled, no client privileges; cascades with the circle and the user. Written only by `skip_mystery`.
 
 `story_opens(story_id, user_id, opened_at)` (migration `20261224180000`), primary key `(story_id, user_id)`; RLS enabled, no client privileges; cascades with the story and the user.
+
+## Living Home reads (migration `20261225090000`)
+No table. `get_circle_participation(p_circle uuid, p_date date) returns jsonb` and `get_circle_milestones() returns table (circle_id, circle_name, photo_total, created_on)`; authenticated only; cores callable by no client role. See `docs/ARCHITECTURE.md` (Living Home). Rollback: `supabase/rollback/20261225090000_living_home.sql`.

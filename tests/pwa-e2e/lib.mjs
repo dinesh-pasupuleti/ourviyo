@@ -97,6 +97,8 @@ export function makeBackend() {
       case 'rpc/mark_story_opened': return json(null);
       case 'rpc/skip_mystery': return json(null);
       case 'rpc/get_mystery_photos': return json({ games: [], stats: { guesses: 0, correct: 0, current_run: 0, best_run: 0 } });
+      case 'rpc/get_circle_participation': { const n = state.universe ?? 2; const names = ['Tess', 'Sam', 'Ava', 'Noah', 'Mia', 'Leo', 'Zoe', 'Eli', 'Ivy', 'Max', 'Ada', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal', 'Ian', 'Jo']; const posted = state.universePosted ?? [true, false]; return json({ circle_id: body.p_circle, local_date: body.p_date, members: Array.from({ length: n }, (_, i) => ({ user_id: i === 0 ? ME : i === 1 ? FRIEND : `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, display_name: names[i % names.length], me: i === 0, posted: posted[i] ?? false })) }); }
+      case 'rpc/get_circle_milestones': return json(state.milestones ?? []);
       case 'rpc/get_circle_streak': return json([{ current_streak: 0, longest_streak: 0, today_complete: false, last_complete_date: null }]);
       case 'rpc/get_highlight_status': return json([{ state: 'ready', circle_id: C1, story_id: STORY, local_date: today, reveal_at: iso(Date.now() - 3600e3), cover_post_id: P[0] }]);
       case 'rpc/get_story': return json(story());

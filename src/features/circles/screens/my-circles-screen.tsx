@@ -1,17 +1,22 @@
 import { useRouter } from 'expo-router';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Avatar } from '@/components/ui/avatar';
 import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
-import { DawnBackdrop } from '@/components/ui/dawn-backdrop';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Screen } from '@/components/ui/screen';
 import { ErrorRetry, Loading } from '@/components/ui/status-views';
-import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { Colors, Radius, Spacing } from '@/constants/theme';
+import { HomeAtmosphere, skyTextColor } from '@/features/home/atmosphere';
+import { CelebrationCard } from '@/features/home/celebration-card';
+import { CircleFocus } from '@/features/home/circle-focus';
+import { MemoryVault } from '@/features/home/memory-vault';
+import { greetingFor, hourIn, periodFor, TAGLINE } from '@/features/home/period.ts';
+import { useViewerTimeZone } from '@/features/photos/hooks';
 import { useAuth } from '@/features/auth/provider';
 
 import { acceptOwnershipTransfer, declineOwnershipTransfer } from '../api.ts';
@@ -24,22 +29,28 @@ import { useActionRunner } from '../use-action-runner.ts';
 import { NotificationAskCard } from '@/features/notifications/ask-card';
 import { ZonePrompt } from '@/features/profile/zone-prompt-card';
 import { TodayCard } from '@/features/photos/screens/today-card';
-import { HighlightCards } from '@/features/story/components/highlight-cards';
 import { useServiceStatus } from '../../service/provider.tsx';
 import { retentionNotice } from '../../service/status.ts';
-
-const NO_NAMES: ReadonlyMap<string, string> = new Map();   // member names are not loaded on Home: the arriving card shows a count
 
 const STEPS = [
   ['Share through the day', 'Add a few photos to the circles you choose.'],
   ['Wait for the reveal', "You can always see your own photos. Your friends' photos stay hidden until the story opens."],
-  ['Open it together', "The story opens for everyone at the same moment: the first 6 AM after the last member's day has ended. You see the time in your own time zone."],
+  ['Open it together', "The story opens for everyone at the same moment, around 8 AM once the last member's day has ended. You see the time in your own time zone."],
 ] as const;
 
 export function MyCirclesScreen() {
   const router = useRouter();
   const theme = useTheme();
   const me = useMyId();
+  const tz = useViewerTimeZone();
+  const [hourNow, setHourNow] = useState(() => hourIn(tz, Date.now()));
+  useEffect(() => {
+    const i = setInterval(() => setHourNow(hourIn(tz, Date.now())), 60_000);
+    return () => clearInterval(i);
+  }, [tz]);
+  const period = periodFor(hourNow);
+  const dark = theme.background === Colors.dark.background;
+  const ink = skyTextColor(period, dark);
   const { state } = useAuth();
   const profile = state.status === 'signedIn' && state.profile.kind === 'ready' ? state.profile.profile : null;
   const circles = useMyCircles();
@@ -59,9 +70,12 @@ export function MyCirclesScreen() {
   const keep = service ? retentionNotice(service, (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })) : null;
 
   return (
-    <Screen refreshable backdrop={<DawnBackdrop height={220} />}>
+    <Screen refreshable backdrop={<HomeAtmosphere period={period} />}>
       <View style={styles.top}>
-        <ThemedText type="heading">Hello{profile ? `, ${profile.display_name}` : ''}</ThemedText>
+        <View style={styles.greet} accessibilityRole="header">
+          <ThemedText type="title" style={{ color: ink.text }} testID="greeting">{greetingFor(period, profile?.display_name ?? null)}</ThemedText>
+          <ThemedText type="caption" style={{ color: ink.secondary }} testID="tagline">{list && list.length === 0 ? 'Start a circle with the people you love.' : TAGLINE[period]}</ThemedText>
+        </View>
         {profile ? <Avatar name={profile.display_name} seed={profile.id} /> : null}
       </View>
       {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
@@ -107,7 +121,9 @@ export function MyCirclesScreen() {
       <ZonePrompt />
       {list && list.length > 0 ? (
         <>
-          <HighlightCards circles={list} names={NO_NAMES} />
+          <CelebrationCard circles={list} tz={tz} />
+          <MemoryVault circles={list} />
+          <CircleFocus circles={list} />
           <TodayCard />
           <NotificationAskCard />
           <View style={styles.list}>
@@ -127,7 +143,8 @@ export function MyCirclesScreen() {
 }
 
 const styles = StyleSheet.create({
-  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.three, minHeight: 120, paddingTop: Spacing.two },
+  greet: { flex: 1, gap: 2 },
   list: { gap: Spacing.three },
   actions: { gap: Spacing.two },
   steps: { gap: Spacing.two },

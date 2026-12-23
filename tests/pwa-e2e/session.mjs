@@ -5,7 +5,7 @@ const b = await L.webkit.launch();
 const see = async (a, re, what, ms = 15000) => { const t = await H.until(H.has(a.page, re), ms); H.check(t > 0, what + (t ? ` (${Math.round(t / 1000)} s)` : ' | page says: ' + (await H.text(a.page)).slice(0, 500))); };
 const mark = (a) => a.page.evaluate(() => { window.__same = 1; });
 const same = (a) => a.page.evaluate(() => window.__same === 1).catch(() => false);
-const home = async (be = H.backend(), o = {}) => { const a = await H.app(b, { be, ...o }); await see(a, /Hello, Tess[\s\S]*Weekend crew[\s\S]*Play/, 'control: Home with highlight', 25000); await H.wait(2500); return a; };
+const home = async (be = H.backend(), o = {}) => { const a = await H.app(b, { be, ...o }); await see(a, /Good (morning|afternoon|evening|night), Tess[\s\S]*Weekend crew[\s\S]*Play/, 'control: Home with highlight', 25000); await H.wait(2500); return a; };
 const path = (a) => new URL(a.page.url()).pathname;
 
 await H.section('token expired after 9 h in the background, network fine on resume', async () => {
@@ -15,7 +15,7 @@ await H.section('token expired after 9 h in the background, network fine on resu
   skew = 9 * 3600e3; await a.page.clock.setSystemTime(t0 + skew);
   await H.show(a.page);
   H.check(await H.until(() => a.net.refreshes > 0, 10000), 'token refreshed');
-  await see(a, /Hello, Tess[\s\S]*Play/, 'Home still works');
+  await see(a, /Good (morning|afternoon|evening|night), Tess[\s\S]*Play/, 'Home still works');
   H.check(a.net.anon.length === 0, 'no unauthenticated REST calls');
   H.check(await same(a), 'no reload');
   await a.ctx.close();
@@ -27,7 +27,7 @@ await H.section('resume before the radio is up (8 s), token still valid, then on
   await see(a, /Try again/, 'offline: an error with Try again');
   await H.wait(6000);
   await H.goOnline(a);
-  await see(a, /Hello, Tess[\s\S]*Weekend crew[\s\S]*Play/, 'back online: Home with the highlight returns without a tap', 10000);
+  await see(a, /Good (morning|afternoon|evening|night), Tess[\s\S]*Weekend crew[\s\S]*Play/, 'back online: Home with the highlight returns without a tap', 10000);
   H.check(await same(a), 'and without a reload');
   await a.ctx.close();
 });
@@ -42,7 +42,7 @@ await H.section('resume offline for 45 s with an expired token, then online', as
   H.check(await a.page.evaluate(() => !!localStorage.getItem('ourviyo-auth')), 'the session is kept while offline');
   H.note('while offline the screen says: ' + (await H.text(a.page)).slice(0, 220));
   await H.goOnline(a);
-  await see(a, /Hello, Tess[\s\S]*Weekend crew[\s\S]*Play/, 'back online: Home with the highlight, no tap, no sign-in', 15000);
+  await see(a, /Good (morning|afternoon|evening|night), Tess[\s\S]*Weekend crew[\s\S]*Play/, 'back online: Home with the highlight, no tap, no sign-in', 15000);
   await a.ctx.close();
 });
 
@@ -54,7 +54,7 @@ await H.section('cold launch (app was killed overnight), expired token, offline,
   await H.wait(40000);
   H.note('after 40 s offline the screen says: ' + (await H.text(a.page)).slice(0, 220));
   await H.goOnline(a);
-  await see(a, /Hello, Tess/, 'back online: signed in on Home, no code needed', 15000);
+  await see(a, /Good (morning|afternoon|evening|night), Tess/, 'back online: signed in on Home, no code needed', 15000);
   await a.ctx.close();
 });
 
@@ -104,7 +104,7 @@ await H.section('deploy while backgrounded on Home: updates on return, still sig
   try {
     await H.show(a.page);
     H.check(await H.until(async () => !(await same(a)), 15000), 'the page was replaced by the new build');
-    await see(a, /Hello, Tess[\s\S]*Weekend crew[\s\S]*Play/, 'still signed in, Home and highlight shown', 25000);
+    await see(a, /Good (morning|afternoon|evening|night), Tess[\s\S]*Weekend crew[\s\S]*Play/, 'still signed in, Home and highlight shown', 25000);
     H.check(await a.page.evaluate(() => document.querySelector('meta[name="ourviyo-build"]').content === 'newbuild0000000002'), 'running the new build');
     H.check(otp() === 0, 'no sign-in was needed');
     await mark(a); await H.wait(8000);
@@ -125,7 +125,7 @@ await H.section('deploy while backgrounded on add-photo: waits, then updates onc
     H.check(await same(a) && path(a) === '/add-photo', 'no reload while adding a photo');
     await a.page.getByRole('button', { name: 'Back', exact: true }).last().click();
     H.check(await H.until(async () => !(await same(a)), 15000), 'reloads once Home is reached');
-    await see(a, /Hello, Tess/, 'still signed in', 25000);
+    await see(a, /Good (morning|afternoon|evening|night), Tess/, 'still signed in', 25000);
   } finally { undo(); }
   await a.ctx.close();
 });

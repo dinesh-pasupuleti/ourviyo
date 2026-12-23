@@ -105,6 +105,10 @@ insert into zz_allowed_execute values ('public.mark_story_opened(uuid)'::regproc
 insert into zz_allowed_execute values ('private.api_mark_story_opened(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_opened_stories(uuid[])'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_opened_stories(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_circle_participation(uuid,date)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_circle_participation(uuid,date)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_circle_milestones()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_circle_milestones()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memory_months(uuid)'::regprocedure, 'authenticated');
