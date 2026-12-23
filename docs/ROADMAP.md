@@ -1,6 +1,55 @@
 # Ourviyo: Roadmap
 
-> **Status update (2026-12-25):** all phases below have shipped. The Android app (v1.2.0) and the iPhone web app are live in production, followed by the engagement features, Daily Reveal (unwrap, six themes, Mystery Photo), Living Home, profile pictures and the branded loading experience. This table is the original plan; `README.md` lists what is deployed and `docs/PRD.md` holds the decisions.
+> **Status update (2026-12-23):** all phases below have shipped. The Android app (v1.2.0) and the iPhone web app are live in production, followed by the engagement features, Daily Reveal (unwrap, six themes, Mystery Photo), Living Home, profile pictures and the branded loading experience. This table is the original plan; `README.md` lists what is deployed and `docs/PRD.md` holds the decisions.
+
+## Beta validation (from 2026-12-23): feature freeze
+
+Ourviyo is in beta validation. **Active feature development has stopped and the production deployments are frozen as they are** (Android 1.2.0 build 9 with the OTA updates listed below, and the iPhone web app). The only work allowed without a new owner decision:
+
+1. Critical production bugs.
+2. Security and privacy issues.
+3. Data integrity issues.
+4. Licensing compliance.
+5. Significant user-reported usability problems.
+
+Nothing else is started, and **no new feature, deployment, APK build, infrastructure change or paid service happens without the owner's approval** (this includes any release through `scripts/release/run.mjs`, even for items 1 to 5).
+
+### What is live
+
+| Surface | Version | Source commit |
+|---|---|---|
+| Android APK | 1.2.0 (build 9), runtime 1.2.0 | native binary unchanged |
+| Android OTA (channel `production`) | update `01a2a2ba-ada8-7389-9052-2ee66c7c5903` | `1ec0ce7` |
+| iPhone web app (`https://ourviyo.expo.app`) | build `1c1ed2d47d2388954c1b` | `1149301` |
+| Website | auto-published from `main` (`website/`) | unchanged by the items below |
+
+### Undeployed maintenance changes (on `main`, not live)
+
+Commit `c5dc348` is pushed but **not deployed** to Android OTA or the web app:
+
+- **Licensing correction (compliance):** the live in-app licenses page and `THIRD_PARTY_NOTICES.txt` show an inferred copyright holder for `standard-navigation` ("Satyajit Sahoo"); the upstream license says "React Navigation Contributors". `c5dc348` replaces every inferred text with the verbatim upstream text. This is a licensing item and the first thing to ship at the next approved release.
+- Open source licenses page: search box, reflowed license paragraphs, compact rows (usability).
+- `plugins/android-licenses` (Expo config plugin and Gradle task) and its registration in `app.json`: no effect until the next APK build; a prebuild in a scratch copy resolved 245 native libraries, but no APK containing it has been built.
+- Removal of the unused `scripts/reset-project.js` and its npm script; license compliance checklist in `docs/RELEASE.md`.
+
+### Remaining licensing obligations
+
+1. **Project license (owner decision, open).** The root `LICENSE` is the Expo starter's MIT text (copyright 650 Industries, Inc.). It is deliberately unchanged. Until the owner decides, the repository has no license of its own. Decision, then: replace the file, set `license` in `package.json`, update the README.
+2. **Android APK build 9 carries no third-party notices inside the binary.** The OTA licenses page covers the npm components after the update, but the Maven libraries linked into the APK (Fresco, OkHttp, Guava, Google Play services libraries and others) are listed nowhere in the live app. Closed by the next APK build with `plugins/android-licenses`, then verify the file is in the APK (checklist in `docs/RELEASE.md`). Needs owner approval for the build.
+3. **Google SDK terms.** Google Play services, Firebase and install-referrer libraries are under the proprietary Android SDK License; the notices reference its terms rather than reproduce them. Re-check when those libraries change.
+4. **Formal legal and compliance review** of the privacy policy and terms (PRD decision D13) is still open. The policies are plain-language statements, not legal advice.
+5. Ongoing: regenerate the notices whenever dependencies change (`node scripts/licenses/generate.mjs`; a unit test and the web build fail when they are stale).
+
+### Known limitations (accepted for the beta)
+
+- **No physical-device testing yet.** All end-to-end evidence is WebKit (iPhone profile) against a mock backend, unit tests and database tests. Android runtime behaviour, performance and accessibility on a range of real phones are unverified. Unverified specifically: the Android system pull-to-refresh spinner being hidden under the sun animation, the web pull-to-refresh gesture (unit-tested only), and the 5 sizes of the crop screen on real hardware.
+- **The native splash cannot change over the air**; only a new APK can change it.
+- **On-device explicit-image screening can be bypassed by a modified app.** The server checks size and declared type but not image contents. Reporting, blocking and operator review are the backstop.
+- Members can screenshot a revealed photo; the age check is a self-declaration; there has been no independent security audit or penetration test.
+- Free-tier infrastructure: Supabase Free, EAS free plans and static hosting; availability is best effort, and the account cap (25 confirmed accounts by default) is owner-configurable.
+- The Android app is a direct APK download, not a Play Store listing; the iPhone app is a web app (PWA), not a native app.
+- Not available and not planned for the beta: native iPhone app, Google Play listing (distribution accounts unresolved), pinch-to-zoom in the photo viewer, a cap on daily notification volume (unresolved), multiple circle admins.
+- Dates: the privacy policy and terms carry the "last updated" date 25 December 2026, which is later than the commit dates of 2026-12-23; correct it at the next approved release (owner to confirm the intended date).
 
 Development is **cloud-first** (see `docs/DEV_ENVIRONMENT.md`): a dedicated Supabase Free project `ourviyo-dev` with synthetic data only, and a separate production project before real beta users. **Phases 0, 1A, 1B, 1C, 2 and 3 are complete (with the recorded exceptions), and Phase 4 engineering is closed (2026-12-11); all remaining physical-device testing is deferred by owner decision to one pre-beta pass (`docs/PRE_BETA_MANUAL_TESTING.md`).** Each later phase needs its own approval. Every phase ends with `npm run lint`, `npm run typecheck` and relevant tests, plus owner sign-off. Dependencies are installed only with approval, at the phase that needs them (Expo packages with `npx expo install`). Product decisions are in `docs/PRD.md`.
 
