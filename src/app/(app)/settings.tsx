@@ -102,6 +102,10 @@ export default function Settings() {
         {SUPPORT_EMAIL ? <Button label="Contact support" variant="ghost" size="sm" onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`).catch(() => undefined)} /> : null}
       </View>
       <View style={styles.block}>
+        <ThemedText type="caption" themeColor="textSecondary">About</ThemedText>
+        <Button label="Open source licenses" variant="ghost" size="sm" onPress={() => router.push('/legal/licenses')} />
+      </View>
+      <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Delete account</ThemedText>
         <ThemedText type="caption" themeColor="textSecondary">Permanently removes your account and data. It cannot be undone.</ThemedText>
         <Button label="Delete account" variant="dangerQuiet" size="sm" onPress={() => router.push('/delete-account')} />

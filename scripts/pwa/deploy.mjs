@@ -10,7 +10,8 @@
 // also the SPA fallback).
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 const production = process.argv.includes('--production');
 if (process.argv.slice(2).some((a) => a !== '--production')) {
@@ -50,6 +51,27 @@ const index = readFileSync(`${BUILD}/index.html`, 'utf8');
 const wanted = production ? prodRef : devRef;
 const other = production ? devRef : prodRef;
 if (!index.includes(`https://${wanted}.supabase.co`) || (other !== '' && index.includes(other))) fail(`${BUILD}/ was not built against the ${production ? 'production' : 'development'} project only; run scripts/pwa/build.mjs${production ? ' with OURVIYO_PWA_TARGET=production' : ''}`);
+
+// The build must be of the commit being released: a clean tree, HEAD equal to origin/main, and a build made from exactly that commit.
+// A build left over from an earlier commit (or from a failed build) is refused.
+const git = (...args) => spawnSync('git', args, { encoding: 'utf8' });
+if (production) {
+  let info;
+  try {
+    info = JSON.parse(readFileSync(`${BUILD}/build-info.json`, 'utf8'));
+  } catch {
+    fail(`${BUILD}/build-info.json is missing; the build is not from this version of the build script`);
+  }
+  if (info.target !== 'production') fail('the build was not made for production');
+  if (info.dirty) fail('the build was made from a tree with uncommitted changes');
+  if (git('fetch', '-q', 'origin', 'main').status !== 0) fail('cannot fetch origin/main to confirm the release commit');
+  const head = git('rev-parse', 'HEAD').stdout.trim();
+  if (head !== git('rev-parse', 'origin/main').stdout.trim()) fail('HEAD is not the pushed origin/main commit; push (or sync) first');
+  if (git('status', '--porcelain').stdout.trim() !== '') fail('the working tree has uncommitted changes');
+  if (info.commit !== head) fail(`the build is of commit ${String(info.commit).slice(0, 9)}, not the release commit ${head.slice(0, 9)}; rebuild`);
+  if (JSON.parse(readFileSync(`${BUILD}/version.json`, 'utf8')).v?.length !== 20) fail('version.json is malformed');
+  console.log(`deploy: build is of commit ${head.slice(0, 9)}, production target, clean tree`);
+}
 if (existsSync('dist')) fail('dist/ already exists; remove or rename it first');
 
 mkdirSync('dist/server/_expo', { recursive: true });
@@ -81,6 +103,17 @@ for (let attempt = 0; attempt < 96; attempt++) {
     }
   }
   if (problems.length === 0) break;
+}
+if (production && problems.length === 0) {
+  // The live files must be byte-for-byte the files of this build.
+  const liveInfo = await fetch(`${ORIGIN}/build-info.json`, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+  if (liveInfo !== readFileSync(`${BUILD}/build-info.json`, 'utf8')) problems.push('build-info.json on the live site is not this build');
+  const bundleDir = `${BUILD}/_expo/static/js/web`;
+  for (const name of readdirSync(bundleDir).filter((n) => n.endsWith('.js'))) {
+    const live = await fetch(`${ORIGIN}/_expo/static/js/web/${name}`, { cache: 'no-store' }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+    const sha = (b) => createHash('sha256').update(b).digest('hex');
+    if (!live || sha(Buffer.from(live)) !== sha(readFileSync(`${bundleDir}/${name}`))) problems.push(`live bundle ${name} differs from the build`);
+  }
 }
 if (problems.length > 0) fail(`live checks failed:\n  ${problems.join('\n  ')}`);
 console.log(`deploy: ${ORIGIN} is serving this build, with security headers and deep links`);

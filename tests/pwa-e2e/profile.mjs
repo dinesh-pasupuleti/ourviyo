@@ -136,4 +136,20 @@ await H.section('crop screen: zoom controls never overlap the label, on small An
   }
 });
 
+await H.section('Settings → About → Open source licenses', async () => {
+  const a = await H.app(b, { tz: 'Europe/London' });
+  await sees(a, /Capture your moment/);
+  await open(a);
+  await a.page.getByRole('button', { name: 'Open source licenses' }).click();
+  await sees(a, /Open source licenses/);
+  await sees(a, /components/);
+  H.check(await a.page.getByRole('button', { name: /^react-native, MIT license/ }).count() === 1, 'React Native is listed with its license');
+  await a.page.getByRole('button', { name: /^react-native, MIT license/ }).click();
+  await sees(a, /Copyright \(c\) Meta Platforms/);
+  H.check(await a.page.getByRole('button', { name: /^nsfw_model/ }).count() === 1, 'the content-screening model is listed');
+  await a.page.getByRole('button', { name: 'Back' }).first().click();
+  await sees(a, /Edit profile picture/);
+  await a.ctx.close();
+});
+
 srv.close(); await b.close(); process.exit(H.bad ? 1 : 0);

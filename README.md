@@ -608,7 +608,7 @@ node tests/pwa-e2e/run.mjs readme    # regenerate the README screenshots
 
 | Layer | What it covers |
 |---|---|
-| Unit tests (564) | Time and window maths, reveal rules, themes and layouts, collage geometry, image processing and validation, avatars and cropping, state machines, legal-page parity, scheduling helpers |
+| Unit tests (571) | Time and window maths, reveal rules, themes and layouts, collage geometry, image processing and validation, avatars and cropping, state machines, legal-page parity, scheduling helpers |
 | Database tests (50 pgTAP files) | RLS and grants on every table, function privilege audit, submission concurrency, DST and time-zone edge cases, reveal and finalization, blocking, deletion, notifications, avatars |
 | End-to-end (WebKit, iPhone profile) | Sign-in and onboarding, capture and upload, access control, session and offline behaviour, reveal, mystery game, browse, engagement, Living Home, profile and avatars, loading states, notifications, time handling |
 
