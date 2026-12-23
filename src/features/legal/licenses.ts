@@ -17,3 +17,18 @@ export function parseLicenses(data: unknown): LicenseEntry[] {
     return { name: p.name, version: p.version, license: p.license, url: p.url, text };
   });
 }
+
+/**
+ * For display only: license files are hard-wrapped at about 80 columns, which reads raggedly on a phone. Joins the wrapped lines of
+ * plain paragraphs. Texts with indented structure (the Apache License) are left exactly as they are. The shipped text files are never reflowed.
+ */
+export function reflow(text: string): string {
+  if (/^[ \t]{2,}\S/m.test(text)) return text;
+  return text.replace(/([^\n])\n(?=[^\n])/g, '$1 ');
+}
+
+/** Case-insensitive match on name or license; an empty query matches everything. */
+export function filterLicenses(entries: LicenseEntry[], query: string): LicenseEntry[] {
+  const q = query.trim().toLowerCase();
+  return q === '' ? entries : entries.filter((e) => e.name.toLowerCase().includes(q) || e.license.toLowerCase().includes(q));
+}

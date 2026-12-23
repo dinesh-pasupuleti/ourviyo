@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { parseLicenses } from '../src/features/legal/licenses.ts';
+import { filterLicenses, parseLicenses, reflow } from '../src/features/legal/licenses.ts';
 
 const data: unknown = JSON.parse(readFileSync(new URL('../src/features/legal/licenses.generated.json', import.meta.url), 'utf8'));
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url));
@@ -57,4 +57,33 @@ test('no template image is left unreferenced, and every referenced icon exists',
   assert.ok(paths.length >= 5);
   for (const p of paths) assert.ok(existsSync(new URL(`../${p}`, import.meta.url)), p);
   for (const gone of ['expo-logo', 'react-logo', 'expo-badge', 'tutorial-web', 'logo-glow']) assert.ok(!existsSync(new URL(`../assets/images/${gone}.png`, import.meta.url)));
+});
+
+test('display reflow joins hard-wrapped paragraphs but leaves indented licenses untouched', () => {
+  assert.equal(reflow('one\ntwo\n\nthree\nfour'), 'one two\n\nthree four');
+  const apache = '   Apache License\n   Version 2.0\nline';
+  assert.equal(reflow(apache), apache);
+});
+
+test('search matches name or license, case-insensitively', () => {
+  const entries = parseLicenses(data);
+  assert.ok(filterLicenses(entries, 'REACT-NATIVE').some((e) => e.name === 'react-native'));
+  assert.ok(filterLicenses(entries, 'apache').every((e) => /apache/i.test(e.name + e.license)));
+  assert.equal(filterLicenses(entries, '').length, entries.length);
+  assert.equal(filterLicenses(entries, 'zzzz-nothing').length, 0);
+});
+
+test('the Android licenses plugin is registered and its files exist', () => {
+  const app = JSON.parse(read('app.json').toString()) as { expo: { plugins: unknown[] } };
+  assert.ok(app.expo.plugins.includes('./plugins/android-licenses'));
+  for (const f of ['index.js', 'licenses.gradle', 'apache-2.0.txt', 'rules.json']) assert.ok(existsSync(new URL(`../plugins/android-licenses/${f}`, import.meta.url)), f);
+  assert.ok(read('plugins/android-licenses/apache-2.0.txt').toString().includes('Apache License'));
+});
+
+test('every vendored upstream license text is registered and non-empty', () => {
+  const src = JSON.parse(read('scripts/licenses/upstream/SOURCES.json').toString()) as { files: Record<string, { url: string; packages: string[] }> };
+  for (const [file, f] of Object.entries(src.files)) {
+    assert.ok(read(`scripts/licenses/upstream/${file}`).length > 500, file);
+    assert.ok(f.url.startsWith('https://github.com/') && f.packages.length > 0, file);
+  }
 });

@@ -70,11 +70,7 @@ for (const n of ['@jsquash/webp', '@litertjs/core', 'react-native', 'react', 're
 
 const LICENSE_FILES = /^(licen[sc]e|copying|notice)([-._].*)?$/i;
 const read = (f) => readFileSync(f, 'utf8').replace(/\r\n/g, '\n').trim();
-const MIT_BODY = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
+const upstream = JSON.parse(readFileSync(join(root, 'scripts/licenses/upstream/SOURCES.json'), 'utf8'));
 const entries = [];
 const problems = [];
 for (const name of [...names].sort()) {
@@ -91,23 +87,12 @@ for (const name of [...names].sort()) {
   const url = String(repo).replace(/^git\+/, '').replace(/^git:\/\//, 'https://').replace(/\.git$/, '').replace(/^github:/, 'https://github.com/');
   let text = parts.join('\n\n');
   if (!text) {
-    // The package ships no license file. Reuse the license of the project it is published from (same repository and license), or,
-    // failing that, the standard text for the declared license with the author named in package.json. Never silently skip.
-    const sibling = name.startsWith('@react-native/') ? 'react-native' : name.startsWith('expo-') || name === '@expo/ui' ? 'expo' : null;
-    const author = typeof j.author === 'string' ? j.author.replace(/\s*<[^>]*>/, '') : j.author?.name ?? '';
-    const siblingLic = sibling ? readdirSync(join(root, 'node_modules', sibling)).find((f) => /^licen[sc]e/i.test(f)) : null;
-    if (siblingLic) {
-      text = `${read(join(root, 'node_modules', sibling, siblingLic))}\n\n(This package ships no license file; the license above is that of the ${sibling} project it is published from, as declared: ${declared}.)`;
-    } else if (declared === 'MIT' && author) {
-      text = `MIT License\n\nCopyright (c) ${author}\n\n${MIT_BODY}\n\n(This package ships no license file; this is the standard MIT text with the author named in its package.json.)`;
-    } else if (declared === 'Apache-2.0') {
-      const donor = entries.find((e) => e.license === 'Apache-2.0' && e.text.includes('Apache License'));
-      if (!donor) fail(`${name}: no Apache-2.0 text available`);
-      text = `${donor.text.replace(/\n\n\(This package.*$/s, '')}\n\n(This package ships no license file; the standard Apache License 2.0 above applies, as declared in its package.json. Copyright holders: the authors of ${url || name}.)`;
-    } else {
-      fail(`${name}: no license file and no safe fallback (declared ${declared})`);
-    }
-    problems.push(`${name}: no license file in the package; used the fallback`);
+    // The package ships no license file: use the text vendored verbatim from the project's own repository
+    // (scripts/licenses/upstream/SOURCES.json). Never infer a copyright holder or a license text.
+    const hit = Object.entries(upstream.files).find(([, f]) => f.packages.includes(name));
+    if (!hit) fail(`${name} ships no license file and has no vendored upstream text; add one to scripts/licenses/upstream/`);
+    text = `${read(join(root, 'scripts/licenses/upstream', hit[0]))}\n\n(The npm package ships no license file. This is the license text of its upstream project: ${hit[1].url})`;
+    problems.push(`${name}: license text from upstream ${hit[1].url}`);
   }
   entries.push({ name, version: j.version, license: declared, url: /^https:\/\//.test(url) ? url : '', text });
 }
@@ -115,7 +100,7 @@ for (const name of [...names].sort()) {
 // the same text as React Native's own license.
 const rn = entries.find((e) => e.name === 'react-native');
 if (!rn) fail('react-native is missing');
-entries.push({ name: 'Hermes JavaScript engine (bundled with React Native)', version: rn.version, license: 'MIT', url: 'https://github.com/facebook/hermes', text: rn.text });
+entries.push({ name: 'Hermes JavaScript engine (bundled with React Native)', version: rn.version, license: 'MIT', url: 'https://github.com/facebook/hermes', text: read(join(root, 'scripts/licenses/upstream/hermes.txt')) });
 // The NSFW model (not an npm package).
 entries.push({
   name: 'nsfw_model (nsfw-screen.tflite)', version: '1.2.0', license: 'MIT', url: 'https://github.com/GantMan/nsfw_model',

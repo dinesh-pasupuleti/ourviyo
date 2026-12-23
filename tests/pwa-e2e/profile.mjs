@@ -146,6 +146,12 @@ await H.section('Settings → About → Open source licenses', async () => {
   H.check(await a.page.getByRole('button', { name: /^react-native, MIT license/ }).count() === 1, 'React Native is listed with its license');
   await a.page.getByRole('button', { name: /^react-native, MIT license/ }).click();
   await sees(a, /Copyright \(c\) Meta Platforms/);
+  H.check(await a.page.evaluate(() => /Permission is hereby granted/.test(document.body.innerText) && !document.body.innerText.includes('a copy\nof this software')), 'license paragraphs are reflowed for the phone');
+  await a.page.getByPlaceholder(/Name or license/).fill('nsfw');
+  await sees(a, /1 of \d+ components/);
+  H.check(await a.page.getByRole('button', { name: /^react-native, MIT license/ }).count() === 0, 'search narrows the list');
+  await a.page.getByPlaceholder(/Name or license/).fill('');
+  await sees(a, /\d+ components/);
   H.check(await a.page.getByRole('button', { name: /^nsfw_model/ }).count() === 1, 'the content-screening model is listed');
   await a.page.getByRole('button', { name: 'Back' }).first().click();
   await sees(a, /Edit profile picture/);

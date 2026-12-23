@@ -1,0 +1,79 @@
+// Writes assets/ourviyo/native-licenses.txt (packaged into the APK) for every external Maven library in the release runtime classpath.
+// Applied to app/build.gradle by plugins/android-licenses/index.js. Libraries that come from node_modules (project modules and the
+// local React Native maven repo's own projects) are covered by the npm notices and skipped here only when they are project components.
+import groovy.json.JsonSlurper
+import groovy.xml.XmlSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+import java.util.zip.ZipFile
+
+def licensesOut = layout.buildDirectory.dir('generated/ourviyo-licenses/assets')
+android.sourceSets.main.assets.srcDir(licensesOut.get().asFile)   // a File, not a Provider; the merge*Assets dependency is wired below
+
+tasks.register('ourviyoNativeLicenses') {
+  outputs.dir(licensesOut)
+  notCompatibleWithConfigurationCache('resolves the dependency graph at execution time')
+  doLast {
+    def rules = new JsonSlurper().parse(file('ourviyo-licenses-rules.json')).rules
+    def apacheText = file('ourviyo-licenses-apache-2.0.txt').text.trim()
+    def result = configurations.getByName('releaseRuntimeClasspath').incoming.artifactView { lenient = true }.artifacts.artifacts
+    def files = [:]   // "group:name:version" -> jar/aar file
+    result.each { a ->
+      def id = a.id.componentIdentifier
+      if (id instanceof ModuleComponentIdentifier) files["${id.group}:${id.module}:${id.version}".toString()] = a.file
+    }
+    def components = dependencies.createArtifactResolutionQuery()
+        .forComponents(configurations.getByName('releaseRuntimeClasspath').incoming.resolutionResult.allComponents.collect { it.id }.findAll { it instanceof ModuleComponentIdentifier })
+        .withArtifacts(MavenModule, MavenPomArtifact).execute()
+    def poms = [:]
+    components.resolvedComponents.each { c ->
+      def id = c.id
+      def pom = c.getArtifacts(MavenPomArtifact).find { it instanceof org.gradle.api.artifacts.result.ResolvedArtifactResult }
+      if (pom) poms["${id.group}:${id.module}:${id.version}".toString()] = pom.file
+    }
+    def out = new StringBuilder()
+    def missing = []
+    out << "Ourviyo: native library notices (Android)\n\nThe Android app includes the libraries below. Each is used under its own license.\n\n"
+    def usedApache = false
+    files.keySet().sort().each { key ->
+      def lic = []
+      def holder = ''
+      def pomFile = poms[key]
+      if (pomFile) {
+        def pom = new XmlSlurper(false, false).parse(pomFile)
+        pom.licenses.license.each { lic << "${it.name.text().trim()} ${it.url.text().trim()}".trim() }
+        holder = [pom.organization.name.text(), pom.developers.developer.collect { it.name.text() }.join(', ')].find { it?.trim() } ?: ''
+      }
+      def bundled = []
+      def f = files[key]
+      if (f.name.endsWith('.jar') || f.name.endsWith('.aar')) {
+        new ZipFile(f).withCloseable { z ->
+          z.entries().each { e ->
+            def n = e.name.toLowerCase()
+            if (!e.directory && n ==~ /(meta-inf\/)?(licen[sc]e|notice|copying)([-._a-z0-9]*)?(\.txt|\.md)?/) bundled << z.getInputStream(e).getText('UTF-8').trim()
+          }
+        }
+      }
+      def rule = bundled ? null : rules.find { key ==~ "(?s)${it.match}.*" }
+      def text = bundled ? bundled.join('\n\n') : null
+      if (rule?.text) text = file("ourviyo-licenses-texts/${rule.text}").text.trim() + "\n\n(License text of the upstream project: ${rule.source})"
+      else if (rule?.note) text = rule.note
+      def ruleApache = rule?.apache == true
+      def apache = ruleApache || lic.any { it.toLowerCase().contains('apache') }
+      if (!text && !apache) missing << "${key} (POM license: ${lic ?: 'none'})"
+      if (!text && apache) usedApache = true
+      out << "${key}\n  License: ${lic ? lic.join('; ') : (ruleApache ? 'Apache-2.0' : 'see below')}\n${holder ? "  Copyright holder per POM: ${holder}\n" : ''}"
+      if (text) out << "\n${text}\n"
+      else out << "  Apache License 2.0 (full text at the end of this file).\n"
+      out << "\n" + ('-' * 100) + "\n\n"
+    }
+    if (missing) throw new GradleException("Native licenses: no license text for:\n  ${missing.join('\n  ')}\nAdd a rule with the upstream license text to plugins/android-licenses/rules.json (and the text to plugins/android-licenses/texts/).")
+    if (usedApache) out << "Apache License 2.0\n\n${apacheText}\n"
+    def dest = new File(licensesOut.get().asFile, 'ourviyo')
+    dest.mkdirs()
+    new File(dest, 'native-licenses.txt').text = out.toString()
+    logger.lifecycle("ourviyo licenses: ${files.size()} native libraries")
+  }
+}
+tasks.matching { it.name ==~ /merge.*Assets/ || it.name ==~ /generate.*LintVitalReportModel/ || it.name ==~ /lintVitalAnalyze.*/ }.configureEach { dependsOn 'ourviyoNativeLicenses' }

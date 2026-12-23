@@ -177,3 +177,24 @@ JavaScript-only changes ship through EAS Update (`eas update --channel productio
 - Third-party notices are generated from the packages actually built into the Android and web bundles (read from the source maps of a real export), the native libraries the app links, the web runtimes and the NSFW model: `node scripts/licenses/generate.mjs` (`--check` verifies the committed output). Re-run it whenever dependencies change; a unit test and the PWA build fail if the notices do not match `package-lock.json`. Output: the in-app page (Settings, About, Open source licenses) and `docs/THIRD_PARTY_NOTICES.txt`, which the web build serves as `/THIRD_PARTY_NOTICES.txt`.
 - The installed Android APK (build 9) predates this and carries no notices file inside the binary itself; the in-app page arrives by OTA. Native Maven libraries that React Native pulls in during the Gradle build (not npm packages) are not enumerated; a licenses report for them belongs in the next APK build.
 
+## License compliance checklist
+
+Run through this for every release. Nothing here is legal advice; it records what the licenses of the components we ship require.
+
+**Every release (JS, web and OTA)**
+1. Dependencies changed? Run `node scripts/licenses/generate.mjs` and commit `src/features/legal/licenses.generated.json` and `docs/THIRD_PARTY_NOTICES.txt`. `npm run test:unit` and the PWA build fail while they are stale.
+2. A package that ships no license file makes the generator stop. Fetch the text verbatim from the project's own repository into `scripts/licenses/upstream/` and register it in `SOURCES.json` (never write one by hand or take the holder from `package.json`).
+3. A new license type (anything other than MIT, ISC, BSD, Apache-2.0, 0BSD, BlueOak, Unlicense, CC0, Python-2.0, CC-BY-4.0): read it before shipping. Copyleft (GPL, LGPL, AGPL, MPL on shipped code) needs a decision from the owner. MPL-2.0 build tools (lightningcss) and GPL-or-BSD choices (node-forge, used under BSD) are not shipped as such today.
+4. Check the live web build serves `/THIRD_PARTY_NOTICES.txt` and that Settings, About, Open source licenses lists the new component.
+5. New model, font, icon, sound or image: add its license file next to it (as `assets/models/LICENSE.txt` does) and list it in the generator. Never ship a file whose license is unknown.
+
+**Every APK build (native)**
+1. The config plugin `plugins/android-licenses` runs on `expo prebuild` (EAS Build does this). It adds the Gradle task `ourviyoNativeLicenses`, which writes `assets/ourviyo/native-licenses.txt` into the APK for every Maven library in the release classpath (POM license, copyright holder and any LICENSE or NOTICE file bundled in the artifact).
+2. The task fails the build if a library has no license text it can verify (not Apache-2.0 per its POM and no bundled license file). Add a rule to `plugins/android-licenses/rules.json` and the library's upstream text (verbatim from its own repository) to `plugins/android-licenses/texts/`, then rebuild.
+3. After the build, check the APK contains the file: `unzip -l app.apk | grep native-licenses.txt`, and open it once to check it lists React Native's libraries (OkHttp, Fresco, and so on).
+4. Keep the APK release notes in step: the GitHub release should link `docs/THIRD_PARTY_NOTICES.txt`.
+5. Builds before this plugin (up to 1.2.0 build 9) carry no notices file inside the APK; the in-app page covers the JavaScript and native npm components after the OTA update.
+
+**Project license**
+- The root `LICENSE` is the Expo starter's MIT text (copyright 650 Industries). It has not been changed and must not be until the owner decides. When decided: replace the file, set `license` in `package.json`, and update the README.
+

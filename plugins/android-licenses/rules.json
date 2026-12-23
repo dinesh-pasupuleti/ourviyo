@@ -1,0 +1,23 @@
+{
+  "note": "Authoritative license texts for Maven libraries whose artifacts bundle none. Each text is the file from the library's own repository (source), fetched verbatim on 2026-12-23. Rules are tried in order against group:name:version. A rule with `note` instead of `text` is for the proprietary Google SDK terms, which are referenced rather than reproduced.",
+  "rules": [
+    { "match": "^com\\.facebook\\.fresco:", "text": "fresco.txt", "source": "https://github.com/facebook/fresco/blob/main/LICENSE" },
+    { "match": "^com\\.facebook\\.hermes:", "text": "hermes.txt", "source": "https://github.com/facebook/hermes/blob/main/LICENSE" },
+    { "match": "^com\\.facebook\\.react:", "text": "react-native.txt", "source": "https://github.com/facebook/react-native/blob/main/LICENSE" },
+    { "match": "^com\\.facebook\\.infer\\.annotation:", "text": "infer.txt", "source": "https://github.com/facebook/infer/blob/main/LICENSE" },
+    { "match": "^com\\.facebook\\.yoga:", "text": "yoga.txt", "source": "https://github.com/facebook/yoga/blob/main/LICENSE" },
+    { "match": "^com\\.facebook\\.device\\.yearclass:", "text": "yearclass.txt", "source": "https://github.com/facebook/device-year-class/blob/master/LICENSE" },
+    { "match": "^com\\.parse\\.bolts:", "text": "bolts.txt", "source": "https://github.com/BoltsFramework/Bolts-Android/blob/master/LICENSE" },
+    { "match": "^io\\.github\\.expo\\.kolibri:", "text": "kolibri.txt", "source": "https://github.com/expo/kolibri/blob/main/LICENSE.txt" },
+    { "match": "^io\\.github\\.expo\\.pika:", "text": "pika.txt", "source": "https://github.com/expo/pika/blob/main/LICENSE.txt" },
+    { "match": "^io\\.github\\.expo:expo-modules-v2-react:", "text": "v2.txt", "source": "https://github.com/expo/expo-modules-v2-android/blob/main/LICENSE" },
+    { "match": "^(expo\\.modules\\.|host\\.exp\\.exponent:)", "text": "expo.txt", "source": "https://github.com/expo/expo/blob/main/LICENSE" },
+    { "match": "^org\\.aomedia\\.avif\\.android:", "text": "libavif.txt", "source": "https://github.com/AOMediaCodec/libavif/blob/main/LICENSE" },
+    { "match": "^org\\.brotli:", "text": "brotli.txt", "source": "https://github.com/google/brotli/blob/master/LICENSE" },
+    { "match": "^androidx\\.datastore:datastore-preferences-external-protobuf:", "text": "protobuf.txt", "source": "https://github.com/protocolbuffers/protobuf/blob/main/LICENSE" },
+    { "match": "^org\\.codehaus\\.mojo:animal-sniffer-annotations:", "text": "animal-sniffer.txt", "source": "https://github.com/mojohaus/animal-sniffer/blob/master/LICENSE" },
+    { "match": "^org\\.checkerframework:", "text": "checker.txt", "source": "https://github.com/typetools/checker-framework/blob/master/LICENSE.txt" },
+    { "match": "^(com\\.google\\.guava:|com\\.google\\.code\\.gson:)", "apache": true, "source": "Apache License 2.0 (https://github.com/google/guava, https://github.com/google/gson)" },
+    { "match": "^(com\\.google\\.android\\.gms:|com\\.google\\.firebase:|com\\.android\\.installreferrer:)", "note": "Licensed under the Android Software Development Kit License, https://developer.android.com/studio/terms.html (Google Play services, Firebase and Play Install Referrer client libraries, redistributed with the app as that license permits)." }
+  ]
+}

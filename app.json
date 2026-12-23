@@ -96,6 +96,7 @@
           "microphonePermission": false
         }
       ],
+      "./plugins/android-licenses",
       [
         "expo-notifications",
         {

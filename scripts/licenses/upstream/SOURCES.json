@@ -1,0 +1,42 @@
+{
+  "note": "Upstream license texts for packages whose npm tarball ships no license file. Fetched verbatim from the project's own repository on 2026-12-23; the generator uses these and refuses to guess. Re-fetch and review when updating the matching packages.",
+  "files": {
+    "expo.txt": {
+      "url": "https://github.com/expo/expo/blob/main/LICENSE",
+      "packages": [
+        "@expo/ui",
+        "expo-router",
+        "expo-structured-headers",
+        "expo-updates"
+      ]
+    },
+    "react-native.txt": {
+      "url": "https://github.com/facebook/react-native/blob/main/LICENSE",
+      "packages": [
+        "@react-native/asset-utils",
+        "@react-native/js-polyfills",
+        "@react-native/normalize-colors",
+        "@react-native/virtualized-lists"
+      ]
+    },
+    "standard-navigation.txt": {
+      "url": "https://github.com/react-navigation/standard-navigation/blob/main/LICENSE",
+      "packages": [
+        "standard-navigation"
+      ]
+    },
+    "litert.txt": {
+      "url": "https://github.com/google-ai-edge/LiteRT/blob/main/LICENSE",
+      "packages": [
+        "@litertjs/core",
+        "@litertjs/wasm-utils"
+      ]
+    },
+    "hermes.txt": {
+      "url": "https://github.com/facebook/hermes/blob/main/LICENSE",
+      "packages": [
+        "Hermes JavaScript engine (bundled with React Native)"
+      ]
+    }
+  }
+}

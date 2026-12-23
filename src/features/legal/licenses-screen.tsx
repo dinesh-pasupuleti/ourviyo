@@ -5,11 +5,12 @@ import { ThemedText } from '@/components/themed-text';
 import { BackButton } from '@/components/ui/back-button';
 import { PressableScale } from '@/components/ui/pressable-scale';
 import { Screen } from '@/components/ui/screen';
+import { TextField } from '@/components/ui/text-field';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import data from './licenses.generated.json';
-import { parseLicenses } from './licenses.ts';
+import { filterLicenses, parseLicenses, reflow } from './licenses.ts';
 
 const ENTRIES = parseLicenses(data);
 
@@ -17,6 +18,8 @@ const ENTRIES = parseLicenses(data);
 export function LicensesScreen({ onBack }: { onBack: () => void }) {
   const theme = useTheme();
   const [open, setOpen] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const shown = filterLicenses(ENTRIES, query);
   return (
     <Screen>
       <BackButton onPress={onBack} />
@@ -24,8 +27,12 @@ export function LicensesScreen({ onBack }: { onBack: () => void }) {
       <ThemedText themeColor="textSecondary">
         Ourviyo is built with the open source software below, including the on-device content-screening model. Each is used under its own license. Tap a name to read it.
       </ThemedText>
-      <ThemedText type="caption" themeColor="textSecondary">{`${ENTRIES.length} components`}</ThemedText>
-      {ENTRIES.map((e) => {
+      <TextField label="Search" value={query} onChangeText={setQuery} placeholder="Name or license, for example MIT" autoCapitalize="none" autoCorrect={false} returnKeyType="search" />
+      <ThemedText type="caption" themeColor="textSecondary" accessibilityLiveRegion="polite">
+        {query.trim() === '' ? `${ENTRIES.length} components` : `${shown.length} of ${ENTRIES.length} components`}
+      </ThemedText>
+      {shown.length === 0 ? <ThemedText themeColor="textSecondary">Nothing matches that search.</ThemedText> : null}
+      {shown.map((e) => {
         const key = `${e.name}@${e.version}`;
         const expanded = open === key;
         return (
@@ -42,7 +49,7 @@ export function LicensesScreen({ onBack }: { onBack: () => void }) {
             {expanded ? (
               <View style={styles.body}>
                 {e.url ? <ThemedText type="caption" themeColor="textSecondary" selectable>{e.url}</ThemedText> : null}
-                <ThemedText type="caption" selectable>{e.text}</ThemedText>
+                <ThemedText type="caption" selectable>{reflow(e.text)}</ThemedText>
               </View>
             ) : null}
           </View>
@@ -54,6 +61,6 @@ export function LicensesScreen({ onBack }: { onBack: () => void }) {
 
 const styles = StyleSheet.create({
   card: { borderRadius: Radius.md, borderWidth: 1 },
-  head: { padding: Spacing.three, gap: 2, minHeight: 48 },
+  head: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, gap: 0, minHeight: 48, justifyContent: 'center' },
   body: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.three, gap: Spacing.two },
 });
