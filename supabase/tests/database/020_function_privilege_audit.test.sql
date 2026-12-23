@@ -91,6 +91,17 @@ insert into zz_allowed_execute values ('public.delete_photo_comment(uuid)'::regp
 insert into zz_allowed_execute values ('private.api_delete_photo_comment(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.report_comment(uuid,text,text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_report_comment(uuid,text,text)'::regprocedure, 'authenticated');
+-- migration 20261226090000: comment replies and social notification preferences
+insert into zz_allowed_execute values ('public.add_photo_reply(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_add_photo_reply(uuid,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_photo_threads(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_photo_threads(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.list_comment_replies(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_list_comment_replies(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.social_notifications_available()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_social_notifications_available()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.set_social_notification_prefs(boolean,boolean)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_social_notification_prefs(boolean,boolean)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_circle_streak(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_circle_streak(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_week_rewinds(uuid,integer)'::regprocedure, 'authenticated');
@@ -249,6 +260,8 @@ insert into zz_allowed_execute values ('public.notify_claim_transports(text,text
 insert into zz_allowed_execute values ('private.api_notify_claim_transports(text,text[])'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('public.notify_recheck_targets(uuid[],text[])'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('private.api_notify_recheck_targets(uuid[],text[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('public.notify_claim_targets(uuid[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_claim_targets(uuid[])'::regprocedure, 'service_role');
 
 select plan(4);
 

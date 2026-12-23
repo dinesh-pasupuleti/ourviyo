@@ -69,6 +69,12 @@ export function NotificationSettingsSection() {
             <>
           <Row label="Photo reminders" hint="A nudge shortly before a section closes." value={body.prefs.captureReminders} onValueChange={(v) => s.toggle('captureReminders', v)} disabled={s.busy} />
           <Row label="Highlights ready" hint="When a circle's highlights open for you." value={body.prefs.highlightReady} onValueChange={(v) => s.toggle('highlightReady', v)} disabled={s.busy} />
+          {body.socialAvailable ? (
+            <>
+              <Row label="Comments on my photos" hint="When someone comments on one of your photos." value={body.prefs.comments} onValueChange={(v) => s.toggleSocial('comments', v)} disabled={s.busy} />
+              <Row label="Replies to my comments" hint="When someone replies to something you wrote." value={body.prefs.replies} onValueChange={(v) => s.toggleSocial('replies', v)} disabled={s.busy} />
+            </>
+          ) : null}
           <Row
             label="Quiet hours"
             hint="No photo reminders in this window. Highlights wait until it ends."

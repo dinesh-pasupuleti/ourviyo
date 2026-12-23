@@ -28,6 +28,10 @@ Nothing else is started, and **no new feature, deployment, APK build, infrastruc
 
 - **Comment rate limits (beta usability fix, owner-approved):** migration `20261225180000_comment_rate_limits.sql` raised the limits from 6 to 60 per 10 minutes and from 60 to 300 per day; the 20 comments per photo cap, the 200 character limit and all moderation, access, block and report checks are unchanged. pgTAP `470_reactions_and_comments` passed on development (63 of 63), then the migration was applied to production and checked with read-only queries: the function holds the new limits and caps, is owned by `postgres` as a `security definer` function with an empty `search_path`, only `postgres` can execute the core function, and only `authenticated` (and `postgres`) can execute the public wrapper. Server-only; no app release. Rollback: `supabase/rollback/20261225180000_comment_rate_limits.sql`.
 
+### Approved exception: comment replies and comment notifications (development only)
+
+Owner-approved on 2026-12-23 as a single exception to the freeze, to be implemented on the **development** project only. Migrations `20261226090000` and `20261226100000`, the `send-notifications` change and the app changes are on `main` and applied/deployed to development only. **Nothing is deployed to production, and the production notification switch stays off, until the owner approves each step** (migrations, Edge Function, OTA and web deployment, then enabling). Design: `docs/ARCHITECTURE.md` ("Comment replies and notifications") and `docs/PRD.md`. Before enabling in production: review the privacy policy wording for the new notification categories, and run the pgTAP files `550`, `400`, `410`, `470` on development again.
+
 ### Undeployed maintenance changes (on `main`, not live)
 
 Commit `c5dc348` is pushed but **not deployed** to Android OTA or the web app:

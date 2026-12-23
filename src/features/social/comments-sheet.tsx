@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,8 +13,8 @@ import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { useTheme } from '@/hooks/use-theme';
 
 import { REPORT_REASONS, type ReportReason } from '../safety/reasons.ts';
-import { COMMENT_PAGE, fetchComments, fetchReactors, postComment, removeComment, reportComment } from './api.ts';
-import { COMMENT_MAX, emojiFor, relativeTime, type Comment, type Reactor } from './model.ts';
+import { COMMENT_PAGE, fetchReactors, fetchReplies, fetchThreads, postComment, postReply, removeComment, REPLY_PAGE, reportComment } from './api.ts';
+import { COMMENT_MAX, emojiFor, relativeTime, viewRepliesLabel, type Reactor, type Reply, type Thread } from './model.ts';
 import { useKeyboardInset } from './use-keyboard-inset.ts';
 
 type Props = {
@@ -22,39 +22,93 @@ type Props = {
   authorName: string;
   visible: boolean;
   onClose: () => void;
-  /** +1 / -1 on the comment count shown behind the sheet. */
+  /** +1 / -1 on the comment count shown behind the sheet (replies count too). */
   onCountChange: (delta: number) => void;
+  /** Opened from a notification: the top-level comment whose thread to open. If it is gone, a friendly note says so. */
+  focusThread?: string;
 };
 
-/** The bottom sheet of one photo: who reacted, then the comments (newest first), and a box to add one. */
-export function CommentsSheet({ postId, authorName, visible, onClose, onCountChange }: Props) {
+type Replies = { items: Reply[]; open: boolean; more: boolean; loading: boolean };
+type ReplyTarget = { rootId: string; targetId: string; name: string };
+const NO_REPLIES: Replies = { items: [], open: false, more: false, loading: false };
+
+/** One comment or reply: avatar, name, time, text and its actions. Replies are indented; a reply to a reply says who it answers. */
+function Entry({ avatarSeed, name, at, now, body, answered, highlighted, indent, actions }: {
+  avatarSeed: string; name: string; at: number; now: number; body: string; answered?: string | null; highlighted?: boolean; indent?: boolean; actions: React.ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.item, indent ? styles.indent : null, highlighted ? { backgroundColor: theme.backgroundElement, borderRadius: Radius.md } : null]} testID={indent ? 'reply-item' : 'comment-item'}>
+      <Avatar name={name} seed={avatarSeed} size={indent ? 26 : 32} />
+      <View style={styles.flex}>
+        <View style={styles.meta}>
+          <ThemedText type="bodyStrong">{name}</ThemedText>
+          <ThemedText type="caption" themeColor="textSecondary">{relativeTime(at, now)}</ThemedText>
+        </View>
+        {answered ? <ThemedText type="caption" themeColor="textSecondary">Replying to {answered}</ThemedText> : null}
+        <ThemedText type="body">{body}</ThemedText>
+        {actions}
+      </View>
+    </View>
+  );
+}
+
+/** The bottom sheet of one photo: who reacted, then the comments (newest first) with their replies, and a box to add one. */
+export function CommentsSheet({ postId, authorName, visible, onClose, onCountChange, focusThread }: Props) {
   const theme = useTheme();
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { height: winH } = useWindowDimensions();
   const keyboard = useKeyboardInset();
-  const [comments, setComments] = useState<Comment[]>([]);
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [replies, setReplies] = useState<Record<string, Replies>>({});
   const [reactors, setReactors] = useState<Reactor[]>([]);
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const list = useRef<FlatList<Thread>>(null);
   const progress = useSharedValue(0);
+
+  const patchReplies = (rootId: string, change: (cur: Replies) => Replies) => setReplies((all) => ({ ...all, [rootId]: change(all[rootId] ?? NO_REPLIES) }));
+
+  async function openReplies(rootId: string, after: string | null) {
+    patchReplies(rootId, (cur) => ({ ...cur, open: true, loading: true }));
+    const r = await fetchReplies(rootId, after);
+    if (!r.ok) {
+      patchReplies(rootId, (cur) => ({ ...cur, loading: false }));
+      return setError(r.failure.message);
+    }
+    patchReplies(rootId, (cur) => {
+      const seen = new Set(cur.items.map((x) => x.id));
+      return { items: [...cur.items, ...r.value.filter((x) => !seen.has(x.id))], open: true, more: r.value.length >= REPLY_PAGE, loading: false };
+    });
+  }
 
   useEffect(() => {
     if (!visible) return;
     let live = true;
-    void Promise.all([fetchComments(postId, null), fetchReactors(postId)]).then(([c, r]) => {
+    void Promise.all([fetchThreads(postId, null), fetchReactors(postId)]).then(([c, r]) => {
       if (!live) return;
       setLoading(false);
       setNow(Date.now());
       if (c.ok) {
-        setComments(c.value);
+        setThreads(c.value);
         setMore(c.value.length >= COMMENT_PAGE);
         setError(null);
+        if (focusThread) {
+          const at = c.value.findIndex((t) => t.id === focusThread);
+          if (at < 0) setGone(true);                                   // deleted, hidden or older than the first page: say so, never guess
+          else {
+            if (c.value[at].replyCount > 0) void openReplies(focusThread, null);
+            setTimeout(() => { try { list.current?.scrollToIndex({ index: at, animated: false }); } catch { /* the list is not laid out yet */ } }, 50);
+          }
+        }
       } else setError(c.failure.message);
       if (r.ok) setReactors(r.value);
     });
@@ -63,17 +117,18 @@ export function CommentsSheet({ postId, authorName, visible, onClose, onCountCha
       live = false;
       progress.value = 0;
     };
-  }, [visible, postId, progress, reduced]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- opened once per photo; openReplies only uses stable setters
+  }, [visible, postId, focusThread, progress, reduced]);
 
   const sheetStyle = useAnimatedStyle(() => ({ opacity: progress.value, transform: [{ translateY: reduced ? 0 : (1 - progress.value) * 40 }] }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
 
   async function loadMore() {
-    const last = comments[comments.length - 1];
+    const last = threads[threads.length - 1];
     if (!last || !more) return;
-    const r = await fetchComments(postId, new Date(last.createdAtMs).toISOString());
+    const r = await fetchThreads(postId, new Date(last.createdAtMs).toISOString());
     if (!r.ok) return setError(r.failure.message);
-    setComments((cur) => {
+    setThreads((cur) => {
       const seen = new Set(cur.map((c) => c.id));
       return [...cur, ...r.value.filter((c) => !seen.has(c.id))];
     });
@@ -85,33 +140,75 @@ export function CommentsSheet({ postId, authorName, visible, onClose, onCountCha
     if (!body || busy) return;
     setBusy(true);
     setError(null);
+    if (replyTo) {
+      const target = replyTo;
+      const r = await postReply(target.targetId, body);
+      setBusy(false);
+      if (!r.ok) return setError(r.failure.message);
+      setText('');
+      setReplyTo(null);
+      setNow(Date.now());
+      patchReplies(target.rootId, (cur) => ({ ...cur, open: true, items: [...cur.items.filter((x) => x.id !== r.value.id), r.value] }));
+      setThreads((cur) => cur.map((t) => (t.id === target.rootId ? { ...t, replyCount: t.replyCount + 1 } : t)));
+      onCountChange(1);
+      return;
+    }
     const r = await postComment(postId, body);
     setBusy(false);
     if (!r.ok) return setError(r.failure.message);
     setText('');
     setNow(Date.now());
-    setComments((cur) => [r.value, ...cur.filter((c) => c.id !== r.value.id)]);
+    const mine: Thread = { id: r.value.id, userId: r.value.userId, displayName: r.value.displayName, body: r.value.body, createdAtMs: r.value.createdAtMs, mine: true, replyCount: 0, unavailable: false };
+    setThreads((cur) => [mine, ...cur.filter((c) => c.id !== mine.id)]);
     onCountChange(1);
   }
 
-  async function remove(c: Comment) {
-    const before = comments;
-    setComments((cur) => cur.filter((x) => x.id !== c.id));
-    const r = await removeComment(c.id);
+  /** A comment that has replies stays as a neutral placeholder so the replies keep their place; anything else disappears. */
+  function dropThread(t: Thread) {
+    setThreads((cur) => (t.replyCount > 0 ? cur.map((x) => (x.id === t.id ? { ...x, userId: null, displayName: null, body: '', mine: false, unavailable: true } : x)) : cur.filter((x) => x.id !== t.id)));
+  }
+  function dropReply(rootId: string, replyId: string) {
+    patchReplies(rootId, (cur) => ({ ...cur, items: cur.items.filter((x) => x.id !== replyId) }));
+    setThreads((cur) => cur.map((t) => (t.id === rootId ? { ...t, replyCount: Math.max(0, t.replyCount - 1) } : t)));
+  }
+
+  async function removeThread(t: Thread) {
+    const before = threads;
+    dropThread(t);
+    const r = await removeComment(t.id);
     if (r.ok) onCountChange(-1);
     else {
-      setComments(before);
+      setThreads(before);
       setError(r.failure.message);
     }
   }
-
-  async function report(c: Comment, reason: ReportReason) {
+  async function removeReply(rootId: string, x: Reply) {
+    const before = replies[rootId] ?? NO_REPLIES;
+    const beforeThreads = threads;
+    dropReply(rootId, x.id);
+    const r = await removeComment(x.id);
+    if (r.ok) onCountChange(-1);
+    else {
+      patchReplies(rootId, () => before);
+      setThreads(beforeThreads);
+      setError(r.failure.message);
+    }
+  }
+  async function report(id: string, reason: ReportReason, then: () => void) {
     setReporting(null);
-    const r = await reportComment(c.id, reason);
+    const r = await reportComment(id, reason);
     if (!r.ok) return setError(r.failure.message);
-    setComments((cur) => cur.filter((x) => x.id !== c.id));
+    then();
     onCountChange(-1);
   }
+
+  const reportBox = (id: string, then: () => void) => (
+    <View style={styles.reasons}>
+      <ThemedText type="caption" themeColor="textSecondary">Why are you reporting this? It will be hidden from you.</ThemedText>
+      {REPORT_REASONS.map((r) => <Button key={r.value} label={r.label} size="sm" variant="secondary" onPress={() => void report(id, r.value, then)} />)}
+      <Button label="Cancel" size="sm" variant="ghost" onPress={() => setReporting(null)} />
+    </View>
+  );
 
   const maxHeight = Math.max(260, winH - keyboard - insets.top - Spacing.four);
   const bottomPad = keyboard > 0 ? Spacing.two : Math.max(insets.bottom, Spacing.three);
@@ -139,41 +236,92 @@ export function CommentsSheet({ postId, authorName, visible, onClose, onCountCha
             </View>
           ) : null}
           {error ? <Banner kind="error" message={error} /> : null}
+          {gone ? <Banner kind="info" message="That comment isn't available any more." /> : null}
           <FlatList
-            data={comments}
+            ref={list}
+            data={threads}
             keyExtractor={(c) => c.id}
             style={styles.list}
             keyboardShouldPersistTaps="handled"
             onEndReached={() => void loadMore()}
             onEndReachedThreshold={0.4}
-            ListEmptyComponent={loading ? <ThemedText type="caption" themeColor="textSecondary" style={styles.empty}>Loading…</ThemedText> : <ThemedText type="body" themeColor="textSecondary" style={styles.empty}>No comments yet. Say something kind about {authorName === 'you' ? 'your photo' : `${authorName}'s photo`}.</ThemedText>}
-            renderItem={({ item }) => (
-              <View style={styles.item} testID="comment-item">
-                <Avatar name={item.displayName} seed={item.userId} size={32} />
-                <View style={styles.flex}>
-                  <View style={styles.meta}>
-                    <ThemedText type="bodyStrong">{item.displayName}</ThemedText>
-                    <ThemedText type="caption" themeColor="textSecondary">{relativeTime(item.createdAtMs, now)}</ThemedText>
-                  </View>
-                  <ThemedText type="body">{item.body}</ThemedText>
-                  {item.mine ? (
-                    <Button label="Delete" size="sm" variant="ghost" onPress={() => void remove(item)} />
-                  ) : reporting === item.id ? (
-                    <View style={styles.reasons}>
-                      <ThemedText type="caption" themeColor="textSecondary">Why are you reporting this comment? It will be hidden from you.</ThemedText>
-                      {REPORT_REASONS.map((r) => <Button key={r.value} label={r.label} size="sm" variant="secondary" onPress={() => void report(item, r.value)} />)}
-                      <Button label="Cancel" size="sm" variant="ghost" onPress={() => setReporting(null)} />
+            onScrollToIndexFailed={() => undefined}
+            ListEmptyComponent={loading ? <ThemedText type="caption" themeColor="textSecondary" style={styles.empty}>Loading…</ThemedText> : <ThemedText type="body" themeColor="textSecondary" style={styles.empty}>{`No comments yet. Say something nice to ${authorName}.`}</ThemedText>}
+            renderItem={({ item }) => {
+              const rep = replies[item.id] ?? NO_REPLIES;
+              const last = rep.items[rep.items.length - 1];
+              return (
+                <View>
+                  {item.unavailable ? (
+                    <View style={styles.item} testID="comment-unavailable">
+                      <ThemedText type="caption" themeColor="textSecondary">This comment isn’t available.</ThemedText>
                     </View>
                   ) : (
-                    <Button label="Report" size="sm" variant="ghost" onPress={() => setReporting(item.id)} />
+                    <Entry
+                      avatarSeed={item.userId ?? item.id}
+                      name={item.displayName ?? 'Member'}
+                      at={item.createdAtMs}
+                      now={now}
+                      body={item.body}
+                      highlighted={item.id === focusThread}
+                      actions={
+                        reporting === item.id ? reportBox(item.id, () => dropThread(item)) : (
+                          <View style={styles.actions}>
+                            <Button label="Reply" size="sm" variant="ghost" onPress={() => setReplyTo({ rootId: item.id, targetId: item.id, name: item.displayName ?? 'Member' })} />
+                            {item.mine ? <Button label="Delete" size="sm" variant="ghost" onPress={() => void removeThread(item)} /> : <Button label="Report" size="sm" variant="ghost" onPress={() => setReporting(item.id)} />}
+                          </View>
+                        )
+                      }
+                    />
                   )}
+                  {item.replyCount > 0 && !rep.open ? (
+                    <View style={styles.indentBox}>
+                      <Button label={viewRepliesLabel(item.replyCount, 0)} size="sm" variant="ghost" loading={rep.loading} onPress={() => void openReplies(item.id, null)} />
+                    </View>
+                  ) : null}
+                  {rep.open ? rep.items.map((x) => (
+                    <Entry
+                      key={x.id}
+                      indent
+                      avatarSeed={x.userId}
+                      name={x.displayName}
+                      at={x.createdAtMs}
+                      now={now}
+                      body={x.body}
+                      answered={x.replyToName}
+                      actions={
+                        reporting === x.id ? reportBox(x.id, () => dropReply(item.id, x.id)) : (
+                          <View style={styles.actions}>
+                            <Button label="Reply" size="sm" variant="ghost" onPress={() => setReplyTo({ rootId: item.id, targetId: x.id, name: x.displayName })} />
+                            {x.mine ? <Button label="Delete" size="sm" variant="ghost" onPress={() => void removeReply(item.id, x)} /> : <Button label="Report" size="sm" variant="ghost" onPress={() => setReporting(x.id)} />}
+                          </View>
+                        )
+                      }
+                    />
+                  )) : null}
+                  {rep.open && rep.more && last ? (
+                    <View style={styles.indentBox}>
+                      <Button label={viewRepliesLabel(item.replyCount, rep.items.length)} size="sm" variant="ghost" loading={rep.loading} onPress={() => void openReplies(item.id, new Date(last.createdAtMs).toISOString())} />
+                    </View>
+                  ) : null}
+                  {rep.open && rep.items.length > 0 && !rep.more ? (
+                    <View style={styles.indentBox}>
+                      <Button label="Hide replies" size="sm" variant="ghost" onPress={() => patchReplies(item.id, (cur) => ({ ...cur, open: false }))} />
+                    </View>
+                  ) : null}
                 </View>
-              </View>
-            )}
+              );
+            }}
           />
           <View style={[styles.composer, { borderColor: theme.border }]}>
+            {replyTo ? (
+              <View style={styles.replying} testID="replying-to">
+                <ThemedText type="caption" themeColor="textSecondary" style={styles.flex}>Replying to {replyTo.name}</ThemedText>
+                <Button label="Cancel" size="sm" variant="ghost" onPress={() => setReplyTo(null)} />
+              </View>
+            ) : null}
             <TextField
-              label="Add a comment"
+              label={replyTo ? 'Add a reply' : 'Add a comment'}
               value={text}
               onChangeText={(t) => setText(t.slice(0, COMMENT_MAX))}
               multiline
@@ -182,7 +330,7 @@ export function CommentsSheet({ postId, authorName, visible, onClose, onCountCha
             />
             <View style={styles.send}>
               <ThemedText type="caption" themeColor={left <= 20 ? 'danger' : 'textSecondary'} accessibilityLabel={`${left} characters left`}>{left}</ThemedText>
-              <Button label="Post" size="sm" loading={busy} disabled={text.trim().length === 0} onPress={() => void send()} />
+              <Button label={replyTo ? 'Reply' : 'Post'} size="sm" loading={busy} disabled={text.trim().length === 0} onPress={() => void send()} />
             </View>
           </View>
         </Animated.View>
@@ -204,6 +352,10 @@ const styles = StyleSheet.create({
   list: { flexGrow: 0, minHeight: 80 },
   empty: { paddingVertical: Spacing.four, textAlign: 'center' },
   item: { flexDirection: 'row', gap: Spacing.two + 2, paddingVertical: Spacing.two },
+  indent: { marginLeft: Spacing.five },
+  indentBox: { marginLeft: Spacing.five, alignItems: 'flex-start' },
+  actions: { flexDirection: 'row', gap: Spacing.one, alignItems: 'center' },
+  replying: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   meta: { flexDirection: 'row', alignItems: 'baseline', gap: Spacing.two },
   reasons: { gap: Spacing.one + 2, alignItems: 'flex-start' },
   composer: { borderTopWidth: 1, paddingTop: Spacing.two, gap: Spacing.two },

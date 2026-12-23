@@ -3,7 +3,7 @@ import { getSupabase } from '@/lib/supabase';
 import type { Result } from '../auth/api';
 import { mapAuthError, type AuthFailure } from '../auth/errors.ts';
 import type { ReportReason } from '../safety/reasons.ts';
-import { parseComment, parseComments, parseReactors, parseRewindRows, parseSocialRows, parseStreak, type Comment, type PhotoSocial, type Reactor, type ReactionKey, type RewindRow, type Streak } from './model.ts';
+import { parseComment, parseComments, parseReactors, parseReplies, parseReply, parseThreads, parseRewindRows, parseSocialRows, parseStreak, type Comment, type PhotoSocial, type Reactor, type ReactionKey, type Reply, type RewindRow, type Streak, type Thread } from './model.ts';
 
 /**
  * Only this file talks to Supabase for reactions, comments, streaks and rewinds. The database derives the actor from the session and enforces
@@ -45,6 +45,22 @@ export const COMMENT_PAGE = 30;
 export async function fetchComments(postId: string, beforeIso: string | null): Promise<Result<Comment[]>> {
   const r = await call(getSupabase().rpc('list_photo_comments', { p_post: postId, p_before: beforeIso ?? undefined, p_limit: COMMENT_PAGE }));
   return r.ok ? { ok: true, value: parseComments(r.value) } : r;
+}
+export const REPLY_PAGE = 20;
+export async function fetchThreads(postId: string, beforeIso: string | null): Promise<Result<Thread[]>> {
+  const r = await call(getSupabase().rpc('list_photo_threads', { p_post: postId, p_before: beforeIso ?? undefined, p_limit: COMMENT_PAGE }));
+  return r.ok ? { ok: true, value: parseThreads(r.value) } : r;
+}
+export async function fetchReplies(rootId: string, afterIso: string | null): Promise<Result<Reply[]>> {
+  const r = await call(getSupabase().rpc('list_comment_replies', { p_root: rootId, p_after: afterIso ?? undefined, p_limit: REPLY_PAGE }));
+  return r.ok ? { ok: true, value: parseReplies(r.value) } : r;
+}
+/** `replyToId` is the comment or reply being answered; the server keeps the reply inside that comment's thread. */
+export async function postReply(replyToId: string, body: string): Promise<Result<Reply>> {
+  const r = await call(getSupabase().rpc('add_photo_reply', { p_reply_to: replyToId, p_body: body }));
+  if (!r.ok) return r;
+  const c = parseReply(r.value);
+  return c ? { ok: true, value: c } : { ok: false, failure: { kind: 'unknown', message: "We couldn't post that just now. Please try again." } };
 }
 export async function postComment(postId: string, body: string): Promise<Result<Comment>> {
   const r = await call(getSupabase().rpc('add_photo_comment', { p_post: postId, p_body: body }));

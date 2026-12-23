@@ -83,7 +83,7 @@ export function makeBackend() {
       case 'circles': { const eq = url.searchParams.get('id') ?? ''; if (eq.startsWith('eq.')) return json(state.circles.filter((c) => c.id === eq.slice(3)).map(circleRow)); return json(state.circles.map(circleRow)); }
       case 'circle_photo_limits': return json([]);
       case 'circle_invites': return json([]);
-      case 'notification_prefs': return json([{ capture_reminders_enabled: true, highlight_ready_enabled: true, quiet_hours_start: null, quiet_hours_end: null, push_opt_in_at: state.optedIn ? iso(Date.now()) : null }]);
+      case 'notification_prefs': return json([{ capture_reminders_enabled: true, highlight_ready_enabled: true, quiet_hours_start: null, quiet_hours_end: null, push_opt_in_at: state.optedIn ? iso(Date.now()) : null, comment_notifications_enabled: !!state.comments, reply_notifications_enabled: !!state.replies, social_asked_at: state.socialAsked ? iso(Date.now()) : null }]);
       case 'rpc/app_status': return json({ maintenance: false, message: null, uploads_paused: false, storage: 'ok', used_bytes: 1048576, user_full: false, limit_bytes: 104857600, warn_percent: 80, expiring_soon: 0, retention_days: null, next_deletion_at: null });
       case 'rpc/registration_status': return json('open');
       case 'rpc/get_circle_members': return json([{ user_id: ME, display_name: 'Tess', avatar_path: null, is_owner: true, joined_at: iso(Date.now()) }, { user_id: FRIEND, display_name: 'Sam', avatar_path: null, is_owner: false, joined_at: iso(Date.now()) }]);
@@ -94,7 +94,9 @@ export function makeBackend() {
       case 'rpc/get_submission_state': return json([]);
       case 'rpc/list_my_contributions': return json([{ post_id: P[0], circle_id: C1, circle_name: 'Weekend crew', local_date: today, slot: 1, section: null, caption: 'Mine', captured_at: iso(Date.now()), committed_at: iso(Date.now()), width: 1440, height: 1080, can_remove: true, can_replace: true }]);
       case 'rpc/get_waiting_circles': return json([]);
-      case 'rpc/get_photo_social': case 'rpc/list_week_rewinds': case 'rpc/list_photo_comments': case 'rpc/list_photo_reactions': return json([]);
+      case 'rpc/get_photo_social': case 'rpc/list_week_rewinds': case 'rpc/list_photo_comments': case 'rpc/list_photo_threads': case 'rpc/list_comment_replies': case 'rpc/list_photo_reactions': return json([]);
+      case 'rpc/social_notifications_available': return json(!!state.socialAvailable);
+      case 'rpc/set_social_notification_prefs': if (body.p_comments !== undefined) state.comments = body.p_comments; if (body.p_replies !== undefined) state.replies = body.p_replies; state.socialAsked = true; return json(null);
       case 'rpc/get_opened_stories': return json([STORY]);   // the default memory counts as opened: suites about Browse photos on the Home card; reveal.mjs covers the sealed state
       case 'rpc/mark_story_opened': return json(null);
       case 'rpc/skip_mystery': return json(null);

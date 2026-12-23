@@ -30,6 +30,7 @@ import { useIncomingTransfers, useMyCircles, useMyId } from '../hooks.ts';
 import { describeExpiry, mapAcceptOutcome } from '../transfer.ts';
 import { useActionRunner } from '../use-action-runner.ts';
 import { NotificationAskCard } from '@/features/notifications/ask-card';
+import { SocialAskCard } from '@/features/notifications/social-ask-card';
 import { ZonePrompt } from '@/features/profile/zone-prompt-card';
 import { TodayCard } from '@/features/photos/screens/today-card';
 import { useServiceStatus } from '../../service/provider.tsx';
@@ -141,6 +142,7 @@ export function MyCirclesScreen() {
           <CircleFocus circles={list} me={me} picked={focusId} onPick={setFocusId} />
           <TodayCard focusCircleId={focusId ?? list[0]?.id ?? null} />
           <NotificationAskCard />
+          <SocialAskCard />
           <View style={styles.list}>
             {list.map((c) => (
               <CircleCard key={c.id} circle={c} isOwner={c.ownerId === me} onPress={() => router.push(`/circles/${c.id}`)} />

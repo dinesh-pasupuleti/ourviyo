@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { COMMENT_MAX, countdownParts, emojiFor, milestoneToCelebrate, parseComment, parseComments, parseReactors, parseRewindRows, parseSocialRows, parseStreak, reactionTotal, relativeTime, weekLabel } from '../src/features/social/model.ts';
+import { COMMENT_MAX, countdownParts, emojiFor, milestoneToCelebrate, parseComment, parseComments, parseReactors, parseReplies, parseReply, parseThread, parseThreads, viewRepliesLabel, parseRewindRows, parseSocialRows, parseStreak, reactionTotal, relativeTime, weekLabel } from '../src/features/social/model.ts';
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -78,4 +78,38 @@ test('countdown wording and the next change', () => {
   assert.equal(countdownParts(10 * 60_000 + 5_000).nextTickMs, 5_000);
   assert.equal(countdownParts(45_300).nextTickMs, 300);
   assert.ok(countdownParts(7 * 3_600_000).nextTickMs <= 60_000);
+});
+
+test('threads: live comments, neutral placeholders and per-viewer reply counts', () => {
+  const live = { id: U(1), user_id: U(9), display_name: 'Ann', body: 'hi', created_at: '2026-12-20T10:00:00Z', mine: false, reply_count: 2, unavailable: false };
+  const gone = { id: U(2), user_id: null, display_name: null, body: '', created_at: '2026-12-20T09:00:00Z', mine: false, reply_count: 1, unavailable: true };
+  const t = parseThreads([live, gone, live, { ...live, id: 'bad' }, { ...gone, id: U(3), user_id: U(8), display_name: 'Leak', body: 'leak' }]);
+  assert.equal(t.length, 3, 'a duplicate and a malformed row are dropped');
+  assert.deepEqual(t[1], { id: U(2), userId: null, displayName: null, body: '', createdAtMs: Date.parse('2026-12-20T09:00:00Z'), mine: false, replyCount: 1, unavailable: true });
+  const leaked = t[2];
+  assert.equal(leaked.unavailable, true);
+  assert.equal(leaked.userId, null, 'a placeholder never carries an author, a name or text, whatever the server sends');
+  assert.equal(leaked.displayName, null);
+  assert.equal(leaked.body, '');
+  assert.equal(parseThread({ ...live, user_id: null }), null, 'a live comment needs an author');
+  assert.equal(parseThread({ ...live, reply_count: -1 })?.replyCount, 0);
+  assert.equal(parseThread({ ...live, reply_count: 1.5 })?.replyCount, 0);
+});
+
+test('replies: validated; "replying to" only when the server names someone', () => {
+  const r = { id: U(5), user_id: U(9), display_name: 'Bo', body: 'yes', created_at: '2026-12-20T11:00:00Z', mine: true, reply_to_name: 'Ann' };
+  assert.deepEqual(parseReply(r), { id: U(5), userId: U(9), displayName: 'Bo', body: 'yes', createdAtMs: Date.parse('2026-12-20T11:00:00Z'), mine: true, replyToName: 'Ann' });
+  assert.equal(parseReply({ ...r, reply_to_name: null })?.replyToName, null);
+  assert.equal(parseReply({ ...r, reply_to_name: '  ' })?.replyToName, null);
+  assert.equal(parseReply({ ...r, body: '' }), null);
+  assert.equal(parseReply({ ...r, body: 'x'.repeat(COMMENT_MAX + 1) }), null);
+  assert.equal(parseReply({ ...r, user_id: 'nope' }), null);
+  assert.equal(parseReplies([r, r, { ...r, id: U(6) }, null]).length, 2);
+  assert.equal(parseReplies('x').length, 0);
+});
+
+test('"View n replies" wording', () => {
+  assert.equal(viewRepliesLabel(1, 0), 'View 1 reply');
+  assert.equal(viewRepliesLabel(4, 0), 'View 4 replies');
+  assert.equal(viewRepliesLabel(30, 20), 'View more replies');
 });

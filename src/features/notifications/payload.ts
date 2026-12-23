@@ -1,14 +1,14 @@
-// Push payloads are external data: validated here before anything reads them. The server sends only {v, k, s?, t} (never a URL, never
-// personal text). A notification is acted on only if its account tag equals this account's own tag; the tag protects ROUTING and the
+// Push payloads are external data: validated here before anything reads them. The server sends only {v, k, s?, p?, m?, t} (never a URL, never
+// personal text). Comment and reply notifications add ids only (story, photo, comment). A notification is acted on only if its account tag equals this account's own tag; the tag protects ROUTING and the
 // foreground handler only (the operating system shows a notification before any app code runs), so keeping a previous account's
 // notifications off a new account's device is done on the server by moving or removing tokens (docs/PHASE6_PLAN.md decision 12).
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TAG = /^[0-9a-f]{16}$/;
 
-export type NotificationKind = 'capture' | 'highlight';
+export type NotificationKind = 'capture' | 'highlight' | 'comment' | 'reply';
 export type ParsedNotification =
-  | { ok: true; kind: NotificationKind; storyId: string | null }
+  | { ok: true; kind: NotificationKind; storyId: string | null; postId: string | null; commentId: string | null }
   | { ok: false; reason: 'invalid' | 'other_account' | 'unverified' };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -18,17 +18,35 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 /** `ownTag` is null while this account's tag is unknown: nothing is acted on until it is verified. */
 export function parseNotificationData(data: unknown, ownTag: string | null): ParsedNotification {
   if (!isRecord(data) || data.v !== 1) return { ok: false, reason: 'invalid' };
-  const { k, s, t } = data;
-  if (k !== 'capture' && k !== 'highlight') return { ok: false, reason: 'invalid' };
+  const { k, s, t, p, m } = data;
+  if (k !== 'capture' && k !== 'highlight' && k !== 'comment' && k !== 'reply') return { ok: false, reason: 'invalid' };
   if (typeof t !== 'string' || !TAG.test(t)) return { ok: false, reason: 'invalid' };
   if (s !== undefined && (typeof s !== 'string' || !UUID.test(s))) return { ok: false, reason: 'invalid' };
+  if (p !== undefined && (typeof p !== 'string' || !UUID.test(p))) return { ok: false, reason: 'invalid' };
+  if (m !== undefined && (typeof m !== 'string' || !UUID.test(m))) return { ok: false, reason: 'invalid' };
   if (ownTag === null || !TAG.test(ownTag)) return { ok: false, reason: 'unverified' };
   if (t !== ownTag) return { ok: false, reason: 'other_account' };
-  return { ok: true, kind: k, storyId: k === 'highlight' && typeof s === 'string' ? s : null };
+  const social = k === 'comment' || k === 'reply';
+  // a comment or reply opens its photo only when all three ids are present; anything less opens Home
+  const full = social && typeof s === 'string' && typeof p === 'string' && typeof m === 'string';
+  return {
+    ok: true,
+    kind: k,
+    storyId: (k === 'highlight' || full) && typeof s === 'string' ? s : null,
+    postId: full ? p : null,
+    commentId: full ? m : null,
+  };
 }
 
-/** Where a validated notification opens. A capture reminder opens Home (nothing is preselected); a highlight opens its story when one is named. */
-export function routeForNotification(p: Extract<ParsedNotification, { ok: true }>): '/' | `/story/${string}` {
+export type NotificationRoute = '/' | `/story/${string}` | `/story/${string}/photo/${string}?comment=${string}`;
+
+/**
+ * Where a validated notification opens. A capture reminder opens Home (nothing is preselected); a highlight opens its story when one is named;
+ * a single comment or reply opens its photo with the thread (the server checks access again, so a photo that is no longer available says so
+ * there); several comments or replies open Home.
+ */
+export function routeForNotification(p: Extract<ParsedNotification, { ok: true }>): NotificationRoute {
+  if ((p.kind === 'comment' || p.kind === 'reply') && p.storyId && p.postId && p.commentId) return `/story/${p.storyId}/photo/${p.postId}?comment=${p.commentId}`;
   return p.kind === 'highlight' && p.storyId ? `/story/${p.storyId}` : '/';
 }
 

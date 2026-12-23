@@ -796,7 +796,10 @@ export type Database = {
       notification_prefs: {
         Row: {
           capture_reminders_enabled: boolean
+          comment_notifications_enabled: boolean
           highlight_ready_enabled: boolean
+          reply_notifications_enabled: boolean
+          social_asked_at: string | null
           push_opt_in_at: string | null
           quiet_hours_end: string | null
           quiet_hours_start: string | null
@@ -805,7 +808,10 @@ export type Database = {
         ComputedFields: never
         Insert: {
           capture_reminders_enabled?: boolean
+          comment_notifications_enabled?: boolean
           highlight_ready_enabled?: boolean
+          reply_notifications_enabled?: boolean
+          social_asked_at?: string | null
           push_opt_in_at?: string | null
           quiet_hours_end?: string | null
           quiet_hours_start?: string | null
@@ -813,7 +819,10 @@ export type Database = {
         }
         Update: {
           capture_reminders_enabled?: boolean
+          comment_notifications_enabled?: boolean
           highlight_ready_enabled?: boolean
+          reply_notifications_enabled?: boolean
+          social_asked_at?: string | null
           push_opt_in_at?: string | null
           quiet_hours_end?: string | null
           quiet_hours_start?: string | null
@@ -1491,6 +1500,17 @@ export type Database = {
         Returns: { body: string; created_at: string; display_name: string; id: string; mine: boolean; user_id: string }[]
       }
       add_photo_comment: { Args: { p_body: string; p_post: string }; Returns: Json }
+      add_photo_reply: { Args: { p_body: string; p_reply_to: string }; Returns: Json }
+      list_photo_threads: {
+        Args: { p_before?: string; p_limit?: number; p_post: string }
+        Returns: { body: string; created_at: string; display_name: string | null; id: string; mine: boolean; reply_count: number; unavailable: boolean; user_id: string | null }[]
+      }
+      list_comment_replies: {
+        Args: { p_after?: string; p_limit?: number; p_root: string }
+        Returns: { body: string; created_at: string; display_name: string; id: string; mine: boolean; reply_to_name: string | null; user_id: string }[]
+      }
+      social_notifications_available: { Args: Record<PropertyKey, never>; Returns: boolean }
+      set_social_notification_prefs: { Args: { p_comments?: boolean; p_replies?: boolean }; Returns: undefined }
       delete_photo_comment: { Args: { p_comment: string }; Returns: undefined }
       report_comment: { Args: { p_comment: string; p_note?: string; p_reason: string }; Returns: undefined }
       get_circle_streak: {

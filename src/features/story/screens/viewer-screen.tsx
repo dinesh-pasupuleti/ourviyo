@@ -27,7 +27,8 @@ import { usePrivacyCovered, useStory } from '../hooks.ts';
 import type { StoryPost, StoryView } from '../manifest.ts';
 
 /** Fullscreen viewer (docs/STORY_DESIGN.md section 9): paging in collage order, attribution and the full caption. No zoom (P5-D13), no save or share. */
-export function ViewerScreen({ storyId, postId }: { storyId: string; postId: string }) {
+/** `openThread`: opened from a comment or reply notification: the comments sheet opens on that top-level comment's thread. */
+export function ViewerScreen({ storyId, postId, openThread }: { storyId: string; postId: string; openThread?: string }) {
   const theme = useTheme();
   const router = useRouter();
   const { state, reload } = useStory(storyId);
@@ -45,6 +46,7 @@ export function ViewerScreen({ storyId, postId }: { storyId: string; postId: str
         <Pager
           story={state.story}
           startId={postId}
+          openThread={openThread}
           onClose={close}
           gesture={swipe.gesture}
           onActed={(message) => {
@@ -62,7 +64,7 @@ export function ViewerScreen({ storyId, postId }: { storyId: string; postId: str
   );
 }
 
-function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView; startId: string; onClose: () => void; onActed: (message: string) => void; gesture: ReturnType<typeof useSwipeDismiss>['gesture'] }) {
+function Pager({ story, startId, openThread, onClose, onActed, gesture }: { story: StoryView; startId: string; openThread?: string; onClose: () => void; onActed: (message: string) => void; gesture: ReturnType<typeof useSwipeDismiss>['gesture'] }) {
   const me = useMyId();
   const { width } = useWindowDimensions();
   const order = useMemo(() => viewerOrder(collageRows(story.posts, story.manifest?.collageOrder ?? null)), [story]);
@@ -75,7 +77,7 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
   const names = useMemo(() => new Map(story.contributors.map((c) => [c.userId, c.displayName])), [story.contributors]);
   const [chrome, setChrome] = useState(true);
   const social = usePhotoSocial(useMemo(() => order.map((p) => p.id), [order]));
-  const [commentsFor, setCommentsFor] = useState<string | null>(null);
+  const [commentsFor, setCommentsFor] = useState<string | null>(openThread ? startId : null);
   const [socialError, setSocialError] = useState<string | null>(null);
   // Web only: the photo area gets an explicit height = the window minus the safe-area insets, the top bar and the caption panel (both measured, so
   // a longer caption or more buttons shrinks the photo instead of pushing Report and Block off the screen). A horizontal list gives its pages the
@@ -167,6 +169,7 @@ function Pager({ story, startId, onClose, onActed, gesture }: { story: StoryView
           visible
           onClose={() => setCommentsFor(null)}
           onCountChange={(d) => social.bumpComments(commentsFor, d)}
+          focusThread={commentsFor === startId ? openThread : undefined}
         />
       ) : null}
     </View>

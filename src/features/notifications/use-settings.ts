@@ -3,12 +3,12 @@ import { AppState } from 'react-native';
 
 import { useAuth } from '@/features/auth/provider';
 
-import { fetchNotificationPrefs, setNotificationToggles, setPushOptIn, setQuietHours, type NotificationPrefs } from './api';
+import { fetchNotificationPrefs, fetchSocialAvailable, setNotificationToggles, setPushOptIn, setQuietHours, setSocialPrefs, type NotificationPrefs } from './api';
 import type { PermissionState } from './ask-state.ts';
 import { getPermission, openSystemSettings, requestPermission, syncPushRegistration } from './native';
 import { DEFAULT_QUIET, isValidWindow, stepTime } from './quiet-hours.ts';
 
-export type SettingsState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; prefs: NotificationPrefs; permission: PermissionState };
+export type SettingsState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; prefs: NotificationPrefs; permission: PermissionState; socialAvailable: boolean };
 
 /** State and actions of the notification settings. Every change is saved at once; a failed save restores the previous value and says so. */
 export function useNotificationSettings() {
@@ -24,9 +24,9 @@ export function useNotificationSettings() {
   const load = useCallback(async () => {
     if (!userId) return;
     const mine = ++seq.current;
-    const [prefs, permission] = await Promise.all([fetchNotificationPrefs(userId), getPermission()]);
+    const [prefs, permission, social] = await Promise.all([fetchNotificationPrefs(userId), getPermission(), fetchSocialAvailable()]);
     if (mine !== seq.current) return;
-    setState({ userId, value: prefs.ok ? { status: 'ready', prefs: prefs.value, permission } : { status: 'error', message: prefs.failure.message } });
+    setState({ userId, value: prefs.ok ? { status: 'ready', prefs: prefs.value, permission, socialAvailable: social.ok && social.value } : { status: 'error', message: prefs.failure.message } });
   }, [userId]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (st) => { if (st === 'active' && !busyRef.current) void load(); });   // back from the phone's settings: re-read the permission
@@ -59,6 +59,14 @@ export function useNotificationSettings() {
     if (state.status !== 'ready' || !userId) return;
     void apply({ ...state.prefs, [which]: value }, async () => {
       const r = await setNotificationToggles({ [which]: value });
+      return r.ok ? { ok: true } : { ok: false, message: r.failure.message };
+    });
+  }, [state, userId, apply]);
+
+  const toggleSocial = useCallback((which: 'comments' | 'replies', value: boolean) => {
+    if (state.status !== 'ready' || !userId) return;
+    void apply({ ...state.prefs, [which]: value, socialAsked: true }, async () => {
+      const r = await setSocialPrefs({ [which]: value });
       return r.ok ? { ok: true } : { ok: false, message: r.failure.message };
     });
   }, [state, userId, apply]);
@@ -113,5 +121,5 @@ export function useNotificationSettings() {
     }
   }, [userId, load]);
 
-  return { state, busy, message, toggle, setQuiet, nudge, enableNotifications, disableNotifications, openSystemSettings, reload: load };
+  return { state, busy, message, toggle, toggleSocial, setQuiet, nudge, enableNotifications, disableNotifications, openSystemSettings, reload: load };
 }

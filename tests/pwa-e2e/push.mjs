@@ -52,6 +52,35 @@ console.log('Settings: turn on, register, sign out');
   await a.ctx.close();
 }
 
+console.log('Comment and reply notifications: offered once, independent switches, off until chosen');
+{
+  const a = await L.newApp(wk, { signedIn: true, init: stub });
+  a.backend.state.optedIn = true; a.backend.state.socialAvailable = true;
+  await a.page.goto(L.APP + '/');
+  check(await see(a.page, 'Hear about comments?', 20000), 'an account that already has notifications on is asked once, separately');
+  check(!a.backend.state.calls.some((c) => c.path.endsWith('set_social_notification_prefs')), 'nothing is turned on by itself');
+  await tap(a.page, 'Not now');
+  await L.wait(1500);
+  const no = a.backend.state.calls.find((c) => c.path.endsWith('set_social_notification_prefs'));
+  check(no?.body?.p_comments === false && no.body.p_replies === false, '"Not now" turns nothing on and records the answer');
+  check((await a.page.getByText('Hear about comments?').count()) === 0, 'and the card goes away');
+  await a.page.goto(L.APP + '/settings');
+  check(await see(a.page, 'Comments on my photos', 15000) && await see(a.page, 'Replies to my comments'), 'Settings has one switch for each');
+  await a.page.getByRole('switch', { name: 'Replies to my comments' }).click();
+  await L.wait(1500);
+  const one = a.backend.state.calls.filter((c) => c.path.endsWith('set_social_notification_prefs')).pop();
+  check(one.body.p_replies === true && one.body.p_comments === undefined, 'turning on replies leaves comments alone');
+  await a.ctx.close();
+  const b = await L.newApp(wk, { signedIn: true, init: stub });
+  b.backend.state.optedIn = true; b.backend.state.socialAvailable = false;
+  await b.page.goto(L.APP + '/');
+  await L.wait(2500);
+  check((await b.page.getByText('Hear about comments?').count()) === 0, 'while the server keeps the feature off, nothing is offered');
+  await b.page.goto(L.APP + '/settings');
+  check(await see(b.page, 'Highlights ready', 15000) && (await b.page.getByText('Comments on my photos').count()) === 0, 'and Settings does not show the switches');
+  await b.ctx.close();
+}
+
 console.log('iPhone browser tab (not installed)');
 {
   const a = await L.newApp(wk, { signedIn: true, standalone: false, init: stub });

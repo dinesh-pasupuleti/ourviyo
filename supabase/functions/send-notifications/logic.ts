@@ -1,16 +1,19 @@
 // Pure logic of the notification dispatcher (no Deno or network APIs, so node:test covers it). docs/PHASE6_PLAN.md sections 5, 8, 9.
 // Guarantees kept here: content is neutral and from a fixed allow-list (no names, counts, captions or circle names); the data payload is
-// {v, k, s?, t} only (never a URL); a claim is released ONLY when Expo provably accepted nothing; an ambiguous outcome is never retried.
+// {v, k, s?, p?, m?, t} only (never a URL; p and m are the photo and comment a single comment or reply opens); a claim is released ONLY when Expo provably accepted nothing; an ambiguous outcome is never retried.
 
 import type { WebOutcome, WebTarget } from './webpush.ts';
 
-export type Kind = 'capture' | 'highlight';
+export type Kind = 'capture' | 'highlight' | 'comment' | 'reply';
+export const SOCIAL_KINDS: readonly Kind[] = ['comment', 'reply'];
 export type Platform = 'ios' | 'android';
 
 export type Recheck = {
   claim_id: string;
   kind: Kind;
   story_id: string | null;
+  post_id?: string | null;             // comment and reply only: set by `notify_claim_targets` when the claim holds exactly one item
+  comment_id?: string | null;
   tag: string;
   tokens: string[];
   platforms: string[];
@@ -23,11 +26,11 @@ export type ExpoMessage = {
   to: string;
   title: string;
   body: string;
-  data: { v: 1; k: Kind; s?: string; t: string };
+  data: { v: 1; k: Kind; s?: string; p?: string; m?: string; t: string };
   ttl: number;
   priority: 'high' | 'default';
   sound: 'default';
-  channelId: 'reminders' | 'highlights';
+  channelId: 'reminders' | 'highlights' | 'comments';
   collapseId: string;                  // coalesces messages in transit
   tag: string;                         // Android: a newer one replaces an already-shown notification of the same kind
 };
@@ -43,7 +46,26 @@ export const MAX_PAYLOAD_BYTES = 4096;
 const TEXT: Record<Kind, { title: string; body: string }> = {
   capture: { title: "Don't miss your moment!", body: 'Your photo window closes in 30 minutes.' },
   highlight: { title: 'Your memories are ready!', body: "Relive yesterday's moments together." },
+  comment: { title: 'New comment', body: 'Someone commented on your photo.' },
+  reply: { title: 'New reply', body: 'Someone replied to your comment.' },
 };
+// several comments or replies in one notification: plural wording, no count, and it opens Home
+const TEXT_MANY: Record<'comment' | 'reply', { title: string; body: string }> = {
+  comment: { title: 'New comments', body: 'You have new comments on your photos.' },
+  reply: { title: 'New replies', body: 'You have new replies to your comments.' },
+};
+
+/** The fixed text of a notification. `single` is true when it opens one photo (comments and replies only). */
+export function notificationText(kind: Kind, single: boolean): { title: string; body: string } {
+  return (kind === 'comment' || kind === 'reply') && !single ? TEXT_MANY[kind] : TEXT[kind];
+}
+
+/** The app's deep-link fields for a notification (ids only, never text). */
+export function targetFields(r: { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null }): { s?: string; p?: string; m?: string } {
+  if (r.kind === 'highlight') return r.story_id ? { s: r.story_id } : {};     // a single story deep-links; several go to Home
+  if ((r.kind === 'comment' || r.kind === 'reply') && r.story_id && r.post_id && r.comment_id) return { s: r.story_id, p: r.post_id, m: r.comment_id };
+  return {};
+}
 
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -85,7 +107,7 @@ function parseRecheckRow(r: unknown, withWeb: boolean): Recheck | null {
   const user_id = withWeb && typeof r.user_id === 'string' && UUID.test(r.user_id) ? r.user_id : null;
   if (withWeb && user_id === null) return null;
   if (typeof claim_id !== 'string' || !UUID.test(claim_id)) return null;
-  if (kind !== 'capture' && kind !== 'highlight') return null;
+  if (kind !== 'capture' && kind !== 'highlight' && kind !== 'comment' && kind !== 'reply') return null;
   if (story_id !== null && (typeof story_id !== 'string' || !UUID.test(story_id))) return null;
   if (typeof tag !== 'string' || !TAG.test(tag)) return null;
   if (!Array.isArray(tokens) || !Array.isArray(platforms) || tokens.length !== platforms.length || tokens.length + web.length === 0 || tokens.length > 5) return null;
@@ -113,21 +135,38 @@ export function parseRecheckRows(data: unknown, withWeb = false): { rows: Rechec
 }
 
 export function buildMessages(r: Recheck): ExpoMessage[] {
-  const text = TEXT[r.kind];
-  const data: ExpoMessage['data'] = { v: 1, k: r.kind, t: r.tag };
-  if (r.kind === 'highlight' && r.story_id) data.s = r.story_id;              // a single story deep-links; several go to Home (no s)
+  const target = targetFields(r);
+  const text = notificationText(r.kind, target.p !== undefined);
+  const data: ExpoMessage['data'] = { v: 1, k: r.kind, t: r.tag, ...target };
   return r.tokens.map((to) => ({
     to,
     title: text.title,
     body: text.body,
     data,
     ttl: r.ttl_seconds,
-    priority: r.kind === 'capture' ? ('high' as const) : ('default' as const),   // a reminder is time-sensitive; a highlight is not
+    priority: r.kind === 'capture' ? ('high' as const) : ('default' as const),   // a reminder is time-sensitive; a highlight, a comment and a reply are not
     sound: 'default' as const,
-    channelId: r.kind === 'capture' ? ('reminders' as const) : ('highlights' as const),
+    channelId: r.kind === 'capture' ? ('reminders' as const) : r.kind === 'highlight' ? ('highlights' as const) : ('comments' as const),
     collapseId: r.kind,                                                          // a rare duplicate replaces instead of stacking
     tag: r.kind,
   }));
+}
+
+/**
+ * Targets of single-item comment and reply claims (`notify_claim_targets`). One bad row is ignored: that notification then opens Home with
+ * plural wording, which is always safe.
+ */
+export function parseClaimTargets(data: unknown): Map<string, { story_id: string; post_id: string; comment_id: string }> {
+  const out = new Map<string, { story_id: string; post_id: string; comment_id: string }>();
+  if (!Array.isArray(data)) return out;
+  for (const r of data) {
+    if (!isRecord(r)) continue;
+    const { claim_id, story_id, post_id, comment_id } = r;
+    if ([claim_id, story_id, post_id, comment_id].every((v) => typeof v === 'string' && UUID.test(v))) {
+      out.set(claim_id as string, { story_id: story_id as string, post_id: post_id as string, comment_id: comment_id as string });
+    }
+  }
+  return out;
 }
 
 export function payloadBytes(messages: readonly ExpoMessage[]): number {

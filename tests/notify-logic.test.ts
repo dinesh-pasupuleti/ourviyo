@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  addOutcome, buildMessages, chunk, classifySend, decide, MAX_PAYLOAD_BYTES, newTotals, parseClaims, parseReceipts, parseRecheckRows, payloadBytes,
+  addOutcome, buildMessages, chunk, classifySend, decide, MAX_PAYLOAD_BYTES, newTotals, parseClaims, parseClaimTargets, parseReceipts, parseRecheckRows, payloadBytes,
 } from '../supabase/functions/send-notifications/logic.ts';
+import { webData, webPayload } from '../supabase/functions/send-notifications/webpush.ts';
 
 const C = '11111111-1111-4111-8111-111111111111';
 const S = '22222222-2222-4222-8222-222222222222';
@@ -132,4 +133,45 @@ test('receipts: request-level errors and unknown shapes give nothing', () => {
   assert.deepEqual(parseReceipts({ data: {} }, ['ticket-a-000001']), []);
   const r = parseReceipts({ data: { 'ticket-a-000001': { status: 'error', details: { error: 'MessageTooBig' } } } }, ['ticket-a-000001'])!;
   assert.deepEqual(r, [{ id: 'ticket-a-000001', status: 'error', error: 'MessageTooBig' }]);
+});
+
+const P = '33333333-3333-4333-8333-333333333333';
+const M = '44444444-4444-4444-8444-444444444444';
+
+test('comment and reply notifications: neutral fixed text, ids only, their own channel', () => {
+  for (const kind of ['comment', 'reply'] as const) {
+    const one = parseRecheckRows([row({ kind, story_id: S, tokens: [TOK(1)] })])!.rows[0];
+    one.post_id = P; one.comment_id = M;
+    const [m] = buildMessages(one);
+    assert.equal(m.channelId, 'comments');
+    assert.equal(m.priority, 'default');
+    assert.deepEqual(m.data, { v: 1, k: kind, t: 'abcdef0123456789', s: S, p: P, m: M });
+    assert.ok(Object.keys(m.data).every((k) => ['v', 'k', 's', 'p', 'm', 't'].includes(k)));
+    assert.match(m.title, /^New (comment|reply)$/);
+    assert.ok(!/\d/.test(m.title + m.body), 'no counts, names or text of the comment');
+    const many = parseRecheckRows([row({ kind, story_id: null })])!.rows[0];
+    const [g] = buildMessages(many);
+    assert.deepEqual(g.data, { v: 1, k: kind, t: 'abcdef0123456789' }, 'several items: no target, opens Home');
+    assert.match(g.title, /^New (comments|replies)$/);
+  }
+  const partial = parseRecheckRows([row({ kind: 'reply', story_id: S })])!.rows[0];
+  partial.post_id = P;                                                     // comment id missing: never a half deep link
+  assert.deepEqual(buildMessages(partial)[0].data, { v: 1, k: 'reply', t: 'abcdef0123456789' });
+});
+
+test('claim targets are validated; a bad row is ignored (the notification opens Home)', () => {
+  const ok = { claim_id: C, story_id: S, post_id: P, comment_id: M };
+  assert.deepEqual([...parseClaimTargets([ok, { ...ok, claim_id: 'x' }, { claim_id: C }, null, 5]).keys()], [C]);
+  assert.equal(parseClaimTargets({}).size, 0);
+  assert.equal(parseClaimTargets(null).size, 0);
+});
+
+test('web payloads for comments and replies carry ids only and fit the padded size', () => {
+  for (const kind of ['comment', 'reply'] as const) {
+    const msg = { kind, story_id: S, post_id: P, comment_id: M, tag: 'abcdef0123456789', claim_id: C };
+    assert.deepEqual(webData(msg), { v: 1, k: kind, t: 'abcdef0123456789', s: S, p: P, m: M, c: C });
+    const plain = webPayload(msg, 'https://app.example.test');
+    assert.ok(plain.length <= 1500, `declarative payload is ${plain.length} bytes`);
+    assert.ok(!/comment text|name/i.test(new TextDecoder().decode(plain)));
+  }
 });

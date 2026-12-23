@@ -25,9 +25,10 @@ export function loadNotifications(): Promise<NotificationsModule | null> {
 
 async function ensureChannels(N: NotificationsModule): Promise<void> {
   if (Platform.OS !== 'android') return;
-  // Both channels must exist before the permission prompt and before a token is requested (Android 13+). The names are what people see in system settings.
+  // All channels must exist before the permission prompt and before a token is requested (Android 13+). The names are what people see in system settings.
   await N.setNotificationChannelAsync('reminders', { name: 'Photo reminders', importance: N.AndroidImportance.HIGH, lockscreenVisibility: N.AndroidNotificationVisibility.PRIVATE });
   await N.setNotificationChannelAsync('highlights', { name: 'Highlights ready', importance: N.AndroidImportance.HIGH, lockscreenVisibility: N.AndroidNotificationVisibility.PRIVATE });
+  await N.setNotificationChannelAsync('comments', { name: 'Comments and replies', importance: N.AndroidImportance.DEFAULT, lockscreenVisibility: N.AndroidNotificationVisibility.PRIVATE });   // created in JavaScript, so it reaches existing installs by over-the-air update
 }
 
 export async function getPermission(): Promise<PermissionState> {

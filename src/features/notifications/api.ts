@@ -5,7 +5,10 @@ import type { Result } from '../auth/api';
 import { mapProfileError } from '../profile/errors.ts';
 import { parseTime } from './quiet-hours.ts';
 
-export type NotificationPrefs = { optedIn: boolean; captureReminders: boolean; highlightReady: boolean; quietStart: string | null; quietEnd: string | null };
+export type NotificationPrefs = {
+  optedIn: boolean; captureReminders: boolean; highlightReady: boolean; quietStart: string | null; quietEnd: string | null;
+  comments: boolean; replies: boolean; socialAsked: boolean;      // comment and reply notifications: off until the person chooses; asked once
+};
 
 export async function registerPushToken(token: string, platform: 'ios' | 'android'): Promise<Result> {
   try {
@@ -38,10 +41,10 @@ export async function fetchNotificationTag(): Promise<Result<string>> {
 
 export async function fetchNotificationPrefs(userId: string): Promise<Result<NotificationPrefs>> {
   try {
-    const { data, error } = await getSupabase().from('notification_prefs').select('capture_reminders_enabled, highlight_ready_enabled, quiet_hours_start, quiet_hours_end, push_opt_in_at').eq('user_id', userId).maybeSingle();
+    const { data, error } = await getSupabase().from('notification_prefs').select('capture_reminders_enabled, highlight_ready_enabled, quiet_hours_start, quiet_hours_end, push_opt_in_at, comment_notifications_enabled, reply_notifications_enabled, social_asked_at').eq('user_id', userId).maybeSingle();
     if (error) return { ok: false, failure: mapAuthError(error) };
-    if (!data) return { ok: true, value: { optedIn: false, captureReminders: true, highlightReady: true, quietStart: null, quietEnd: null } };
-    return { ok: true, value: { optedIn: data.push_opt_in_at !== null, captureReminders: data.capture_reminders_enabled, highlightReady: data.highlight_ready_enabled, quietStart: parseTime(data.quiet_hours_start), quietEnd: parseTime(data.quiet_hours_end) } };
+    if (!data) return { ok: true, value: { optedIn: false, captureReminders: true, highlightReady: true, quietStart: null, quietEnd: null, comments: false, replies: false, socialAsked: true } };
+    return { ok: true, value: { optedIn: data.push_opt_in_at !== null, captureReminders: data.capture_reminders_enabled, highlightReady: data.highlight_ready_enabled, quietStart: parseTime(data.quiet_hours_start), quietEnd: parseTime(data.quiet_hours_end), comments: data.comment_notifications_enabled, replies: data.reply_notifications_enabled, socialAsked: data.social_asked_at !== null } };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };
   }
@@ -69,6 +72,27 @@ export async function setNotificationToggles(change: { captureReminders?: boolea
 export async function setPushOptIn(on: boolean): Promise<Result> {
   try {
     const { error } = await getSupabase().rpc('set_push_opt_in', { p_on: on });
+    return error ? { ok: false, failure: mapAuthError(error) } : { ok: true, value: undefined };
+  } catch (e) {
+    return { ok: false, failure: mapAuthError(e) };
+  }
+}
+
+/** Whether comment and reply notifications are offered at all (the server's switch; off in production until the owner enables it). */
+export async function fetchSocialAvailable(): Promise<Result<boolean>> {
+  try {
+    const { data, error } = await getSupabase().rpc('social_notifications_available');
+    if (error) return { ok: false, failure: mapAuthError(error) };
+    return { ok: true, value: data === true };
+  } catch (e) {
+    return { ok: false, failure: mapAuthError(e) };
+  }
+}
+
+/** Comment and reply preferences are independent; omitted means unchanged. Any call also records that the one-time question was answered. */
+export async function setSocialPrefs(change: { comments?: boolean; replies?: boolean }): Promise<Result> {
+  try {
+    const { error } = await getSupabase().rpc('set_social_notification_prefs', { p_comments: change.comments, p_replies: change.replies });
     return error ? { ok: false, failure: mapAuthError(error) } : { ok: true, value: undefined };
   } catch (e) {
     return { ok: false, failure: mapAuthError(e) };

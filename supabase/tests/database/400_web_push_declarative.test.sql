@@ -47,7 +47,8 @@ select is(pg_temp.zp_origin(2), 'https://app.example.test', '5 a later refresh w
 select pg_temp.zp_reg(2, 'https://other.example.test', timestamptz '2026-06-15 10:10+00');
 select is(pg_temp.zp_origin(2), 'https://other.example.test', '6 and a different origin replaces it');
 select throws_ok($$ insert into public.web_push_subscriptions (user_id, endpoint, p256dh, auth, origin) values ('00000000-0000-4000-8000-004000000002', 'https://web.push.apple.com/zz-x', 'BA' || repeat('x', 84) || 'A', repeat('y', 21) || 'A', 'https://a.test/x') $$, '23514', null, '7 the table itself refuses anything but a bare https origin');
-select ok((select p.prosrc ~ '''origin'', w\.origin' from pg_proc p where p.oid = 'private.notify_recheck_core(timestamptz, uuid[])'::regprocedure), '8 the recheck hands the origin to the dispatcher with each subscription');
+select ok((select pg_catalog.count(*) from pg_proc p where p.oid in ('private.notify_recheck_base(timestamptz, uuid[])'::regprocedure, 'private.notify_recheck_social_core(timestamptz, uuid[])'::regprocedure)
+                and p.prosrc ~ '''origin'', w\.origin') = 2, '8 the recheck (capture, highlight and social paths) hands the origin to the dispatcher with each subscription');
 
 -- ===== device receipts ============================================================================================================================
 insert into public.notification_claims (claim_id, user_id, local_date, kind, state) values

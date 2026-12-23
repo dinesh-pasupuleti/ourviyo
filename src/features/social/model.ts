@@ -79,6 +79,59 @@ export function parseComments(raw: unknown): Comment[] {
   return out;
 }
 
+/**
+ * A top-level comment as the threaded list returns it. `unavailable` is the neutral placeholder (deleted, hidden, blocked or reported): it has
+ * no author, no name and no text, whatever the reason, so it never reveals a block. It exists only to hold replies that stay visible.
+ */
+export type Thread = { id: string; userId: string | null; displayName: string | null; body: string; createdAtMs: number; mine: boolean; replyCount: number; unavailable: boolean };
+export const REPLY_MAX_VISIBLE = 5000;
+export function parseThread(r: unknown): Thread | null {
+  if (!isRecord(r) || !isUuid(r.id) || typeof r.body !== 'string' || r.body.length > COMMENT_MAX) return null;
+  const unavailable = r.unavailable === true;
+  const rc = typeof r.reply_count === 'number' && Number.isInteger(r.reply_count) && r.reply_count >= 0 && r.reply_count < REPLY_MAX_VISIBLE ? r.reply_count : 0;
+  if (unavailable) return { id: r.id, userId: null, displayName: null, body: '', createdAtMs: ms(r.created_at), mine: false, replyCount: rc, unavailable: true };
+  if (!isUuid(r.user_id) || r.body.length === 0) return null;
+  return { id: r.id, userId: r.user_id, displayName: name(r.display_name), body: r.body, createdAtMs: ms(r.created_at), mine: r.mine === true, replyCount: rc, unavailable: false };
+}
+export function parseThreads(raw: unknown): Thread[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: Thread[] = [];
+  for (const r of raw) {
+    const t = parseThread(r);
+    if (t && !seen.has(t.id)) {
+      seen.add(t.id);
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+/** One reply: the comment it sits under is the thread; `replyToName` is set only when it answers another reply whose author this viewer may see. */
+export type Reply = { id: string; userId: string; displayName: string; body: string; createdAtMs: number; mine: boolean; replyToName: string | null };
+export function parseReply(r: unknown): Reply | null {
+  if (!isRecord(r) || !isUuid(r.id) || !isUuid(r.user_id) || typeof r.body !== 'string' || r.body.length === 0 || r.body.length > COMMENT_MAX) return null;
+  return { id: r.id, userId: r.user_id, displayName: name(r.display_name), body: r.body, createdAtMs: ms(r.created_at), mine: r.mine === true, replyToName: typeof r.reply_to_name === 'string' && r.reply_to_name.trim() ? r.reply_to_name.slice(0, 80) : null };
+}
+export function parseReplies(raw: unknown): Reply[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: Reply[] = [];
+  for (const r of raw) {
+    const c = parseReply(r);
+    if (c && !seen.has(c.id)) {
+      seen.add(c.id);
+      out.push(c);
+    }
+  }
+  return out;
+}
+/** "View 1 reply", "View 4 replies" (more still to load: "View more replies"). */
+export function viewRepliesLabel(total: number, shown: number): string {
+  if (shown > 0) return 'View more replies';
+  return total === 1 ? 'View 1 reply' : `View ${total} replies`;
+}
+
 /** "just now", "5 min ago", "3 h ago", "Yesterday", "12 Dec". */
 export function relativeTime(thenMs: number, nowMs: number): string {
   const s = Math.max(0, Math.round((nowMs - thenMs) / 1000));

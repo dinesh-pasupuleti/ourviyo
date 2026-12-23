@@ -1,7 +1,7 @@
 // Web Push transport of the notification dispatcher (docs/PWA.md): RFC 8291 message encryption (aes128gcm, RFC 8188) and RFC 8292 VAPID,
 // on WebCrypto only (no dependency). No Deno APIs and `fetch` is injected, so node:test covers all of it, including the RFC 8291
 // Appendix A vector. Nothing here logs: endpoints, keys and payloads never leave this module except in the request itself.
-import type { Kind } from './logic.ts';
+import { notificationText, targetFields, type Kind } from './logic.ts';
 
 type Bytes = Uint8Array<ArrayBuffer>;
 export type WebTarget = { id: string; endpoint: string; p256dh: string; auth: string; origin: string | null };
@@ -129,16 +129,14 @@ export async function vapidAuthorization(v: VapidConfig, origin: string, nowMs: 
   return `vapid t=${input}.${b64urlEncode(sig)}, k=${v.publicKey}`;
 }
 
-const TEXT: Record<Kind, { title: string; body: string }> = {
-  capture: { title: "Don't miss your moment!", body: 'Your photo window closes in 30 minutes.' },
-  highlight: { title: 'Your memories are ready!', body: "Relive yesterday's moments together." },
-};
-export type WebMessage = { kind: Kind; story_id: string | null; tag: string; claim_id?: string };
+export type WebMessage = { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null; tag: string; claim_id?: string };
 
-/** The app's own data: {v, k, s?, t, c?} and nothing else. `c` is the claim id, so the phone can report what it did with this very push. */
-export function webData(r: WebMessage): { v: 1; k: Kind; s?: string; t: string; c?: string } {
-  const data: { v: 1; k: Kind; s?: string; t: string; c?: string } = { v: 1, k: r.kind, t: r.tag };
-  if (r.kind === 'highlight' && r.story_id) data.s = r.story_id;
+/**
+ * The app's own data: {v, k, s?, p?, m?, t, c?} and nothing else. `c` is the claim id, so the phone can report what it did with this very push;
+ * p and m are the photo and the comment a single comment or reply notification opens.
+ */
+export function webData(r: WebMessage): { v: 1; k: Kind; s?: string; p?: string; m?: string; t: string; c?: string } {
+  const data: { v: 1; k: Kind; s?: string; p?: string; m?: string; t: string; c?: string } = { v: 1, k: r.kind, t: r.tag, ...targetFields(r) };
   if (r.claim_id) data.c = r.claim_id;
   return data;
 }
@@ -152,7 +150,7 @@ export function webData(r: WebMessage): { v: 1; k: Kind; s?: string; t: string; 
 export function webPayload(r: WebMessage, origin: string | null = null): Bytes {
   const data = webData(r);
   if (origin === null) return utf8(JSON.stringify(data));
-  const { title, body } = TEXT[r.kind];
+  const { title, body } = notificationText(r.kind, targetFields(r).p !== undefined);
   return utf8(JSON.stringify({
     web_push: 8030,
     notification: { title, body, navigate: `${origin}/#ovn=${encodeURIComponent(JSON.stringify(webData({ ...r, claim_id: undefined })))}`, silent: false, data },

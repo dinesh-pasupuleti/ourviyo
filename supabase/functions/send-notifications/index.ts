@@ -9,7 +9,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import {
-  addOutcome, addWebOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaims, parseReceipts, parseRecheckRows,
+  addOutcome, addWebOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaims, parseClaimTargets, parseReceipts, parseRecheckRows, SOCIAL_KINDS,
   type SendOutcome,
 } from './logic.ts';
 import { loadVapid, sendWebPush, type WebOutcome } from './webpush.ts';
@@ -93,6 +93,16 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
       await admin.rpc('notify_release', { p_claim: id });
     }
     const rows = parsed.rows;
+    // a single comment or reply opens its photo: the database names the target (ids only); several, or no answer, open Home
+    const socialIds = rows.filter((r) => SOCIAL_KINDS.includes(r.kind)).map((r) => r.claim_id);
+    if (socialIds.length > 0) {
+      const t = await admin.rpc('notify_claim_targets', { p_claims: socialIds });
+      const targets = t.error ? new Map() : parseClaimTargets(t.data);
+      for (const r of rows) {
+        const hit = targets.get(r.claim_id);
+        if (hit) { r.story_id = hit.story_id; r.post_id = hit.post_id; r.comment_id = hit.comment_id; }
+      }
+    }
     skipped += group.length - rows.length - parsed.badClaimIds.length;               // the database already closed those at the recheck
 
     type Item = { claimId: string; tokens: string[] };

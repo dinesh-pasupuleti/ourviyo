@@ -14,21 +14,34 @@ const story = () => ({ story_id: L.STORY, circle_id: L.C1, circle_name: 'Weekend
   contributors: [{ user_id: L.ME, display_name: 'Tess' }, { user_id: L.FRIEND, display_name: 'Sam' }], manifest: null });
 const img = (path, route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'image/webp', body: readFileSync(`${dir}picnic.display.webp`) });
 /** A fake social backend: one reaction per member and photo, comments newest first. */
-function social() {
-  const st = { mine: new Map(), others: { [pid(2)]: { fire: 1 } }, comments: [{ id: uuid(1), user_id: L.FRIEND, display_name: 'Sam', body: 'What a day', created_at: new Date(Date.now() - 3600e3).toISOString(), mine: false }], calls: [] };
+function social(opts = {}) {
+  const old = new Date(Date.now() - 7200e3).toISOString();
+  const st = { mine: new Map(), others: { [pid(2)]: { fire: 1 } }, comments: [{ id: uuid(1), user_id: L.FRIEND, display_name: 'Sam', body: 'What a day', created_at: new Date(Date.now() - 3600e3).toISOString(), mine: false }], calls: [],
+    replies: opts.replies ? [{ root: uuid(1), id: uuid(40), user_id: L.FRIEND, display_name: 'Sam', body: 'Agreed!', created_at: new Date(Date.now() - 1800e3).toISOString(), mine: false, reply_to_name: null },
+                              { root: uuid(50), id: uuid(41), user_id: L.FRIEND, display_name: 'Sam', body: 'Still here', created_at: new Date(Date.now() - 900e3).toISOString(), mine: false, reply_to_name: null }] : [],
+    gone: opts.replies ? [{ id: uuid(50), created_at: old }] : [] };
+  const repliesOf = (root) => st.replies.filter((r) => r.root === root);
   const hook = (path, body, route, json) => {
     if (path === '/rest/v1/rpc/get_story') return json(story()), 1;
     if (path.startsWith('/img/')) return img(path, route), 1;
     if (path === '/rest/v1/rpc/get_photo_social') return json((body.p_posts ?? []).map((id) => {
       const counts = { ...(st.others[id] ?? {}) }; const m = st.mine.get(id) ?? null; if (m) counts[m] = (counts[m] ?? 0) + 1;
-      return { post_id: id, reactions: counts, mine: m, comment_count: id === pid(2) ? st.comments.length : 0 }; })), 1;
+      return { post_id: id, reactions: counts, mine: m, comment_count: id === pid(2) ? st.comments.length + st.replies.length : 0 }; })), 1;
     if (path === '/rest/v1/rpc/set_photo_reaction') { st.calls.push(['react', body.p_post, body.p_reaction ?? null]); if (body.p_reaction) st.mine.set(body.p_post, body.p_reaction); else st.mine.delete(body.p_post); return json(null), 1; }
     if (path === '/rest/v1/rpc/list_photo_reactions') return json([{ user_id: L.FRIEND, display_name: 'Sam', reaction: 'fire', reacted_at: new Date().toISOString() }]), 1;
     if (path === '/rest/v1/rpc/list_photo_comments') return json(st.comments), 1;
+    if (path === '/rest/v1/rpc/list_photo_threads') return json([...st.comments.map((c) => ({ ...c, reply_count: repliesOf(c.id).length, unavailable: false })),
+      ...st.gone.map((g) => ({ id: g.id, user_id: null, display_name: null, body: '', created_at: g.created_at, mine: false, reply_count: repliesOf(g.id).length, unavailable: true }))]
+      .sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at))), 1;
+    if (path === '/rest/v1/rpc/list_comment_replies') return json(repliesOf(body.p_root).map(({ root, ...r }) => r)), 1;
+    if (path === '/rest/v1/rpc/add_photo_reply') { st.calls.push(['reply', body.p_reply_to, body.p_body]);
+      const target = st.replies.find((r) => r.id === body.p_reply_to); const root = target ? target.root : body.p_reply_to;
+      const r = { root, id: uuid(st.replies.length + 60), user_id: L.ME, display_name: 'Tess', body: body.p_body, created_at: new Date().toISOString(), mine: true, reply_to_name: target ? target.display_name : null };
+      st.replies.push(r); const { root: _root, ...row } = r; return json({ ...row, parent_id: root }), 1; }
     if (path === '/rest/v1/rpc/add_photo_comment') { st.calls.push(['comment', body.p_body]);
       if (/shit/.test(body.p_body)) return json({ message: 'comment_not_allowed', code: 'P0001' }, 400), 1;
       const c = { id: uuid(st.comments.length + 10), user_id: L.ME, display_name: 'Tess', body: body.p_body, created_at: new Date().toISOString(), mine: true }; st.comments.unshift(c); return json(c), 1; }
-    if (path === '/rest/v1/rpc/delete_photo_comment') { st.calls.push(['delete', body.p_comment]); st.comments = st.comments.filter((c) => c.id !== body.p_comment); return json(null), 1; }
+    if (path === '/rest/v1/rpc/delete_photo_comment') { st.calls.push(['delete', body.p_comment]); st.comments = st.comments.filter((c) => c.id !== body.p_comment); st.replies = st.replies.filter((r) => r.id !== body.p_comment); return json(null), 1; }
     if (path === '/rest/v1/rpc/report_comment') { st.calls.push(['report', body.p_comment, body.p_reason]); return json(null), 1; }
   };
   return { st, hook };
@@ -78,7 +91,7 @@ await H.section('comments sheet: open, who reacted, post, refusal, delete, fits 
   await sheet.getByRole('button', { name: 'Delete', exact: true }).first().click();
   H.check((await H.until(async () => s.st.calls.some((c) => c[0] === 'delete'), 5000)) > 0 && (await a.page.getByTestId('comment-item').count()) === 1, 'deleting your own comment removes it');
   await sheet.getByRole('button', { name: 'Report', exact: true }).first().click();
-  H.check(await sees(a, /Why are you reporting this comment/), 'reporting asks for a reason');
+  H.check(await sees(a, /Why are you reporting this\?/), 'reporting asks for a reason');
   await sheet.getByRole('button', { name: /Bullying or harassment/ }).click();
   H.check((await H.until(async () => s.st.calls.some((c) => c[0] === 'report' && c[2] === 'harassment'), 5000)) > 0, 'the report is sent');
   H.check((await H.until(async () => (await a.page.getByTestId('comment-item').count()) === 0, 5000)) > 0, 'and the comment disappears for the reporter');
@@ -90,6 +103,41 @@ await H.section('comments sheet: open, who reacted, post, refusal, delete, fits 
   await a.page.getByTestId('comments-sheet').getByRole('button', { name: 'Close', exact: true }).click();
   H.check((await H.until(async () => (await a.page.getByTestId('comments-sheet').count()) === 0, 5000)) > 0, 'Done closes the sheet');
   await a.ctx.close();
+});
+
+await H.section('replies: view a thread, reply to a reply, delete, a neutral placeholder, and the notification deep link', async () => {
+  const s = social({ replies: true }); const a = await open(s, `/story/${L.STORY}/photo/${pid(2)}`);
+  await sees(a, /Comments \(3\)/);
+  H.check(await sees(a, /Comments \(3\)/), 'the count includes replies and leaves out the placeholder');
+  await a.page.getByRole('button', { name: /Comments \(3\)/ }).click();
+  const sheet = a.page.getByTestId('comments-sheet');
+  H.check(await sees(a, /What a day/) && (await sheet.getByRole('button', { name: 'View 1 reply' }).count()) === 2, 'each thread offers "View 1 reply"');
+  H.check((await sheet.getByTestId('comment-unavailable').count()) === 1 && await sees(a, /This comment isn’t available\./), 'a comment that is gone is one neutral line');
+  H.check(!/Sam/.test(await sheet.getByTestId('comment-unavailable').innerText()), 'with no name');
+  await sheet.getByRole('button', { name: 'View 1 reply' }).first().click();
+  H.check(await sees(a, /Agreed!/) && (await sheet.getByTestId('reply-item').count()) === 1, 'opening the thread shows the reply with its author');
+  await sheet.getByTestId('reply-item').getByRole('button', { name: 'Reply', exact: true }).click();
+  H.check(await sees(a, /Replying to Sam/), 'replying names who you answer');
+  await a.page.getByLabel('Add a reply').last().fill('Me too');
+  await sheet.getByRole('button', { name: 'Reply', exact: true }).last().click();
+  H.check((await H.until(async () => s.st.calls.some((c) => c[0] === 'reply' && c[1] === uuid(40) && c[2] === 'Me too'), 5000)) > 0, 'the reply goes to the reply that was answered');
+  H.check(await sees(a, /Me too/) && (await sheet.getByTestId('reply-item').count()) === 2, 'and appears in the thread');
+  H.check(await sees(a, /Replying to Sam/) && (await a.page.getByTestId('replying-to').count()) === 0, 'saying who it answers, and the composer is back to a new comment');
+  await sheet.getByTestId('reply-item').last().getByRole('button', { name: 'Delete', exact: true }).click();
+  H.check((await H.until(async () => (await sheet.getByTestId('reply-item').count()) === 1, 5000)) > 0, 'a reply of your own can be deleted');
+  await sheet.getByTestId('reply-item').first().getByRole('button', { name: 'Report', exact: true }).click();
+  await sheet.getByRole('button', { name: /Bullying or harassment/ }).click();
+  H.check((await H.until(async () => (await sheet.getByTestId('reply-item').count()) === 0, 5000)) > 0 && s.st.calls.some((c) => c[0] === 'report' && c[1] === uuid(40)), 'a reply can be reported and is hidden from the reporter');
+  await a.page.screenshot({ path: `${L.WORK}/shots/engage-replies.png` });
+  await a.ctx.close();
+
+  const t = social({ replies: true }); const d = await open(t, `/story/${L.STORY}/photo/${pid(2)}?comment=${uuid(1)}`);
+  H.check(await sees(d, /Agreed!/), 'a comment notification opens the photo, the sheet and the thread');
+  H.check((await d.page.getByTestId('comments-sheet').count()) === 1, 'with the comments sheet open');
+  await d.ctx.close();
+  const u = social({ replies: true }); const e = await open(u, `/story/${L.STORY}/photo/${pid(2)}?comment=${uuid(99)}`);
+  H.check(await sees(e, /That comment isn't available any more\./), 'a comment that is gone says so kindly');
+  await e.ctx.close();
 });
 
 await H.section('circle screen: the streak card shows current and longest', async () => {
