@@ -1,6 +1,7 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { useCallback, useState } from 'react';
+import { useColorScheme, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { ThemedText } from '@/components/themed-text';
@@ -8,6 +9,7 @@ import { Screen } from '@/components/ui/screen';
 import { AuthProvider, useAuth } from '@/features/auth/provider';
 import { CaptchaProvider } from '@/features/captcha/provider';
 import { NotificationsBridge } from '@/features/notifications/bridge';
+import { LaunchScreen } from '@/features/loading/launch-screen';
 import { ServiceGate } from '@/features/service/provider';
 import { Colors } from '@/constants/theme';
 import { getEnv } from '@/lib/env';
@@ -23,9 +25,15 @@ function navTheme(scheme: 'light' | 'dark') {
 /** Route groups are guarded by the session state: a user can only ever mount the group their state allows. */
 function RootNavigator() {
   const { route } = useAuth();
-  if (route === 'splash') return null; // the native splash stays visible until the session is restored
-  SplashScreen.hide();
+  const [launching, setLaunching] = useState(true);
+  const launched = useCallback(() => setLaunching(false), []);
+  // The branded launch screen takes over from the native splash on our own first frame and fades out the moment the session is known.
+  // It covers the app, never delays it: the stack below is mounted and usable as soon as `route` leaves 'splash'.
+  const launch = launching ? <LaunchScreen ready={route !== 'splash'} onDone={launched} /> : null;
+  if (route !== 'splash') SplashScreen.hide();
   return (
+    <View style={{ flex: 1 }}>
+      {route === 'splash' ? null : (
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Protected guard={route === 'auth'}>
         <Stack.Screen name="(auth)" />
@@ -43,6 +51,9 @@ function RootNavigator() {
         <Stack.Screen name="deleting" />
       </Stack.Protected>
     </Stack>
+      )}
+      {launch}
+    </View>
   );
 }
 

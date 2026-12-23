@@ -43,7 +43,7 @@ function Star({ x, y, s, phase, t }: { x: number; y: number; s: number; phase: n
 }
 
 /** The sky behind the greeting: sunrise, warm daylight, sunset or a starry night, in the viewer's own local time. One slow shared value drives it; it stops when the screen is hidden. */
-export function HomeAtmosphere({ period, height = 230 }: { period: Period; height?: number }) {
+export function HomeAtmosphere({ period, height = 230, hideSun = false }: { period: Period; height?: number; hideSun?: boolean }) {
   const theme = useTheme();
   const reduced = useReducedMotion();
   const active = useScreenActive();
@@ -69,9 +69,9 @@ export function HomeAtmosphere({ period, height = 230 }: { period: Period; heigh
     <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.wrap, { height }]}>
       {colors.map((c, i) => <View key={i} style={{ flex: 1, backgroundColor: c }} />)}
       {night ? stars.map((s, i) => <Star key={i} {...s} t={t} />) : null}
-      <Animated.View style={[styles.sun, sunPos, glow, night ? { backgroundColor: '#F7EBCB', boxShadow: '0 0 28px 10px rgba(247,235,203,0.35)' } : { backgroundColor: sunColor, boxShadow: `0 0 46px 22px ${sunColor}66` }]}>
+      {hideSun ? null : <Animated.View style={[styles.sun, sunPos, glow, night ? { backgroundColor: '#F7EBCB', boxShadow: '0 0 28px 10px rgba(247,235,203,0.35)' } : { backgroundColor: sunColor, boxShadow: `0 0 46px 22px ${sunColor}66` }]}>
         {night ? <View style={[styles.bite, { backgroundColor: sky.stops[0] }]} /> : null}
-      </Animated.View>
+      </Animated.View>}
       <View style={[styles.ridge, { borderBottomColor: sky.ridge, left: '-18%', borderLeftWidth: 190, borderRightWidth: 190, borderBottomWidth: 78 }]} />
       <View style={[styles.ridge, { borderBottomColor: sky.ridge2, left: '34%', borderLeftWidth: 210, borderRightWidth: 210, borderBottomWidth: 62 }]} />
       <View style={[styles.fade, { backgroundColor: theme.background }]} />

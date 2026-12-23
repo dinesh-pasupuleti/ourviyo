@@ -12,6 +12,8 @@ import { selectionFeedback } from '@/lib/haptics';
 import { useResource } from '../circles/use-resource.ts';
 import { localDateIn } from '../photos/eligibility.ts';
 import { useSubmissionOptions, useViewerTimeZone } from '../photos/hooks';
+import { Crossfade } from '@/features/loading/crossfade';
+
 import { fetchParticipation } from './api.ts';
 import { CaptureCard } from './capture-card';
 import { FriendUniverse } from './friend-universe';
@@ -46,8 +48,10 @@ export function CircleFocus({ circles, me, picked, onPick }: { circles: readonly
           })}
         </ScrollView>
       ) : null}
+      <Crossfade id={circle.id} style={styles.stack}>
       <CaptureCard option={option} loading={options.resource.status === 'loading'} tz={tz} localDate={localDate} circleName={circle.name} />
       <Participation key={`${circle.id}:${localDate}`} circleId={circle.id} circleName={circle.name} localDate={localDate} isOwner={circle.ownerId === me} />
+      </Crossfade>
     </Animated.View>
   );
 }

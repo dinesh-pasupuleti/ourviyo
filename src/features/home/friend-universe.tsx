@@ -7,6 +7,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Radius, Spacing } from '@/constants/theme';
+import { SkeletonBlock, SkeletonGroup } from '@/features/loading/skeleton';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { useTheme } from '@/hooks/use-theme';
 import { selectionFeedback } from '@/lib/haptics';
@@ -53,7 +54,7 @@ export function FriendUniverse({ circleName, isOwner, onInvite, data, loading, f
       <View style={styles.head}>
         <ThemedText type="heading" style={styles.title}>{`${circleName} today`}</ThemedText>
       </View>
-      {loading && !data ? <ThemedText themeColor="textSecondary">Checking who has shared…</ThemedText> : null}
+      {loading && !data ? <SkeletonGroup label="Checking who has shared"><View style={{ alignItems: 'center', gap: Spacing.two }}><SkeletonBlock h={110} round /><SkeletonBlock w="40%" h={12} /></View></SkeletonGroup> : null}
       {failed && !data ? (
         <>
           <ThemedText themeColor="textSecondary">We couldn’t check who has shared just now.</ThemedText>

@@ -5,7 +5,8 @@ import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { ErrorRetry, Loading } from '@/components/ui/status-views';
+import { ErrorRetry } from '@/components/ui/status-views';
+import { SkeletonSection } from '@/features/loading/skeleton';
 import { Spacing } from '@/constants/theme';
 
 import { RetryImage } from '../components/retry-image';
@@ -71,7 +72,7 @@ export function TodayCard({ focusCircleId = null }: { focusCircleId?: string | n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stateKey]);
 
-  if (sections.resource.status === 'loading' || options.resource.status === 'loading') return <Loading label="Checking today" />;
+  if (sections.resource.status === 'loading' || options.resource.status === 'loading') return <SkeletonSection label="Checking today" lines={2} />;
   if (sections.resource.status === 'error') return <ErrorRetry message={sections.resource.failure.message} onRetry={refresh} />;
   if (options.resource.status === 'error') return <ErrorRetry message={options.resource.failure.message} onRetry={refresh} />;
 

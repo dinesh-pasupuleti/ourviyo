@@ -9,7 +9,9 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PressableScale } from '@/components/ui/pressable-scale';
 import { Screen } from '@/components/ui/screen';
-import { ErrorRetry, Loading } from '@/components/ui/status-views';
+import { ErrorRetry } from '@/components/ui/status-views';
+import { useOnline } from '@/features/loading/foreground.ts';
+import { HomeSkeleton } from '@/features/loading/skeleton';
 import { useTheme } from '@/hooks/use-theme';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { HomeAtmosphere, skyTextColor } from '@/features/home/atmosphere';
@@ -57,6 +59,7 @@ export function MyCirclesScreen() {
   const profile = state.status === 'signedIn' && state.profile.kind === 'ready' ? state.profile.profile : null;
   const circles = useMyCircles();
   const incoming = useIncomingTransfers();
+  const online = useOnline();
   const { refetch: refetchCircles } = circles;
   const { refetch: refetchIncoming } = incoming;
   const refetchBoth = useCallback(async () => {
@@ -104,7 +107,13 @@ export function MyCirclesScreen() {
           }
         />
       ))}
-      {circles.resource.status === 'loading' ? <Loading label="Loading your circles" /> : null}
+      {!online || (circles.resource.status === 'ready' && circles.resource.stale) ? (
+        <View style={styles.stale}>
+          <Banner kind="info" message={!online ? "You're offline. Showing what we last loaded; it updates when you're back." : "We couldn't refresh just now. Showing what we last loaded."} />
+          {online ? <Button label="Try again" variant="secondary" size="sm" onPress={() => void refetchBoth()} /> : null}
+        </View>
+      ) : null}
+      {circles.resource.status === 'loading' ? <HomeSkeleton /> : null}
       {circles.resource.status === 'error' ? <ErrorRetry message={circles.resource.failure.message} onRetry={() => void circles.refetch()} /> : null}
       {list && list.length === 0 ? (
         <>
@@ -153,6 +162,7 @@ const styles = StyleSheet.create({
   greet: { flex: 1, gap: 2 },
   profileBtn: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   list: { gap: Spacing.three },
+  stale: { gap: Spacing.two },
   actions: { gap: Spacing.two },
   steps: { gap: Spacing.two },
   step: { borderWidth: 1, borderRadius: Radius.md, padding: Spacing.three, gap: 2 },

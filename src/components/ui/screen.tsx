@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useSharedValue } from 'react-native-reanimated';
+import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Layout, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { PullSun } from '@/features/loading/pull-sun';
+import { pullProgress, shouldRefresh } from '@/features/loading/pull.ts';
 import { refreshVisible } from '@/lib/refresh';
 
 export type ScreenProps = { children: ReactNode; backdrop?: ReactNode; scroll?: boolean; centered?: boolean; refreshable?: boolean };
@@ -19,18 +22,31 @@ const KEYBOARD_DISMISS = Platform.OS === 'web' ? 'none' : 'on-drag';
 export function Screen({ children, backdrop, scroll = true, centered = false, refreshable = false }: ScreenProps) {
   const theme = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const refresh = () => {
+  const pull = useSharedValue(0);
+  const busy = useRef(false);
+  const refresh = useCallback(() => {
+    if (busy.current) return;
+    busy.current = true;
     setRefreshing(true);
-    void refreshVisible().finally(() => setRefreshing(false));
-  };
+    void refreshVisible().finally(() => {
+      busy.current = false;
+      setRefreshing(false);
+    });
+  }, []);
+  // The branded sun follows the pull wherever the list can be pulled past its top (iPhone, iPhone web app). Android's own gesture still starts the refresh;
+  // the iPhone web app has no native pull-to-refresh, so releasing a long enough pull starts it here.
+  const onScroll = refreshable ? (e: NativeSyntheticEvent<NativeScrollEvent>) => { pull.set(pullProgress(e.nativeEvent.contentOffset.y)); } : undefined;
+  const onEnd = refreshable && Platform.OS === 'web' ? (e: NativeSyntheticEvent<NativeScrollEvent>) => { if (shouldRefresh(e.nativeEvent.contentOffset.y)) refresh(); } : undefined;
   const body = <View style={[styles.body, centered && styles.centered]}>{children}</View>;
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: theme.background }]}>
       {backdrop}
+      {refreshable ? <PullSun progress={pull} refreshing={refreshing} /> : null}
       <KeyboardAvoidingView style={styles.fill} behavior="padding">
         {scroll ? (
           <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode={KEYBOARD_DISMISS} showsVerticalScrollIndicator={false}
-            refreshControl={refreshable ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} /> : undefined}>
+            onScroll={onScroll} onScrollEndDrag={onEnd} scrollEventThrottle={16}
+            refreshControl={refreshable && Platform.OS !== 'web' ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="transparent" colors={['transparent']} progressBackgroundColor="transparent" /> : undefined}>
             {body}
           </ScrollView>
         ) : (

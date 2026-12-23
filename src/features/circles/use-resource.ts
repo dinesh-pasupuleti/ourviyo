@@ -8,7 +8,7 @@ import { subscribeRefresh } from '@/lib/refresh';
 import { subscribeNotificationArrived } from '../notifications/events.ts';
 import type { AuthFailure } from '../auth/errors.ts';
 
-export type Resource<T> = { status: 'loading' } | { status: 'ready'; data: T; at: number } | { status: 'error'; failure: AuthFailure };
+export type Resource<T> = { status: 'loading' } | { status: 'ready'; data: T; at: number; stale?: AuthFailure } | { status: 'error'; failure: AuthFailure };
 
 /**
  * Loads data into component state (never a module-level cache, so nothing outlives the screen, sign-out or revoked
@@ -33,7 +33,8 @@ export function useResource<T>(load: () => Promise<Result<T>>): { resource: Reso
     const mine = ++seq.current;
     const res = await loadRef.current();
     if (mine !== seq.current) return;
-    setResource(res.ok ? { status: 'ready', data: res.value, at: Date.now() } : { status: 'error', failure: res.failure });
+    // A failed refresh never throws away what is already on screen: the content stays, marked `stale`, until an answer arrives.
+    setResource((prev) => (res.ok ? { status: 'ready', data: res.value, at: Date.now() } : prev.status === 'ready' ? { ...prev, stale: res.failure } : { status: 'error', failure: res.failure }));
   }, []);
   useFocusEffect(
     useCallback(() => {
