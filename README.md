@@ -232,7 +232,11 @@ Each circle's day deterministically gets one of six themes. The same day looks t
 <td align="center"><img src="docs/assets/readme/settings.webp" width="180" alt="Profile and settings with Edit profile picture"><br><sub>Profile and settings</sub></td>
 <td align="center"><img src="docs/assets/readme/avatar-editor.webp" width="180" alt="Profile picture options"><br><sub>Edit profile picture</sub></td>
 <td align="center"><img src="docs/assets/readme/avatars.webp" width="180" alt="Twenty built-in avatars"><br><sub>20 built-in avatars</sub></td>
+<td align="center"><img src="docs/assets/readme/avatar-crop.webp" width="180" alt="Round crop preview with drag and zoom controls"><br><sub>Round crop and zoom</sub></td>
+</tr>
+<tr>
 <td align="center"><img src="docs/assets/readme/skeleton.webp" width="180" alt="Warm Home skeleton placeholders"><br><sub>Home skeleton</sub></td>
+<td></td><td></td><td></td>
 </tr>
 </table>
 

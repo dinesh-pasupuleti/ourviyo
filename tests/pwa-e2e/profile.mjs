@@ -105,4 +105,35 @@ await H.section('display name: edit, validate, reflect', async () => {
   await a.ctx.close();
 });
 
+await H.section('crop screen: zoom controls never overlap the label, on small Android and iPhone sizes', async () => {
+  for (const [w, h, name] of [[320, 568, 'small Android / iPhone SE 1'], [360, 640, 'Android 360x640'], [375, 667, 'iPhone SE'], [393, 852, 'iPhone 15'], [412, 915, 'large Android']]) {
+    const a = await H.app(b, { tz: 'Europe/London' });
+    await a.page.setViewportSize({ width: w, height: h });
+    await sees(a, /Capture your moment/);
+    await open(a);
+    await a.page.getByRole('button', { name: 'Edit profile picture' }).first().click();
+    await sees(a, /Choose from gallery/);
+    let fc = a.page.waitForEvent('filechooser', { timeout: 15000 }).catch(() => null);
+    await a.page.getByRole('button', { name: 'Choose from gallery' }).click();
+    let chooser = await fc;
+    if (!chooser) { fc = a.page.waitForEvent('filechooser'); await a.page.locator('[data-ourviyo-dialog] button').filter({ hasText: /Open/ }).click(); chooser = await fc; }
+    await chooser.setFiles(`${L.FIXTURES}/gps.jpg`);
+    await sees(a, /Position your picture/, 30000);
+    await a.page.getByRole('button', { name: 'Zoom in' }).click();
+    const r = async (loc) => loc.first().boundingBox();
+    const out = await r(a.page.getByRole('button', { name: 'Zoom out' }));
+    const inn = await r(a.page.getByRole('button', { name: 'Zoom in' }));
+    const label = await r(a.page.getByText(/^Zoom \d+%$/));
+    const gap1 = label.x - (out.x + out.width), gap2 = inn.x - (label.x + label.width);
+    H.check(gap1 >= 4 && gap2 >= 4, `${name}: label clear of both buttons (gaps ${Math.round(gap1)} and ${Math.round(gap2)} px)`);
+    H.check(out.width >= 44 && out.height >= 44 && inn.width >= 44 && inn.height >= 44, `${name}: touch targets at least 44 px`);
+    H.check(out.x >= 0 && inn.x + inn.width <= w, `${name}: inside the screen width`);
+    const useBtn = await r(a.page.getByRole('button', { name: 'Use this picture' }));
+    H.check(useBtn.x >= 0 && useBtn.x + useBtn.width <= w, `${name}: Use this picture fits`);
+    H.check(await a.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${name}: no sideways scroll`);
+    if (w === 393) await a.page.screenshot({ path: `${L.WORK}/shots/profile-crop-fixed.png` });
+    await a.ctx.close();
+  }
+});
+
 srv.close(); await b.close(); process.exit(H.bad ? 1 : 0);

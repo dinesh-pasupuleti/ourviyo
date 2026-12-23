@@ -4,6 +4,7 @@ import { PanResponder, StyleSheet, useWindowDimensions, View } from 'react-nativ
 
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
+import { PressableScale } from '@/components/ui/pressable-scale';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -52,10 +53,10 @@ export function AvatarCrop({ photo, busy, onConfirm, onCancel }: { photo: { uri:
         testID="avatar-crop">
         <Image source={{ uri: photo.uri }} contentFit="fill" style={{ position: 'absolute', width: w * scale, height: h * scale, left: view / 2 + c.dx - (w * scale) / 2, top: view / 2 + c.dy - (h * scale) / 2 }} />
       </View>
-      <View style={styles.zoom}>
-        <View style={styles.zoomBtn}><Button label="−" variant="secondary" size="sm" onPress={() => zoomBy(-0.25)} disabled={c.zoom <= 1} accessibilityLabel="Zoom out" /></View>
-        <ThemedText type="caption" themeColor="textSecondary" style={styles.zoomText}>{`Zoom ${Math.round(c.zoom * 100)}%`}</ThemedText>
-        <View style={styles.zoomBtn}><Button label="+" variant="secondary" size="sm" onPress={() => zoomBy(0.25)} disabled={c.zoom >= MAX_ZOOM} accessibilityLabel="Zoom in" /></View>
+      <View style={[styles.zoom, { width: view }]}>
+        <ZoomButton label="−" a11y="Zoom out" disabled={c.zoom <= 1} onPress={() => zoomBy(-0.25)} />
+        <ThemedText type="caption" themeColor="textSecondary" style={styles.zoomText} numberOfLines={1}>{`Zoom ${Math.round(c.zoom * 100)}%`}</ThemedText>
+        <ZoomButton label="+" a11y="Zoom in" disabled={c.zoom >= MAX_ZOOM} onPress={() => zoomBy(0.25)} />
       </View>
       <Button label="Use this picture" loading={busy} onPress={() => onConfirm(cropRect(w, h, view, c))} />
       <Button label="Cancel" variant="ghost" onPress={onCancel} disabled={busy} />
@@ -63,11 +64,23 @@ export function AvatarCrop({ photo, busy, onConfirm, onCancel }: { photo: { uri:
   );
 }
 
+/** A round 48 pt control: fixed size, so it can never grow into the label beside it (the shared Button has a minimum width of 120). */
+function ZoomButton({ label, a11y, disabled, onPress }: { label: string; a11y: string; disabled: boolean; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <PressableScale accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+      style={[styles.zoomBtn, { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong, opacity: disabled ? 0.4 : 1 }]}>
+      <ThemedText type="heading" style={styles.zoomGlyph}>{label}</ThemedText>
+    </PressableScale>
+  );
+}
+
 const styles = StyleSheet.create({
   wrap: { gap: Spacing.three, alignItems: 'center' },
   center: { textAlign: 'center' },
   circle: { overflow: 'hidden', borderWidth: 3 },
-  zoom: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  zoomBtn: { width: 72 },
-  zoomText: { minWidth: 90, textAlign: 'center' },
+  zoom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
+  zoomBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  zoomGlyph: { textAlign: 'center', lineHeight: 26 },
+  zoomText: { flex: 1, textAlign: 'center' },
 });

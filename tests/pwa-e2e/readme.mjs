@@ -126,4 +126,20 @@ await H.section('reactions and comments', async () => {
   await a.ctx.close();
 });
 
+await H.section('avatar crop', async () => {
+  const a = await H.app(b, { tz: 'Europe/London', path: '/settings' });
+  await sees(a, /Edit profile picture/);
+  await a.page.getByRole('button', { name: 'Edit profile picture' }).first().click();
+  await sees(a, /Choose from gallery/);
+  let fc = a.page.waitForEvent('filechooser', { timeout: 15000 }).catch(() => null);
+  await a.page.getByRole('button', { name: 'Choose from gallery' }).click();
+  let chooser = await fc;
+  if (!chooser) { fc = a.page.waitForEvent('filechooser'); await a.page.locator('[data-ourviyo-dialog] button').filter({ hasText: /Open/ }).click(); chooser = await fc; }
+  await chooser.setFiles(jpg);
+  await sees(a, /Position your picture/, 30000);
+  await a.page.getByRole('button', { name: 'Zoom in' }).click();
+  await shot(a, 'avatar-crop', 1200);
+  await a.ctx.close();
+});
+
 srv.close(); await b.close(); process.exit(H.bad ? 1 : 0);
