@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(62);
+select plan(63);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
