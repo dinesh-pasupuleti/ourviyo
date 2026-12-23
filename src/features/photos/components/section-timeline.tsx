@@ -14,7 +14,7 @@ const GLYPH: Record<DisplayState, string> = { upcoming: '○', active: '●', up
 
 const spoken = (v: SectionView): string => `Moment ${v.section} of ${v.sectionCount}, ${v.window}, ${v.label}`;
 
-export function SectionTimeline({ circleName, day, urlFor, onAdd }: { circleName: string; day: CircleDay; urlFor: (postId: string) => string | null; onAdd: () => void }) {
+export function SectionTimeline({ circleName, day, urlFor, onAdd }: { circleName: string; day: CircleDay; urlFor: (postId: string) => string | null; onAdd?: () => void }) {
   const theme = useTheme();
   return (
     <Card>
@@ -57,7 +57,7 @@ export function SectionTimeline({ circleName, day, urlFor, onAdd }: { circleName
               </View>
               {v.state === 'shared' && v.postId ? <RetryImage postId={v.postId} variant="thumb" uri={urlFor(v.postId)} label={`Your photo for moment ${v.section}`} compact rounded style={styles.thumb} /> : null}
             </View>
-            {v.canAdd ? <Button label="Add moment" accessibilityLabel={`Add moment to ${circleName}`} onPress={onAdd} /> : null}
+            {v.canAdd && onAdd ? <Button label="Add moment" accessibilityLabel={`Add moment to ${circleName}`} onPress={onAdd} /> : null}
           </View>
         );
       })}

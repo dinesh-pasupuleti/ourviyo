@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 24 December 2026
+Last updated: 25 December 2026
 
 ## Who runs Ourviyo
 
@@ -9,6 +9,8 @@ Ourviyo is a small private photo journal run by an individual developer. To ask 
 ## What we store
 
 Your email address, display name, time zone, and the time you confirmed you are 18 or older.
+
+If you add one: your profile picture, either a small square image (about 256 pixels, with its location and camera details removed) or the number of a built-in avatar. Only you and people who share a circle with you (or a day’s story with you) can see it, and blocking hides it in both directions. A replaced or removed picture, and your picture when you delete your account, is deleted from storage.
 
 The photos and captions you share, the time each photo was taken, and which circle it went to.
 

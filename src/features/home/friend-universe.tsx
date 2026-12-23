@@ -24,7 +24,7 @@ function Halo({ d, color, t }: { d: number; color: string; t: { value: number } 
  * Friend Universe: the circle's people around its centre; those who shared today glow. Only WHO shared (never what), only people the viewer may see
  * (the database leaves out anyone blocked either way). Tapping a person says it in words; a list is one tap away (and what screen readers get).
  */
-export function FriendUniverse({ circleName, data, loading, failed, onRetry }: { circleName: string; data: Participation | null; loading: boolean; failed: boolean; onRetry: () => void }) {
+export function FriendUniverse({ circleName, isOwner, onInvite, data, loading, failed, onRetry }: { circleName: string; isOwner: boolean; onInvite: () => void; data: Participation | null; loading: boolean; failed: boolean; onRetry: () => void }) {
   const theme = useTheme();
   const reduced = useReducedMotion();
   const active = useScreenActive();
@@ -96,6 +96,16 @@ export function FriendUniverse({ circleName, data, loading, failed, onRetry }: {
           )}
           {!asList && who ? <ThemedText type="bodyStrong" style={styles.center} accessibilityLiveRegion="polite" testID="universe-who">{said(who)}</ThemedText> : null}
           {!asList && !who && people.length > 1 ? <ThemedText type="micro" themeColor="textSecondary" style={styles.center}>Tap a friend to see if they shared today (only whether, never what).</ThemedText> : null}
+          {people.length === 1 ? (
+            isOwner ? (
+              <>
+                <ThemedText themeColor="textSecondary">It’s just you so far. Invite a friend to see who shares each day.</ThemedText>
+                <Button label="Invite friends" onPress={onInvite} />
+              </>
+            ) : (
+              <ThemedText themeColor="textSecondary">It’s just you so far. Ask the circle’s owner to invite more friends.</ThemedText>
+            )
+          ) : null}
           {people.length > 1 ? <Button label={asList ? 'Show as circle' : 'Show as list'} variant="ghost" size="sm" onPress={() => setAsList(!asList)} /> : null}
         </>
       ) : null}

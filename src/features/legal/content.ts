@@ -9,13 +9,14 @@ const CONTACT = SUPPORT_EMAIL ? `email ${SUPPORT_EMAIL}` : 'use the contact addr
 
 export const PRIVACY: LegalDoc = {
   title: 'Privacy policy',
-  updated: '24 December 2026',
+  updated: '25 December 2026',
   sections: [
     { heading: 'Who runs Ourviyo', body: [`Ourviyo is a small ${REGISTRATION_OPEN ? 'private' : 'invitation-only'} photo journal run by an individual developer. To ask a question or make a request, ${CONTACT}.`] },
     {
       heading: 'What we store',
       body: [
         'Your email address, display name, time zone, and the time you confirmed you are 18 or older.',
+        'If you add one: your profile picture, either a small square image (about 256 pixels, with its location and camera details removed) or the number of a built-in avatar. Only you and people who share a circle with you (or a day\u2019s story with you) can see it, and blocking hides it in both directions. A replaced or removed picture, and your picture when you delete your account, is deleted from storage.',
         'The photos and captions you share, the time each photo was taken, and which circle it went to.',
         'Circle memberships, invitations (stored in scrambled form), people you block, and photos and comments you report.',
         'The reactions and comments you add to photos, with your name and the time.',

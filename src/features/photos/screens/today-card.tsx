@@ -22,7 +22,7 @@ import { waitingText } from '../waiting.ts';
  * on a legacy whole-day window. Everything comes from the server; the device clock only words countdowns, and the screen
  * asks again at the next boundary and when the app returns to the foreground.
  */
-export function TodayCard() {
+export function TodayCard({ focusCircleId = null }: { focusCircleId?: string | null } = {}) {
   const router = useRouter();
   const tz = useViewerTimeZone();
   const circles = useMyCircles();
@@ -79,7 +79,7 @@ export function TodayCard() {
     <View style={styles.stack}>
       <ThemedText type="heading">Today’s moments</ThemedText>
       {days.map((d) => (
-        <SectionTimeline key={d.circleId} circleName={list.find((c) => c.id === d.circleId)?.name ?? 'Circle'} day={d} urlFor={url} onAdd={add} />
+        <SectionTimeline key={d.circleId} circleName={list.find((c) => c.id === d.circleId)?.name ?? 'Circle'} day={d} urlFor={url} onAdd={d.circleId === focusCircleId ? undefined : add} />
       ))}
       {legacy.kind !== 'none' ? (
         <Card>
@@ -97,7 +97,7 @@ export function TodayCard() {
               ))}
             </View>
           ) : null}
-          {legacy.kind === 'open' ? <Button label="Add a photo" onPress={add} /> : null}
+          {legacy.kind === 'open' && opts.some((o) => o.sectionCount === null && o.circleId !== focusCircleId && o.hasWindow && o.remaining > 0 && o.closesAtMs > legacyNow) ? <Button label="Add a photo" onPress={add} /> : null}
         </Card>
       ) : null}
       {waiting.map((w) => {

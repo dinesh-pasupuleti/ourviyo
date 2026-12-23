@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -16,14 +16,13 @@ import { fetchParticipation } from './api.ts';
 import { CaptureCard } from './capture-card';
 import { FriendUniverse } from './friend-universe';
 
-type Circle = { id: string; name: string };
+type Circle = { id: string; name: string; ownerId: string };
 
 /** Today in one circle: what you can do (capture, with progress and time) and what your friends are doing (Friend Universe). With several circles, chips switch between them. */
-export function CircleFocus({ circles }: { circles: readonly Circle[] }) {
+export function CircleFocus({ circles, me, picked, onPick }: { circles: readonly Circle[]; me: string | null; picked: string | null; onPick: (id: string) => void }) {
   const theme = useTheme();
   const reduced = useReducedMotion();
   const tz = useViewerTimeZone();
-  const [picked, setPicked] = useState<string | null>(null);
   const circle = circles.find((c) => c.id === picked) ?? circles[0];
   const options = useSubmissionOptions();
   const opts = options.resource.status === 'ready' ? options.resource.data : [];
@@ -39,7 +38,7 @@ export function CircleFocus({ circles }: { circles: readonly Circle[] }) {
           {circles.map((c) => {
             const on = c.id === circle.id;
             return (
-              <Pressable key={c.id} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${c.name}${on ? ', showing' : ''}`} onPress={() => { selectionFeedback(); setPicked(c.id); }}
+              <Pressable key={c.id} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${c.name}${on ? ', showing' : ''}`} onPress={() => { selectionFeedback(); onPick(c.id); }}
                 style={[styles.chip, { backgroundColor: on ? theme.primary : theme.backgroundElement, borderColor: on ? theme.primary : theme.border }]}>
                 <ThemedText type="bodyStrong" style={{ color: on ? theme.onPrimary : theme.text }} numberOfLines={1}>{c.name}</ThemedText>
               </Pressable>
@@ -48,12 +47,13 @@ export function CircleFocus({ circles }: { circles: readonly Circle[] }) {
         </ScrollView>
       ) : null}
       <CaptureCard option={option} loading={options.resource.status === 'loading'} tz={tz} localDate={localDate} circleName={circle.name} />
-      <Participation key={`${circle.id}:${localDate}`} circleId={circle.id} circleName={circle.name} localDate={localDate} />
+      <Participation key={`${circle.id}:${localDate}`} circleId={circle.id} circleName={circle.name} localDate={localDate} isOwner={circle.ownerId === me} />
     </Animated.View>
   );
 }
 
-function Participation({ circleId, circleName, localDate }: { circleId: string; circleName: string; localDate: string }) {
+function Participation({ circleId, circleName, localDate, isOwner }: { circleId: string; circleName: string; localDate: string; isOwner: boolean }) {
+  const router = useRouter();
   const { resource, refetch } = useResource(() => fetchParticipation(circleId, localDate));
   const seen = useRef(false);
   useFocusEffect(
@@ -62,7 +62,7 @@ function Participation({ circleId, circleName, localDate }: { circleId: string; 
       seen.current = true;
     }, [refetch]),
   );
-  return <FriendUniverse circleName={circleName} data={resource.status === 'ready' ? resource.data : null} loading={resource.status === 'loading'} failed={resource.status === 'error'} onRetry={() => void refetch()} />;
+  return <FriendUniverse circleName={circleName} isOwner={isOwner} onInvite={() => router.push(`/circles/${circleId}/invite`)} data={resource.status === 'ready' ? resource.data : null} loading={resource.status === 'loading'} failed={resource.status === 'error'} onRetry={() => void refetch()} />;
 }
 
 const styles = StyleSheet.create({

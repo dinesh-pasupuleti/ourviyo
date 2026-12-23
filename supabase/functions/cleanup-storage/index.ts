@@ -14,6 +14,9 @@ const NONCE = /^[0-9a-f]{64}$/;
 // defence in depth: the same immutable path shape the database enforces, re-checked before any deletion
 const PATH = /^[0-9a-f-]{36}\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(display|thumb)\.(webp|jpg)$/;
 
+// the bucket follows from the path shape (the database queued only these two shapes, and re-validates them when it hands rows out)
+const AVATAR_PATH = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.webp$/;
+
 type Row = { claim_id: string; id: number; path: string };
 
 function reply(status: number, body: Record<string, unknown>): Response {
@@ -87,9 +90,9 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
   for (const row of rows) {
     if (Date.now() - started > TIME_BUDGET_MS) { skipped += 1; continue; }   // left leased; reclaimed after the lease expires
     let errorClass: string | null = null;
-    if (!PATH.test(row.path)) errorClass = 'invalid_path';
+    if (!PATH.test(row.path) && !AVATAR_PATH.test(row.path)) errorClass = 'invalid_path';
     else try {
-      const res = await withTimeout(admin.storage.from('photos').remove([row.path]), PER_CALL_TIMEOUT_MS);   // exactly ONE path per call
+      const res = await withTimeout(admin.storage.from(AVATAR_PATH.test(row.path) ? 'avatars' : 'photos').remove([row.path]), PER_CALL_TIMEOUT_MS);   // exactly ONE path per call
       if (res.error && !isNotFound(res.error)) errorClass = 'storage_error';
     } catch (e) {
       errorClass = e instanceof CallTimeout ? 'timeout' : 'storage_exception';

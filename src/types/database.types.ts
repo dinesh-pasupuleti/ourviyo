@@ -1498,6 +1498,11 @@ export type Database = {
         Returns: { current_streak: number; last_complete_date: string | null; longest_streak: number; today_complete: boolean }[]
       }
       get_mystery_photos: { Args: { p_circle?: string }; Returns: Json }
+      get_avatars: { Args: { p_users: string[] }; Returns: { user_id: string; avatar_path: string | null }[] }
+      authorize_avatar_access: { Args: { p_users: string[] }; Returns: { user_id: string; path: string }[] }
+      begin_avatar_upload: { Args: Record<PropertyKey, never>; Returns: string }
+      set_avatar: { Args: { p_kind: string; p_value?: string }; Returns: string }
+      set_display_name: { Args: { p_name: string }; Returns: string }
       get_circle_participation: { Args: { p_circle: string; p_date: string }; Returns: Json }
       get_circle_milestones: { Args: Record<PropertyKey, never>; Returns: { circle_id: string; circle_name: string; created_on: string; photo_total: number }[] }
       mark_story_opened: { Args: { p_story: string }; Returns: undefined }

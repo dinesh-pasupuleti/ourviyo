@@ -105,6 +105,17 @@ insert into zz_allowed_execute values ('public.mark_story_opened(uuid)'::regproc
 insert into zz_allowed_execute values ('private.api_mark_story_opened(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_opened_stories(uuid[])'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_opened_stories(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_avatars(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_avatars(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.authorize_avatar_access(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_authorize_avatar_access(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.begin_avatar_upload()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_begin_avatar_upload()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.set_avatar(text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_avatar(text,text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.set_display_name(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_set_display_name(text)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.can_write_avatar(text)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_circle_participation(uuid,date)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_circle_participation(uuid,date)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.get_circle_milestones()'::regprocedure, 'authenticated');

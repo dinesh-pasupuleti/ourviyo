@@ -198,7 +198,7 @@ export async function sendWebPush(
         'Content-Encoding': 'aes128gcm',
         'Content-Type': 'application/octet-stream',
         TTL: String(message.ttl_seconds),
-        // both kinds are visible alerts tied to a time of day: with 'normal' a push service may hold the 8 AM highlight back to
+        // both kinds are visible alerts tied to a time of day: with 'normal' a push service may hold the 6 AM highlight back to
         // save battery on an idle, locked phone
         Urgency: 'high',
       },

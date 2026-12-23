@@ -53,7 +53,7 @@ Never paste a key or file content into chat.
    - Create a circle; join it from the second account (code and `ourviyo://join` link).
    - Share a camera photo and a library photo; check orientation, replace one, delete one; try with the network off.
    - Settings: turn on notifications (system prompt appears only from "Turn on"); set and clear quiet hours.
-   - Next morning after 8 AM: open the highlight, play it, open the collage and a photo, open Memories.
+   - Next morning after 6 AM: open the highlight, play it, open the collage and a photo, open Memories.
    - Large text, dark mode, Android back button on each screen; app switcher shows no photo; sign out.
 8. **Push on the phone:** reminders need the kill switch ON in `ourviyo-dev`. Tell Claude when you are ready; it is turned on for a short, agreed window around a reminder time and then off.
 9. **After 1 to 8 pass:** on the page in step 1, disable the legacy `anon` and `service_role` keys (reversible there), then tell Claude to re-verify.

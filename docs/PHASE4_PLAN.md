@@ -1,5 +1,7 @@
 # Ourviyo: Phase 4 plan, daily photo capture and submission
 
+> **Historical.** Any individual 8 AM reveal in this plan was replaced on 2026-12-22 by the approved simultaneous circle-wide **6 AM** reveal (see `docs/PRD.md` and `docs/ARCHITECTURE.md`).
+
 > **Status (2026-12-11): Phase 4 engineering implementation is CLOSED.** All owner-run suites pass against the deployed backend (section 0.13). Physical-device testing is **deferred by owner decision** to the consolidated pre-beta pass (`docs/PRE_BETA_MANUAL_TESTING.md`) and is **not claimed**. The text below is kept as the historical record of the proposal and its revisions; where it says "proposal", "not deployed" or "in progress", sections 0.2 to 0.13 are authoritative.
 
 Revision 2, 2026-12-02. Product decisions D4 (photos), D5 (retention), D6 (pre-reveal visibility), D8 (limits) and D17 (history) are unchanged and preserved; no Phase 4 choice below overrides them. Tags: **[Decision n]** needs your answer (section 10), **[Verify]** a fact to prove in the first device spike, **[Approval]** a dependency, hosted change or cost. **Out of scope:** highlight story, manifests, finalization and viewing other members' photos (Phase 5); push notifications (Phase 6); Android device testing (deferred pre-beta gate).

@@ -54,8 +54,8 @@
 7. **Privacy**: the app-switcher cover appears on the player, collage and viewer (iOS snapshot timing is best effort); after sign-out no photo remains in any cache; a deleted photo disappears on the next refresh and playback does not continue with it.
 8. **Keep awake**: the screen stays on only while playing in the foreground and is released on pause, backgrounding, end and close (check with a short auto-lock setting).
 9. **Revision during playback**: delete a photo from another phone while a story plays; the player resumes or falls back to the collage with the Updating banner.
-10. **Home and memories**: "arrives at 8:00 AM" in the viewer's own time zone, flipping to ready at the reveal without reopening; the New pill for 24 hours; empty days show nothing; the archive's month headers, circle filter, Jump to month, paging.
-11. **Reveal timing across zones**: two members in different zones see the highlight at their own 8 AM (frozen zones); travel and DST days.
+10. **Home and memories**: "arrives at 6:00 AM" in the viewer's own time zone, flipping to ready at the reveal without reopening; the New pill for 24 hours; empty days show nothing; the archive's month headers, circle filter, Jump to month, paging.
+11. **Reveal timing across zones**: two members in different zones open the highlight together at the circle-wide 6 AM (each sees it in their own time zone); travel and DST days.
 
 ### Both platforms
 - Two-account scenarios from Phase 3 and Phase 4 run once more on the final build (one phone per account is easiest).

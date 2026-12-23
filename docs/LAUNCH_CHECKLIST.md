@@ -23,7 +23,7 @@ Status: `[x]` done and verified, `[ ]` open. Distribution, any purchase and prod
 - [ ] Production APK installed on the owner's phone; smoke tests passed
 - [ ] Photo end-to-end suite passed (development)
 - [ ] Android device: morning highlight, playback, collage, Memories
-- [ ] Android device: report and block between two accounts; second account sees nothing before 8 AM
+- [ ] Android device: report and block between two accounts; second account sees nothing before the 6 AM reveal
 - [ ] Android device: quiet hours, reminders off, highlights off
 - [ ] Before notifications: make the highlight notification skip stories where everything is hidden from the recipient
 - [ ] Decision: enable production notifications

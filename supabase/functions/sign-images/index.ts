@@ -17,7 +17,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PATH = /^[0-9a-f-]{36}\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(display|thumb)\.(webp|jpg)$/;
 
 type Variant = 'display' | 'thumb';
-type Request = { postIds: string[]; variant: Variant };
+type Request = { kind: 'photos'; postIds: string[]; variant: Variant } | { kind: 'avatars'; userIds: string[] };
+const AVATAR_PATH = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.webp$/;
 
 function reply(status: number, body: Record<string, unknown>, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -65,6 +66,15 @@ function parseRequest(text: string): Request | null {
     return null;
   }
   if (!isRecord(json)) return null;
+  if (Array.isArray(json.user_ids)) {   // profile pictures: the database decides which of these people the caller may see
+    if (json.variant !== 'avatar' || json.user_ids.length < 1 || json.user_ids.length > MAX_IDS) return null;
+    const userIds: string[] = [];
+    for (const id of json.user_ids) {
+      if (typeof id !== 'string' || !UUID.test(id)) return null;
+      userIds.push(id);
+    }
+    return { kind: 'avatars', userIds: [...new Set(userIds)] };
+  }
   const { post_ids: ids, variant } = json;
   if (variant !== 'display' && variant !== 'thumb') return null;
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_IDS) return null;
@@ -73,7 +83,7 @@ function parseRequest(text: string): Request | null {
     if (typeof id !== 'string' || !UUID.test(id)) return null;
     postIds.push(id);
   }
-  return { postIds: [...new Set(postIds)], variant };
+  return { kind: 'photos', postIds: [...new Set(postIds)], variant };
 }
 
 function parseRows(data: unknown): { postId: string; path: string }[] | null {
@@ -84,6 +94,31 @@ function parseRows(data: unknown): { postId: string; path: string }[] | null {
     if (UUID.test(row.post_id) && PATH.test(row.path)) rows.push({ postId: row.post_id, path: row.path });
   }
   return rows;
+}
+
+async function signAvatars(data: unknown, url: string, serviceKey: string): Promise<Response> {
+  if (!Array.isArray(data)) return reply(500, { error: 'server_error' });
+  const rows: { userId: string; path: string }[] = [];
+  for (const row of data) {
+    if (!isRecord(row) || typeof row.user_id !== 'string' || typeof row.path !== 'string') return reply(500, { error: 'server_error' });
+    if (UUID.test(row.user_id) && AVATAR_PATH.test(row.path)) rows.push({ userId: row.user_id, path: row.path });
+  }
+  if (rows.length === 0) return reply(200, { urls: {} });
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const signed = await admin.storage.from('avatars').createSignedUrls(rows.map((r) => r.path), TTL_SECONDS);
+  if (signed.error || !signed.data) {
+    console.error('sign-images: error_class=sign_failed');
+    return reply(500, { error: 'server_error' });
+  }
+  const byPath = new Map<string, string>();
+  for (const s of signed.data) if (!s.error && typeof s.path === 'string' && typeof s.signedUrl === 'string') byPath.set(s.path, s.signedUrl);
+  const urls: Record<string, string> = {};
+  for (const r of rows) {
+    const u = byPath.get(r.path);
+    if (u) urls[r.userId] = u;
+  }
+  console.log(`sign-images: avatars authorized=${rows.length} signed=${Object.keys(urls).length}`);
+  return reply(200, { urls, expires_in: TTL_SECONDS });
 }
 
 async function handle(req: globalThis.Request): Promise<Response> {
@@ -110,7 +145,9 @@ async function handle(req: globalThis.Request): Promise<Response> {
     global: { headers: { Authorization: auth } },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
-  const { data, error } = await asCaller.rpc('authorize_image_access', { p_post_ids: parsed.postIds, p_variant: parsed.variant });
+  const { data, error } = parsed.kind === 'avatars'
+    ? await asCaller.rpc('authorize_avatar_access', { p_users: parsed.userIds })
+    : await asCaller.rpc('authorize_image_access', { p_post_ids: parsed.postIds, p_variant: parsed.variant });
   if (error) {
     const message = error.message ?? '';
     if (message.includes('rate_limited')) {
@@ -123,6 +160,7 @@ async function handle(req: globalThis.Request): Promise<Response> {
     console.error(`sign-images: error_class=authorize_failed code=${error.code ?? 'none'}`);
     return reply(500, { error: 'server_error' });
   }
+  if (parsed.kind === 'avatars') return signAvatars(data, url, serviceKey);
   const rows = parseRows(data);
   if (rows === null) {
     console.error('sign-images: error_class=unexpected_authorize_shape');

@@ -141,6 +141,23 @@ await H.section('celebrations: once, with a warm message, never again', async ()
   await a.ctx.close();
 });
 
+await H.section('alone in a circle: Invite friends; one add action, not three', async () => {
+  const be = H.backend(); be.state.universe = 1; be.state.universePosted = [false]; be.state.circles = be.state.circles.slice(0, 1);
+  const a = await H.app(b, { tz: 'Europe/London', be });
+  H.check(await sees(a, /just you so far/), 'explains that you are alone');
+  H.check((await a.page.getByRole('button', { name: 'Invite friends' }).count()) === 1, 'a prominent Invite friends button');
+  H.check((await a.page.getByText('Add a photo', { exact: true }).count()) === 0 && (await a.page.getByRole('button', { name: /Add moment/ }).count()) === 0, 'no second add button below Capture');
+  H.check((await a.page.getByRole('button', { name: /^Capture your moment/ }).count()) === 1, 'exactly one Capture your moment');
+  await shot(a, 'alone');
+  await a.page.getByRole('button', { name: 'Invite friends' }).click();
+  H.check(await sees(a, /Invite|invite/, 8000) && /\/invite/.test(a.page.url()), 'it opens the existing invite screen');
+  await a.ctx.close();
+  const c = await H.app(b, { tz: 'Europe/London' });
+  await sees(c, /Capture your moment/);
+  H.check((await c.page.getByText('Add a photo', { exact: true }).count()) === 1, 'with two circles, the other circle keeps its own add action');
+  await c.ctx.close();
+});
+
 await H.section('empty states: no circles guides to create or join', async () => {
   const be = H.backend(); be.state.circles = [];
   const a = await H.app(b, { tz: 'Europe/London', be });

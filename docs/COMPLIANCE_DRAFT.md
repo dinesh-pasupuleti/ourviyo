@@ -14,6 +14,6 @@ D13 stays **Unresolved**. A self-declared 18+ checkbox exists in the app (approv
 
 ## Onboarding wording currently implemented (draft, owner to review)
 - Declaration: "I confirm that I am 18 or older." (required; stored only as a timestamp, no date of birth).
-- Data note: "Ourviyo is private by design: only people in your circles see your name or photos, and photos stay hidden until each person's next 8 AM. We store your email, name and time zone to run your account."
+- Data note: "Ourviyo is private by design: only people in your circles see your name or photos, and photos stay hidden until the circle's shared 6 AM reveal. We store your email, name and time zone to run your account."
 - Settings placeholder: "The privacy policy and terms will be published before the beta opens to more people."
 Not yet present: links to a privacy policy and terms (they do not exist), consent logging beyond the declaration timestamp.

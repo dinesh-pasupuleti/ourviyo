@@ -242,3 +242,7 @@ Public social feed, direct messaging, multiple-admin management, web app, server
 
 ## 7. Traceability
 The earlier open-question lists (Q1–Q36, K1–K7) are consolidated into the decisions above: eligibility, travel, time zones, deadlines and freeze into D1/D2; reveal and empty days into D3; capture metadata into D4; deletion into D5/D15; visibility into D6/D17; chapters, ordering, collage and manifests into D7 and `docs/ARCHITECTURE.md`; ownership into D8; reminders into D11. No separate open-question list is kept.
+
+## 8. Profile and Home entry [Approved 2026-12-25]
+- The Home avatar (top right) opens the one Profile and settings screen. It shows the current picture, an **Edit profile picture** action and the editable display name, above the existing settings.
+- Picture: take a photo or choose one (round crop preview first), choose from 20 bundled avatars, or use initials; replace or remove any time. Shown everywhere a person appears. Stored as a small WebP, screened like photos, visible only to people who share a circle or a viewable story with the person, removed on replacement and with the account.

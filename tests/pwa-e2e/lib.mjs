@@ -68,6 +68,8 @@ export function makeBackend() {
     state.calls.push({ method: req.method(), path, body });
     if (path.startsWith('/img/')) { const i = P.indexOf(path.slice(5)); return route.fulfill({ status: 200, headers, contentType: 'image/webp', body: readFileSync(photosDir + pics[Math.max(0, i)] + '.display.webp') }); }
     if (path.startsWith('/storage/v1/object/photos/')) { state.uploads.push({ path, raw: req.postDataBuffer(), contentType: req.headers()['content-type'] }); return json({ Key: path }); }
+    if (path.startsWith('/storage/v1/object/avatars/')) { state.avatarUploads = [...(state.avatarUploads ?? []), { path, bytes: req.postDataBuffer()?.length ?? 0, contentType: req.headers()['content-type'] }]; return json({ Key: path }); }
+    if (path === '/functions/v1/sign-images' && Array.isArray(body.user_ids)) return json({ urls: Object.fromEntries(body.user_ids.filter((id) => /\.webp$/.test(state.avatars?.[id] ?? '')).map((id) => [id, `${BACKEND}/img/${P[0]}`])), expires_in: 300 });
     if (path === '/functions/v1/sign-images') return json({ urls: Object.fromEntries(body.post_ids.map((id) => [id, `${BACKEND}/img/${id}`])), expires_in: 300 });
     if (path === '/auth/v1/otp') return json({});
     if (path === '/auth/v1/verify') return json(session());
@@ -76,7 +78,7 @@ export function makeBackend() {
     if (path === '/auth/v1/logout') return route.fulfill({ status: 204, headers });
     const rest = path.replace('/rest/v1/', '');
     switch (rest) {
-      case 'profiles': return json([{ id: ME, display_name: 'Tess', timezone: 'Europe/London', onboarded_at: iso(Date.now()), age_confirmed_at: iso(Date.now()), timezone_changed_at: null, avatar_path: null, created_at: iso(Date.now()), deletion_requested_at: null }]);
+      case 'profiles': return json([{ id: ME, display_name: state.myName ?? 'Tess', timezone: 'Europe/London', onboarded_at: iso(Date.now()), age_confirmed_at: iso(Date.now()), timezone_changed_at: null, avatar_path: state.avatars?.[ME] ?? null, created_at: iso(Date.now()), deletion_requested_at: null }]);
       case 'circle_memberships': return json(state.circles.flatMap((c) => [{ circle_id: c.id, user_id: ME }, { circle_id: c.id, user_id: FRIEND }]));
       case 'circles': { const eq = url.searchParams.get('id') ?? ''; if (eq.startsWith('eq.')) return json(state.circles.filter((c) => c.id === eq.slice(3)).map(circleRow)); return json(state.circles.map(circleRow)); }
       case 'circle_photo_limits': return json([]);
@@ -99,6 +101,10 @@ export function makeBackend() {
       case 'rpc/get_mystery_photos': return json({ games: [], stats: { guesses: 0, correct: 0, current_run: 0, best_run: 0 } });
       case 'rpc/get_circle_participation': { const n = state.universe ?? 2; const names = ['Tess', 'Sam', 'Ava', 'Noah', 'Mia', 'Leo', 'Zoe', 'Eli', 'Ivy', 'Max', 'Ada', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal', 'Ian', 'Jo']; const posted = state.universePosted ?? [true, false]; return json({ circle_id: body.p_circle, local_date: body.p_date, members: Array.from({ length: n }, (_, i) => ({ user_id: i === 0 ? ME : i === 1 ? FRIEND : `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, display_name: names[i % names.length], me: i === 0, posted: posted[i] ?? false })) }); }
       case 'rpc/get_circle_milestones': return json(state.milestones ?? []);
+      case 'rpc/get_avatars': return json((body.p_users ?? []).map((id) => ({ user_id: id, avatar_path: state.avatars?.[id] ?? null })));
+      case 'rpc/begin_avatar_upload': return json(`${ME}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.webp`);
+      case 'rpc/set_avatar': { state.avatars = { ...(state.avatars ?? {}) }; state.avatars[ME] = body.p_kind === 'none' ? null : body.p_kind === 'builtin' ? `builtin:${body.p_value}` : body.p_value; return json(state.avatars[ME]); }
+      case 'rpc/set_display_name': { state.myName = String(body.p_name).trim(); return json(state.myName); }
       case 'rpc/get_circle_streak': return json([{ current_streak: 0, longest_streak: 0, today_complete: false, last_complete_date: null }]);
       case 'rpc/get_highlight_status': return json([{ state: 'ready', circle_id: C1, story_id: STORY, local_date: today, reveal_at: iso(Date.now() - 3600e3), cover_post_id: P[0] }]);
       case 'rpc/get_story': return json(story());

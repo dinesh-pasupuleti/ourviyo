@@ -9,6 +9,7 @@ import { endPhotoSession } from './session-cleanup.ts';
 import { createUrlCache, type UrlCache } from './signed-url-cache.ts';
 import type { Destination, SubmissionState } from './submission-machine.ts';
 import { createRunner, type CaptureParams, type Runner } from './submission-runner.ts';
+import { invalidateAvatars } from '../avatars/store.ts';
 import { clearAllTempFiles } from './temp-files.ts';
 import { initTempFiles } from './temp-files-expo.ts';
 import { newRequestId } from './uuid.ts';
@@ -64,7 +65,10 @@ export function PhotosProvider({ children }: { children: ReactNode }) {
       runnerRef.current = null;
       endPhotoSession({
         cancelSend: () => runner?.cancel('now'),
-        clearUrls: () => urls.clear(),
+        clearUrls: () => {
+          urls.clear();
+          invalidateAvatars();
+        },
         clearImageMemory: () => void Image.clearMemoryCache(),
         clearTempFiles: () => void clearAllTempFiles(),
         clearReplaceIntent: () => replaceIntent.clear(),

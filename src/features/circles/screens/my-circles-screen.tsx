@@ -7,6 +7,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
+import { PressableScale } from '@/components/ui/pressable-scale';
 import { Screen } from '@/components/ui/screen';
 import { ErrorRetry, Loading } from '@/components/ui/status-views';
 import { useTheme } from '@/hooks/use-theme';
@@ -35,13 +36,14 @@ import { retentionNotice } from '../../service/status.ts';
 const STEPS = [
   ['Share through the day', 'Add a few photos to the circles you choose.'],
   ['Wait for the reveal', "You can always see your own photos. Your friends' photos stay hidden until the story opens."],
-  ['Open it together', "The story opens for everyone at the same moment, around 8 AM once the last member's day has ended. You see the time in your own time zone."],
+  ['Open it together', "The story opens for everyone at the same moment: the first 6 AM after the last member's day has ended. You see the time in your own time zone."],
 ] as const;
 
 export function MyCirclesScreen() {
   const router = useRouter();
   const theme = useTheme();
   const me = useMyId();
+  const [focusId, setFocusId] = useState<string | null>(null);
   const tz = useViewerTimeZone();
   const [hourNow, setHourNow] = useState(() => hourIn(tz, Date.now()));
   useEffect(() => {
@@ -76,7 +78,11 @@ export function MyCirclesScreen() {
           <ThemedText type="title" style={{ color: ink.text }} testID="greeting">{greetingFor(period, profile?.display_name ?? null)}</ThemedText>
           <ThemedText type="caption" style={{ color: ink.secondary }} testID="tagline">{list && list.length === 0 ? 'Start a circle with the people you love.' : TAGLINE[period]}</ThemedText>
         </View>
-        {profile ? <Avatar name={profile.display_name} seed={profile.id} /> : null}
+        {profile ? (
+          <PressableScale onPress={() => router.push('/settings')} accessibilityRole="button" accessibilityLabel="Profile and settings" accessibilityHint="Opens your profile, picture and settings" hitSlop={8} style={styles.profileBtn} testID="home-profile-button">
+            <Avatar name={profile.display_name} seed={profile.id} size={48} />
+          </PressableScale>
+        ) : null}
       </View>
       {notice ? <Banner kind={notice.kind} message={notice.text} /> : null}
       {keep ? <Banner kind={keep.kind} message={keep.message} /> : null}
@@ -123,8 +129,8 @@ export function MyCirclesScreen() {
         <>
           <CelebrationCard circles={list} tz={tz} />
           <MemoryVault circles={list} />
-          <CircleFocus circles={list} />
-          <TodayCard />
+          <CircleFocus circles={list} me={me} picked={focusId} onPick={setFocusId} />
+          <TodayCard focusCircleId={focusId ?? list[0]?.id ?? null} />
           <NotificationAskCard />
           <View style={styles.list}>
             {list.map((c) => (
@@ -145,6 +151,7 @@ export function MyCirclesScreen() {
 const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.three, minHeight: 120, paddingTop: Spacing.two },
   greet: { flex: 1, gap: 2 },
+  profileBtn: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   list: { gap: Spacing.three },
   actions: { gap: Spacing.two },
   steps: { gap: Spacing.two },

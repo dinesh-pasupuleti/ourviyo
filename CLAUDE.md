@@ -2,7 +2,7 @@
 
 # Ourviyo: project context
 
-Ourviyo is a private social memories app for close friends. Users create private circles, invite friends, and each member shares up to the circle's daily photo limit (1, 4 or 6; default 4), choosing which circles receive each photo. Photos stay hidden from other members until each member's next eligible 8 AM local time, when they get a shared animated highlight story. Members can revisit past memories, and dynamic daily reminders encourage participation.
+Ourviyo is a private social memories app for close friends. Users create private circles, invite friends, and each member shares up to the circle's daily photo limit (1, 4 or 6; default 4), choosing which circles receive each photo. Photos stay hidden from other members until each member's next simultaneous 6 AM reveal (the first 6 AM, in each member’s own time zone, after the last member’s day has ended), when they get a shared animated highlight story. Members can revisit past memories, and dynamic daily reminders encourage participation.
 
 Status: Phase 0 (foundations). See `docs/ROADMAP.md`. Product decisions are in the `docs/PRD.md` Decisions Register: only **[Approved]** items are decided. **[Default]** and **[Unresolved]** items (D13, D14, D16 and the listed unresolved items) must not be implemented or assumed without owner approval.
 

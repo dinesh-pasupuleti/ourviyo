@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -15,7 +15,9 @@ import { useAuth } from '@/features/auth/provider';
 import { useAccountEmail } from '@/features/auth/use-account-email';
 import { LegalLinks } from '@/features/legal/legal-links';
 import { NotificationSettingsSection } from '@/features/notifications/settings-section';
+import { AvatarEditor } from '@/features/avatars/avatar-editor';
 import { setTimeZone } from '@/features/profile/api';
+import { ProfileCard } from '@/features/profile/profile-card';
 import { TimeZonePicker } from '@/features/profile/time-zone-picker';
 import { zoneSummary } from '@/features/profile/timezones';
 import { BlockedSection } from '@/features/safety/blocked-section';
@@ -28,6 +30,10 @@ export default function Settings() {
   const { state, signOut, reloadProfile } = useAuth();
   const profile = state.status === 'signedIn' && state.profile.kind === 'ready' ? state.profile.profile : null;
   const [picking, setPicking] = useState(false);
+  const [editingPicture, setEditingPicture] = useState(false);
+  const nameDirty = useRef(false);
+  // a saved name reaches the rest of the app when this screen is left, however it is left (the card keeps its own "Name updated" until then)
+  useEffect(() => () => { if (nameDirty.current) reloadProfile(); }, [reloadProfile]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
 
@@ -53,19 +59,24 @@ export default function Settings() {
       </Screen>
     );
   }
+  if (editingPicture && profile) {
+    return (
+      <Screen>
+        <BackButton onPress={() => { setEditingPicture(false); reloadProfile(); }} />
+        <AvatarEditor userId={profile.id} name={profile.display_name} currentPath={profile.avatar_path} onClose={() => { setEditingPicture(false); reloadProfile(); }} />
+      </Screen>
+    );
+  }
   return (
     <Screen>
       <BackButton onPress={() => router.back()} />
-      <ThemedText type="title">Settings</ThemedText>
+      <ThemedText type="title">Profile and settings</ThemedText>
+      {profile ? <ProfileCard userId={profile.id} savedName={profile.display_name} onEditPicture={() => setEditingPicture(true)} onNameSaved={() => { nameDirty.current = true; }} /> : null}
       {message ? <Banner kind={message.kind} message={message.text} /> : null}
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Email</ThemedText>
         <ThemedText type="bodyStrong" selectable>{accountEmail ?? ''}</ThemedText>
         <ThemedText type="caption" themeColor="textSecondary">Only you can see this. You sign in with a code sent here.</ThemedText>
-      </View>
-      <View style={styles.block}>
-        <ThemedText type="caption" themeColor="textSecondary">Display name</ThemedText>
-        <ThemedText type="bodyStrong">{profile?.display_name ?? ''}</ThemedText>
       </View>
       <View style={styles.block}>
         <ThemedText type="caption" themeColor="textSecondary">Time zone</ThemedText>
