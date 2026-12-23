@@ -21,7 +21,12 @@ Nothing else is started, and **no new feature, deployment, APK build, infrastruc
 | Android APK | 1.2.0 (build 9), runtime 1.2.0 | native binary unchanged |
 | Android OTA (channel `production`) | update `01a2a2ba-ada8-7389-9052-2ee66c7c5903` | `1ec0ce7` |
 | iPhone web app (`https://ourviyo.expo.app`) | build `1c1ed2d47d2388954c1b` | `1149301` |
+| Database (production) | migrations through `20261225180000` (comment rate limits) | applied 2026-12-23 |
 | Website | auto-published from `main` (`website/`) | unchanged by the items below |
+
+### Deployed during the freeze
+
+- **Comment rate limits (beta usability fix, owner-approved):** migration `20261225180000_comment_rate_limits.sql` raised the limits from 6 to 60 per 10 minutes and from 60 to 300 per day; the 20 comments per photo cap, the 200 character limit and all moderation, access, block and report checks are unchanged. pgTAP `470_reactions_and_comments` passed on development (63 of 63), then the migration was applied to production and checked with read-only queries: the function holds the new limits and caps, is owned by `postgres` as a `security definer` function with an empty `search_path`, only `postgres` can execute the core function, and only `authenticated` (and `postgres`) can execute the public wrapper. Server-only; no app release. Rollback: `supabase/rollback/20261225180000_comment_rate_limits.sql`.
 
 ### Undeployed maintenance changes (on `main`, not live)
 
@@ -30,7 +35,6 @@ Commit `c5dc348` is pushed but **not deployed** to Android OTA or the web app:
 - **Licensing correction (compliance):** the live in-app licenses page and `THIRD_PARTY_NOTICES.txt` show an inferred copyright holder for `standard-navigation` ("Satyajit Sahoo"); the upstream license says "React Navigation Contributors". `c5dc348` replaces every inferred text with the verbatim upstream text. This is a licensing item and the first thing to ship at the next approved release.
 - Open source licenses page: search box, reflowed license paragraphs, compact rows (usability).
 - `plugins/android-licenses` (Expo config plugin and Gradle task) and its registration in `app.json`: no effect until the next APK build; a prebuild in a scratch copy resolved 245 native libraries, but no APK containing it has been built.
-- **Comment rate limits (beta usability fix, awaiting owner approval to deploy):** migration `20261225180000_comment_rate_limits.sql` raises the limits from 6 to 60 per 10 minutes and from 60 to 300 per day (per-photo cap of 20 and the 200 character limit unchanged). Applied to the development project only; **not applied to production**. Rollback: `supabase/rollback/20261225180000_comment_rate_limits.sql`. Server-only change: no app release is needed.
 - Removal of the unused `scripts/reset-project.js` and its npm script; license compliance checklist in `docs/RELEASE.md`.
 
 ### Remaining licensing obligations
