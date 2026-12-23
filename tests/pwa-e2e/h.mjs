@@ -57,7 +57,7 @@ export function backend() {
   };
   return { net, state: base.state, handle };
 }
-export async function app(browser, { tz = 'Asia/Kolkata', time = null, signedIn = true, be = backend(), path = '/' } = {}) {
+export async function app(browser, { tz = 'Asia/Kolkata', time = null, signedIn = true, be = backend(), path = '/', unwrapped = true } = {}) {
   const ctx = await browser.newContext({ ...L.devices['iPhone 15'], timezoneId: tz });
   await ctx.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });
@@ -65,6 +65,8 @@ export async function app(browser, { tz = 'Asia/Kolkata', time = null, signedIn 
     Object.defineProperty(Document.prototype, 'visibilityState', { get: () => window.__vis, configurable: true });
     Object.defineProperty(Document.prototype, 'hidden', { get: () => window.__vis !== 'visible', configurable: true });
   });
+  // the one-time unwrap before a daily memory is marked seen unless a test is about it
+  if (unwrapped) await ctx.addInitScript((k) => { try { localStorage.setItem(k, '1'); } catch {} }, 'ourviyo.unwrap.' + L.STORY.replace(/[^a-zA-Z0-9]/g, ''));
   if (signedIn) {
     const s = JSON.stringify(session(time ?? Date.now()));
     await ctx.addInitScript((s) => { if (!localStorage.getItem('__seeded')) { localStorage.setItem('__seeded', '1'); localStorage.setItem('ourviyo-auth', s); } }, s);

@@ -7,6 +7,8 @@ import { Colors, Fonts, Radius, StoryPalette, Type, type TypeName } from '@/cons
 
 import type { ChapterKey } from '../manifest.ts';
 import { easeOutCubic, span } from '../motion.ts';
+import type { ThemeSpec } from '../themes.ts';
+import { fontFamily } from './theme-layers';
 
 /** Story-canvas text: First Light type scale in the fixed dark story colours (P5-D5). */
 export function StoryText({ type = 'body', secondary = false, maxScale, style, ...rest }: TextProps & { type?: TypeName; secondary?: boolean; maxScale?: number; style?: StyleProp<TextStyle> }) {
@@ -71,7 +73,7 @@ function Segment({ elapsed, startMs, endMs, manualFill }: { elapsed: SharedValue
 }
 
 /** A full-screen title card (docs/STORY_DESIGN.md 4.1); every value derives from the clock. */
-export function TitleCard({ elapsed, startMs, ms, chapter, line, reduced }: { elapsed: SharedValue<number>; startMs: number; ms: number; chapter: ChapterKey; line: string; reduced: boolean }) {
+export function TitleCard({ elapsed, startMs, ms, chapter, line, reduced, theme }: { elapsed: SharedValue<number>; startMs: number; ms: number; chapter: ChapterKey; line: string; reduced: boolean; theme?: ThemeSpec }) {
   const card = useAnimatedStyle(() => {
     const t = elapsed.value - startMs;
     if (reduced) return { opacity: span(t, 0, 120) };
@@ -88,7 +90,7 @@ export function TitleCard({ elapsed, startMs, ms, chapter, line, reduced }: { el
       <View style={styles.titleBlock}>
         <ChapterMark chapter={chapter} />
         <Animated.View style={name}>
-          <StoryText type="display" accessibilityRole="header">{CHAPTER_LABEL[chapter]}</StoryText>
+          <StoryText type="display" accessibilityRole="header" style={theme ? { fontFamily: fontFamily(theme.title.font), fontStyle: theme.title.italic ? 'italic' : 'normal', letterSpacing: theme.title.spacing, textTransform: theme.title.upper ? 'uppercase' : 'none', fontWeight: theme.title.weight } : undefined}>{CHAPTER_LABEL[chapter]}</StoryText>
         </Animated.View>
         <Animated.View style={sub}>
           <StoryText type="caption" secondary numberOfLines={1}>{line}</StoryText>

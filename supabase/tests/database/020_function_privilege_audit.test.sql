@@ -95,6 +95,10 @@ insert into zz_allowed_execute values ('public.get_circle_streak(uuid)'::regproc
 insert into zz_allowed_execute values ('private.api_get_circle_streak(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_week_rewinds(uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_list_week_rewinds(uuid,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_mystery_photos(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_mystery_photos(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.answer_mystery(uuid,uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_answer_mystery(uuid,uuid,uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memory_months(uuid)'::regprocedure, 'authenticated');

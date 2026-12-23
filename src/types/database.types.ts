@@ -1497,6 +1497,8 @@ export type Database = {
         Args: { p_circle: string }
         Returns: { current_streak: number; last_complete_date: string | null; longest_streak: number; today_complete: boolean }[]
       }
+      get_mystery_photos: { Args: { p_circle?: string }; Returns: Json }
+      answer_mystery: { Args: { p_choice: string; p_circle: string; p_story: string }; Returns: Json }
       list_week_rewinds: {
         Args: { p_circle?: string; p_limit?: number }
         Returns: { circle_id: string; circle_name: string; cover_post_id: string | null; moment_count: number; photo_total: number; rewind_id: string; week_start: string }[]

@@ -8,6 +8,8 @@ import { Radius, Spacing, StoryMotion, StoryPalette } from '@/constants/theme';
 import { assignSlots, fitFor, heroIndex, LAYOUTS, type Template } from '../layouts.ts';
 import type { ChapterKey, Scene, StoryPost } from '../manifest.ts';
 import { chipOpacity, ENTER_MS, sceneOpacity, singleTransform, tileDelay, tileStyle, type Transition } from '../motion.ts';
+import { frameExtra, framePad, sceneExtra, type ThemeSpec } from '../themes.ts';
+import { FrameChrome, frameBox } from './theme-layers';
 import { ChapterMark, CHAPTER_LABEL, Pill, StoryText } from './story-parts';
 
 export type ImageSource = { display: string | null; thumb: string | null };
@@ -29,6 +31,8 @@ export type SceneViewProps = {
   leaveByDip: boolean;
   reduced: boolean;
   overlayChapter: ChapterKey | null;
+  /** The day's playback theme; absent for the plain look (older paths, tests). */
+  theme?: ThemeSpec;
 };
 
 /** The photos of a scene that can actually be shown on this device, and the layout to use (re-laid out if any dropped). */
@@ -54,11 +58,17 @@ function Photo({ source, onError, fit }: { source: ImageSource; onError: () => v
 
 export function SceneView(p: SceneViewProps) {
   const plan = usableScene(p.scene, p.posts, p.failed, p.templateIndex);
-  const container = useAnimatedStyle(() => ({ opacity: sceneOpacity(p.elapsed.value - p.startMs, p.scene.ms, p.enter, p.leaveByDip, p.reduced) }));
+  const themeKey = p.theme?.key;
+  const container = useAnimatedStyle(() => {
+    const opacity = sceneOpacity(p.elapsed.value - p.startMs, p.scene.ms, p.enter, p.leaveByDip, p.reduced);
+    if (!themeKey) return { opacity };
+    const e = sceneExtra(themeKey, p.elapsed.value - p.startMs, p.scene.ms, p.reduced);
+    return { opacity, transform: [{ perspective: 900 }, { translateX: e.tx }, { translateY: e.ty }, { rotateY: `${e.rotY}deg` }, { scale: e.scale }] };
+  });
   if (!plan) return null;
   const { width: W, height: H } = p.box;
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, container]} pointerEvents="none">
+    <Animated.View style={[StyleSheet.absoluteFill, themeKey === 'scrapbook' ? styles.originLeft : null, container]} pointerEvents="none">
       {p.overlayChapter ? <ChapterOverlay chapter={p.overlayChapter} elapsed={p.elapsed} startMs={p.startMs} reduced={p.reduced} /> : null}
       {plan.placed.length === 1 ? (
         <SingleFrame {...p} post={plan.placed[0].photo} rect={plan.placed[0].slot.r} W={W} H={H} />
@@ -92,15 +102,23 @@ function SingleFrame(p: FrameProps) {
   const aspect = p.post.width / p.post.height;
   const maxW = w * p.W;
   const maxH = h * p.H;
-  const fw = Math.min(maxW, maxH * aspect);
+  const fp0 = p.theme ? framePad(p.theme, maxW, maxH) : { pad: 0, bottom: 0 };
+  const fw = Math.min(maxW - 2 * fp0.pad, (maxH - fp0.pad - fp0.bottom) * aspect);
   const fh = fw / aspect;
-  const left = x * p.W + (p.templateIndex % 4 === 2 ? 0 : p.templateIndex % 4 === 3 ? maxW - fw : (maxW - fw) / 2);
-  const top = y * p.H;
+  const fp = p.theme ? framePad(p.theme, fw, fh) : fp0;
+  const left = x * p.W + (p.templateIndex % 4 === 2 ? fp.pad : p.templateIndex % 4 === 3 ? maxW - fw - fp.pad : (maxW - fw) / 2);
+  const top = y * p.H + fp.pad;
+  const themeKey = p.theme?.key;
   const life = p.scene.ms + (p.enter === 'dissolve' ? 700 : 0);
   const inner = useAnimatedStyle(() => {
     const tau = p.elapsed.value - p.startMs + (p.enter === 'dissolve' ? 700 : 0);
     const s = singleTransform(tau, life, p.move, p.reduced);
     return { transform: [{ translateX: s.tx * fw }, { translateY: s.ty * fh }, { scale: s.scale }] };
+  });
+  const themed = useAnimatedStyle(() => {
+    if (!themeKey) return {};
+    const e = frameExtra(themeKey, p.elapsed.value - p.startMs, life, 0, p.reduced);
+    return { opacity: e.op, transform: [{ perspective: 800 }, { translateX: e.tx }, { translateY: e.ty }, { rotate: `${e.rot}deg` }, { rotateY: `${e.rotY}deg` }, { scale: e.scale }] };
   });
   // the name and caption come up with the photo: a fade and a small rise (no motion when reduced)
   const meta = useAnimatedStyle(() => {
@@ -110,12 +128,17 @@ function SingleFrame(p: FrameProps) {
   const name = p.nameOf(p.post.userId);
   return (
     <>
-      <View style={[styles.frame, { left, top, width: fw, height: fh }]}>
-        <Animated.View style={[StyleSheet.absoluteFill, inner]}>
-          <Photo source={p.sourceOf(p.post.id)} onError={() => p.onImageError(p.post.id)} fit="contain" />
-        </Animated.View>
-      </View>
-      <Animated.View style={[styles.meta, { left, top: top + fh + Spacing.three, width: Math.max(fw, 160) }, meta]}>
+      <Animated.View style={[{ position: 'absolute', left, top, width: fw, height: fh }, themed]}>
+        {p.theme ? <View style={[{ position: 'absolute', left: -fp.pad, top: -fp.pad, width: fw + 2 * fp.pad, height: fh + fp.pad + fp.bottom }, frameBox(p.theme, 0, 0)]} /> : null}
+        <View style={[styles.frame, { left: 0, top: 0, width: fw, height: fh }, p.theme ? { borderRadius: Math.min(p.theme.frame.radius, 22) } : null]}>
+          <Animated.View style={[StyleSheet.absoluteFill, inner]}>
+            <Photo source={p.sourceOf(p.post.id)} onError={() => p.onImageError(p.post.id)} fit="contain" />
+          </Animated.View>
+          {p.theme?.tint ? <View style={[StyleSheet.absoluteFill, { backgroundColor: p.theme.tint }]} /> : null}
+        </View>
+        {p.theme ? <FrameChrome theme={p.theme} w={fw} h={fh} idx={0} elapsed={p.elapsed} startMs={p.startMs} delay={0} reduced={p.reduced} /> : null}
+      </Animated.View>
+      <Animated.View style={[styles.meta, { left, top: top + fh + fp.bottom + Spacing.three, width: Math.max(fw, 160) }, meta]}>
         <View style={styles.nameRow}>
           <Avatar name={name} seed={p.post.userId} size={24} scheme="dark" />
           <StoryText type="caption" style={styles.bold} numberOfLines={1}>{name}</StoryText>
@@ -137,9 +160,13 @@ function Tile(p: FrameProps & { index: number; count: number; hero: boolean }) {
   const th = h * p.H;
   const delay = tileDelay(p.index, p.count, p.move);
   const leftHalf = x + w / 2 < 0.5;
+  const tp = p.theme ? framePad(p.theme, tw, th) : { pad: 0, bottom: 0 };
+  const themeKey = p.theme?.key;
   const tile = useAnimatedStyle(() => {
     const s = tileStyle(p.elapsed.value - p.startMs, p.scene.ms, delay, p.move, leftHalf, p.hero, p.reduced, StoryMotion.enterOffset);
-    return { opacity: s.opacity, transform: [{ translateX: s.tx }, { translateY: s.ty }] };
+    if (!themeKey) return { opacity: s.opacity, transform: [{ translateX: s.tx }, { translateY: s.ty }] };
+    const e = frameExtra(themeKey, p.elapsed.value - p.startMs - delay, p.scene.ms, p.index, p.reduced);
+    return { opacity: s.opacity * e.op, transform: [{ perspective: 800 }, { translateX: s.tx + e.tx }, { translateY: s.ty + e.ty }, { rotate: `${e.rot}deg` }, { rotateY: `${e.rotY}deg` }, { scale: e.scale }] };
   });
   const inner = useAnimatedStyle(() => {
     const s = tileStyle(p.elapsed.value - p.startMs, p.scene.ms, delay, p.move, leftHalf, p.hero, p.reduced, StoryMotion.enterOffset);
@@ -157,10 +184,14 @@ function Tile(p: FrameProps & { index: number; count: number; hero: boolean }) {
     return { opacity: e, transform: [{ translateY: p.reduced ? 0 : 10 * (1 - e) }] };
   });
   return (
-    <Animated.View style={[styles.frame, { left, top, width: tw, height: th }, tile]}>
-      <Animated.View style={[StyleSheet.absoluteFill, inner]}>
-        <Photo source={p.sourceOf(p.post.id)} onError={() => p.onImageError(p.post.id)} fit={fitFor(tw / th, p.post.width / p.post.height)} />
-      </Animated.View>
+    <Animated.View style={[styles.frame, { left, top, width: tw, height: th }, p.theme ? { ...frameBox(p.theme, tp.pad, tp.bottom), overflow: 'hidden' } : null, tile]}>
+      <View style={{ position: 'absolute', left: tp.pad, top: tp.pad, right: tp.pad, bottom: tp.bottom, overflow: 'hidden', borderRadius: p.theme ? Math.min(p.theme.frame.radius, 6) : 0 }}>
+        <Animated.View style={[StyleSheet.absoluteFill, inner]}>
+          <Photo source={p.sourceOf(p.post.id)} onError={() => p.onImageError(p.post.id)} fit={fitFor((tw - 2 * tp.pad) / (th - tp.pad - tp.bottom), p.post.width / p.post.height)} />
+        </Animated.View>
+        {p.theme?.tint ? <View style={[StyleSheet.absoluteFill, { backgroundColor: p.theme.tint }]} /> : null}
+      </View>
+      {p.theme ? <FrameChrome theme={p.theme} w={tw} h={th} idx={p.index} elapsed={p.elapsed} startMs={p.startMs} delay={delay} reduced={p.reduced} /> : null}
       {caption ? (
         <Animated.View style={[styles.band, { maxHeight: th * 0.42 }, band]}>
           <StoryText type="micro" style={styles.bold} numberOfLines={1}>{name}</StoryText>
@@ -178,6 +209,7 @@ function Tile(p: FrameProps & { index: number; count: number; hero: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  originLeft: { transformOrigin: '0% 50%' },
   frame: { position: 'absolute', borderRadius: Radius.sm, overflow: 'hidden' },
   meta: { position: 'absolute', gap: Spacing.two },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },

@@ -93,6 +93,7 @@ export function makeBackend() {
       case 'rpc/list_my_contributions': return json([{ post_id: P[0], circle_id: C1, circle_name: 'Weekend crew', local_date: today, slot: 1, section: null, caption: 'Mine', captured_at: iso(Date.now()), committed_at: iso(Date.now()), width: 1440, height: 1080, can_remove: true, can_replace: true }]);
       case 'rpc/get_waiting_circles': return json([]);
       case 'rpc/get_photo_social': case 'rpc/list_week_rewinds': case 'rpc/list_photo_comments': case 'rpc/list_photo_reactions': return json([]);
+      case 'rpc/get_mystery_photos': return json({ games: [], stats: { guesses: 0, correct: 0, current_run: 0, best_run: 0 } });
       case 'rpc/get_circle_streak': return json([{ current_streak: 0, longest_streak: 0, today_complete: false, last_complete_date: null }]);
       case 'rpc/get_highlight_status': return json([{ state: 'ready', circle_id: C1, story_id: STORY, local_date: today, reveal_at: iso(Date.now() - 3600e3), cover_post_id: P[0] }]);
       case 'rpc/get_story': return json(story());
@@ -120,6 +121,8 @@ export async function newApp(browser, { device = devices['iPhone 15'], standalon
   const ctx = await browser.newContext({ ...device, timezoneId: 'Europe/London', ...context });
   if (standalone) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true }));
   if (init) await ctx.addInitScript(init);
+  // the one-time unwrap of a daily memory is marked seen: these suites are about playback (reveal.mjs covers the unwrap)
+  await ctx.addInitScript((k) => { try { localStorage.setItem(k, '1'); } catch {} }, 'ourviyo.unwrap.' + STORY.replace(/[^a-zA-Z0-9]/g, ''));
   if (signedIn) {
     const s = JSON.stringify(session());
     await ctx.addInitScript((s) => { if (!localStorage.getItem('__seeded')) { localStorage.setItem('__seeded', '1'); localStorage.setItem('ourviyo-auth', s); } }, s);
