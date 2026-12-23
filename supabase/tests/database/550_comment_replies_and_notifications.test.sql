@@ -4,7 +4,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(127);
+select plan(128);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -229,6 +229,7 @@ select is((select count(*) from private.api_notify_claim_targets(array(select cl
 select is((select (post_id = (select a1 from zb_p))::text from private.api_notify_claim_targets(array(select claim_id from zn_c where kind = 'reply'))), 'true', '69 the target is the right photo');
 select is((select (comment_id = pg_temp.cid('n own comment'))::text from private.api_notify_claim_targets(array(select claim_id from zn_c where kind = 'reply'))), 'true', '69b a reply opens the thread it sits under (the top-level comment)');
 select is((select (comment_id = pg_temp.cid('n comment by two'))::text from private.api_notify_claim_targets(array(select claim_id from zn_c where kind = 'comment'))), 'true', '69c and a comment opens itself');
+select is((select (item_id = (select id from public.photo_comments where id = item_id and parent_id = comment_id limit 1) and item_id <> comment_id)::text from private.api_notify_claim_targets(array(select claim_id from zn_c where kind = 'reply'))), 'true', '69d and a reply also names the exact reply (item_id), next to its thread');
 -- settle
 select is(private.notify_complete_core(now() + interval '75 seconds', (select claim_id from zn_c where kind = 'reply'), jsonb_build_array(jsonb_build_object('token', (select tokens[1] from zn_r where kind = 'reply'), 'status', 'ok', 'ticket_id', 'ticket-reply-0001')), false), 'sent', '70 a delivered reply is settled as sent');
 select is((select state from public.social_notifications where kind = 'reply'), 'sent', '71 and its outbox row is sent');

@@ -1509,6 +1509,7 @@ export type Database = {
         Args: { p_after?: string; p_limit?: number; p_root: string }
         Returns: { body: string; created_at: string; display_name: string; id: string; mine: boolean; reply_to_name: string | null; user_id: string }[]
       }
+      locate_comment: { Args: { p_comment: string }; Returns: Json }
       social_notifications_available: { Args: Record<PropertyKey, never>; Returns: boolean }
       set_social_notification_prefs: { Args: { p_comments?: boolean; p_replies?: boolean }; Returns: undefined }
       delete_photo_comment: { Args: { p_comment: string }; Returns: undefined }

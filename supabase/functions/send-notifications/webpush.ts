@@ -129,14 +129,14 @@ export async function vapidAuthorization(v: VapidConfig, origin: string, nowMs: 
   return `vapid t=${input}.${b64urlEncode(sig)}, k=${v.publicKey}`;
 }
 
-export type WebMessage = { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null; tag: string; claim_id?: string };
+export type WebMessage = { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null; item_id?: string | null; tag: string; claim_id?: string };
 
 /**
  * The app's own data: {v, k, s?, p?, m?, t, c?} and nothing else. `c` is the claim id, so the phone can report what it did with this very push;
  * p and m are the photo and the comment a single comment or reply notification opens.
  */
 export function webData(r: WebMessage): { v: 1; k: Kind; s?: string; p?: string; m?: string; t: string; c?: string } {
-  const data: { v: 1; k: Kind; s?: string; p?: string; m?: string; t: string; c?: string } = { v: 1, k: r.kind, t: r.tag, ...targetFields(r) };
+  const data: { v: 1; k: Kind; s?: string; p?: string; m?: string; i?: string; t: string; c?: string } = { v: 1, k: r.kind, t: r.tag, ...targetFields(r) };
   if (r.claim_id) data.c = r.claim_id;
   return data;
 }

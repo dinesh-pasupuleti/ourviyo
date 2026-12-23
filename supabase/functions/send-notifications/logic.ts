@@ -13,7 +13,8 @@ export type Recheck = {
   kind: Kind;
   story_id: string | null;
   post_id?: string | null;             // comment and reply only: set by `notify_claim_targets` when the claim holds exactly one item
-  comment_id?: string | null;
+  comment_id?: string | null;         // the thread root
+  item_id?: string | null;            // the exact comment or reply (absent from an older database: the thread opens instead)
   tag: string;
   tokens: string[];
   platforms: string[];
@@ -61,9 +62,9 @@ export function notificationText(kind: Kind, single: boolean): { title: string; 
 }
 
 /** The app's deep-link fields for a notification (ids only, never text). */
-export function targetFields(r: { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null }): { s?: string; p?: string; m?: string } {
+export function targetFields(r: { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null; item_id?: string | null }): { s?: string; p?: string; m?: string; i?: string } {
   if (r.kind === 'highlight') return r.story_id ? { s: r.story_id } : {};     // a single story deep-links; several go to Home
-  if ((r.kind === 'comment' || r.kind === 'reply') && r.story_id && r.post_id && r.comment_id) return { s: r.story_id, p: r.post_id, m: r.comment_id };
+  if ((r.kind === 'comment' || r.kind === 'reply') && r.story_id && r.post_id && r.comment_id) return { s: r.story_id, p: r.post_id, m: r.comment_id, ...(r.item_id ? { i: r.item_id } : {}) };
   return {};
 }
 
@@ -156,14 +157,14 @@ export function buildMessages(r: Recheck): ExpoMessage[] {
  * Targets of single-item comment and reply claims (`notify_claim_targets`). One bad row is ignored: that notification then opens Home with
  * plural wording, which is always safe.
  */
-export function parseClaimTargets(data: unknown): Map<string, { story_id: string; post_id: string; comment_id: string }> {
-  const out = new Map<string, { story_id: string; post_id: string; comment_id: string }>();
+export function parseClaimTargets(data: unknown): Map<string, { story_id: string; post_id: string; comment_id: string; item_id: string | null }> {
+  const out = new Map<string, { story_id: string; post_id: string; comment_id: string; item_id: string | null }>();
   if (!Array.isArray(data)) return out;
   for (const r of data) {
     if (!isRecord(r)) continue;
-    const { claim_id, story_id, post_id, comment_id } = r;
+    const { claim_id, story_id, post_id, comment_id, item_id } = r;
     if ([claim_id, story_id, post_id, comment_id].every((v) => typeof v === 'string' && UUID.test(v))) {
-      out.set(claim_id as string, { story_id: story_id as string, post_id: post_id as string, comment_id: comment_id as string });
+      out.set(claim_id as string, { story_id: story_id as string, post_id: post_id as string, comment_id: comment_id as string, item_id: typeof item_id === 'string' && UUID.test(item_id) ? item_id : null });
     }
   }
   return out;

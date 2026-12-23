@@ -98,6 +98,8 @@ insert into zz_allowed_execute values ('public.list_photo_threads(uuid,timestamp
 insert into zz_allowed_execute values ('private.api_list_photo_threads(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_comment_replies(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_list_comment_replies(uuid,timestamptz,integer)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.locate_comment(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_locate_comment(uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.social_notifications_available()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_social_notifications_available()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.set_social_notification_prefs(boolean,boolean)'::regprocedure, 'authenticated');

@@ -40,7 +40,7 @@ export function NotificationsBridge() {
       const N = nm.current;
       if (!N || response.actionIdentifier !== N.DEFAULT_ACTION_IDENTIFIER) return;         // only a plain tap on the notification itself
       const { authStatus: a, userId: uid, route: rt } = live.current;
-      const d = decideTap(a, uid && tag.current?.userId === uid ? tag.current.value : null, response.notification.request.content.data, rt);
+      const d = decideTap(a, uid && tag.current?.userId === uid ? tag.current.value : null, response.notification.request.content.data, rt, String(Date.now()));
       if (d.action === 'wait') { waiting.current = response; return; }                    // kept: NOT cleared, so the restored session can decide
       N.clearLastNotificationResponse();
       waiting.current = null;

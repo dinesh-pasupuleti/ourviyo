@@ -3,7 +3,7 @@ import { getSupabase } from '@/lib/supabase';
 import type { Result } from '../auth/api';
 import { mapAuthError, type AuthFailure } from '../auth/errors.ts';
 import type { ReportReason } from '../safety/reasons.ts';
-import { parseComment, parseComments, parseReactors, parseReplies, parseReply, parseThreads, parseRewindRows, parseSocialRows, parseStreak, type Comment, type PhotoSocial, type Reactor, type ReactionKey, type Reply, type RewindRow, type Streak, type Thread } from './model.ts';
+import { parseLocation, parseComment, parseComments, parseReactors, parseReplies, parseReply, parseThreads, parseRewindRows, parseSocialRows, parseStreak, type Comment, type Location, type PhotoSocial, type Reactor, type ReactionKey, type Reply, type RewindRow, type Streak, type Thread } from './model.ts';
 
 /**
  * Only this file talks to Supabase for reactions, comments, streaks and rewinds. The database derives the actor from the session and enforces
@@ -50,6 +50,13 @@ export const REPLY_PAGE = 20;
 export async function fetchThreads(postId: string, beforeIso: string | null): Promise<Result<Thread[]>> {
   const r = await call(getSupabase().rpc('list_photo_threads', { p_post: postId, p_before: beforeIso ?? undefined, p_limit: COMMENT_PAGE }));
   return r.ok ? { ok: true, value: parseThreads(r.value) } : r;
+}
+/** Where one comment or reply sits (access-checked by the server; any reason it cannot be shown is the same failure). */
+export async function locateComment(commentId: string): Promise<Result<Location>> {
+  const r = await call(getSupabase().rpc('locate_comment', { p_comment: commentId }));
+  if (!r.ok) return r;
+  const loc = parseLocation(r.value);
+  return loc ? { ok: true, value: loc } : { ok: false, failure: { kind: 'unknown', message: "That isn't available any more." } };
 }
 export async function fetchReplies(rootId: string, afterIso: string | null): Promise<Result<Reply[]>> {
   const r = await call(getSupabase().rpc('list_comment_replies', { p_root: rootId, p_after: afterIso ?? undefined, p_limit: REPLY_PAGE }));

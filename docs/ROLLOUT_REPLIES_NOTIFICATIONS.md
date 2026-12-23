@@ -31,5 +31,8 @@ Enable: `update public.app_config set comment_notifications_enabled = true;` (ow
 Verify: account A turns comments on; account B comments on A's photo; A gets "New comment" 30 to 90 seconds later, tapping opens the photo and thread; B replying to A's comment notifies A as "New reply"; replying to somebody else's comment does not notify the photo owner; a block placed between them stops it; capture reminder and highlight notifications still arrive and their daily count (`notification_daily_counts`) is unaffected; `social_notification_counts` increments.
 **Rollback (instant, no deploy):** `update public.app_config set comment_notifications_enabled = false;`. Queued items are never sent (the claim, due check and recheck all require the switch; items older than 12 hours are skipped). To pause everything including reminders there is the existing `notifications_enabled` kill switch (do not use it for this alone).
 
+## Follow-up release: exact target (2026-12-23, usability fix)
+Migration `20261226110000_notification_exact_target.sql` (rollback in `supabase/rollback/`), Edge Function, OTA and web. Order: migration, Edge Function (works with the old and the new database), apps. Rollback: the rollback script (restores the previous targets function and removes `locate_comment`; older apps never call it), redeploy the previous function, publish the previous bundle. Notifications sent before the release keep working (they open the thread).
+
 ## Not part of this rollout
 No APK build, no new infrastructure, no new scheduled job and no paid service. The unresolved decisions in the PRD stay unresolved.

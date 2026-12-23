@@ -13,7 +13,7 @@ const TEXT_MANY = {
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TAG = /^[0-9a-f]{16}$/;
-const VERSION = 3;
+const VERSION = 4;
 
 // Only the known fields, only in their known shapes. Anything else becomes null. Two shapes are accepted: the classic {v, k, s?, p?, m?, t, c?} and
 // Apple's Declarative Web Push message ({web_push: 8030, notification: {..., data: {v, k, s?, p?, m?, t, c?}}}), whose fixed text this worker
@@ -30,6 +30,7 @@ function readPayload(value) {
   if (value.s !== undefined) out.s = value.s;
   if (value.p !== undefined) out.p = value.p;
   if (value.m !== undefined) out.m = value.m;
+  if (typeof value.i === 'string' && UUID.test(value.i)) out.i = value.i;   // the exact comment or reply (older notifications have none: the thread opens instead)
   if (typeof value.c === 'string' && UUID.test(value.c)) out.c = value.c;   // the claim id: only used to report what this phone did with this push
   return out;
 }
@@ -93,7 +94,7 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const read = readPayload(event.notification.data);
-  const data = read && { v: read.v, k: read.k, ...(read.s === undefined ? {} : { s: read.s }), ...(read.p === undefined ? {} : { p: read.p }), ...(read.m === undefined ? {} : { m: read.m }), t: read.t };   // what the app needs to route; never the claim id
+  const data = read && { v: read.v, k: read.k, ...(read.s === undefined ? {} : { s: read.s }), ...(read.p === undefined ? {} : { p: read.p }), ...(read.m === undefined ? {} : { m: read.m }), ...(read.i === undefined ? {} : { i: read.i }), t: read.t };   // what the app needs to route; never the claim id
   // The route is decided by the app, after it has checked the account tag. Without a window, the data travels in the fragment.
   const path = data && data.k === 'highlight' && data.s ? '/story/' + data.s : '/';
   const url = data ? '/#ovn=' + encodeURIComponent(JSON.stringify(data)) : path;

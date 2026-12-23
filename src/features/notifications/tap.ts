@@ -10,12 +10,14 @@ export type TapDecision =
   | { action: 'ignore'; reason: Extract<ParsedNotification, { ok: false }>['reason'] }   // malformed or another account's
   | { action: 'open'; target: ReturnType<typeof routeForNotification>; now: boolean };   // now: the app group is mounted; otherwise open it once it is
 
-export function decideTap(auth: AuthStatus, ownTag: string | null, data: unknown, route: string): TapDecision {
+/** `nonce` makes a repeated tap on the same notification a new address, so an already-open photo reacts to it again. */
+export function decideTap(auth: AuthStatus, ownTag: string | null, data: unknown, route: string, nonce?: string): TapDecision {
   if (auth === 'initializing') return { action: 'wait' };
   if (auth === 'signedOut') return { action: 'discard' };
   const parsed = parseNotificationData(data, ownTag);
   if (!parsed.ok) return parsed.reason === 'unverified' ? { action: 'need_tag' } : { action: 'ignore', reason: parsed.reason };
-  return { action: 'open', target: routeForNotification(parsed), now: route === 'app' };
+  const target = routeForNotification(parsed);
+  return { action: 'open', target: nonce && target.includes('?comment=') ? (`${target}&n=${nonce}` as typeof target) : target, now: route === 'app' };
 }
 
 /** Remembers the last few notification ids so one tap never navigates twice (a launch response can be reported more than once). */

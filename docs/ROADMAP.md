@@ -39,6 +39,7 @@ Released to production on 2026-12-23 after the owner's independent pass of pgTAP
 - `app_config.comment_notifications_enabled` switched **on** the same day. Nobody receives anything until they choose a category: the Home card and Settings switches are off by default, and nine accounts with push on are asked once.
 - Rollback: `docs/ROLLOUT_REPLIES_NOTIFICATIONS.md` (the switch off is the instant rollback). A pre-deployment backup could not be taken by the assistant (the backup script needs the owner's passwords); the last backup is dated 2026-12-21. The migrations are additive.
 - The beta freeze remains in force for everything else.
+- **Follow-up (usability fix, owner-approved 2026-12-23):** comment and reply notifications now carry the exact item; the comments sheet finds it beyond the first pages (`locate_comment`), expands the thread, scrolls once the rows are measured and highlights it for 3 seconds. Migration `20261226110000`, Edge Function, OTA and web. See `docs/ARCHITECTURE.md`.
 
 ### Licensing and maintenance changes: JavaScript parts deployed 2026-12-23; native parts waiting for the next APK build
 

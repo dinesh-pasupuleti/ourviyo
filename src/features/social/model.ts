@@ -199,3 +199,14 @@ export function countdownParts(remainingMs: number): { text: string; nextTickMs:
   const toSeconds = r - 90_000;
   return { text, nextTickMs: Math.max(250, toSeconds > 0 ? Math.min(toMinute, toSeconds) : toMinute) };
 }
+
+/** Where a comment or reply sits, from `locate_comment`. The two cursors are the server's own timestamps (kept as text, microseconds and all) that
+ *  make the ordinary paged lists begin at the item. */
+export type Location = { postId: string; rootId: string; isReply: boolean; threadBefore: string; repliesAfter: string | null };
+const ISO = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
+export function parseLocation(raw: unknown): Location | null {
+  if (!isRecord(raw) || !isUuid(raw.post_id) || !isUuid(raw.root_id) || typeof raw.is_reply !== 'boolean') return null;
+  if (typeof raw.thread_before !== 'string' || !ISO.test(raw.thread_before)) return null;
+  if (raw.is_reply && (typeof raw.replies_after !== 'string' || !ISO.test(raw.replies_after))) return null;
+  return { postId: raw.post_id, rootId: raw.root_id, isReply: raw.is_reply, threadBefore: raw.thread_before, repliesAfter: raw.is_reply ? (raw.replies_after as string) : null };
+}

@@ -50,7 +50,7 @@ export function NotificationsBridge() {
   useEffect(() => {
     handle.current = (tap) => {
       const { authStatus: a, userId: uid, route: rt } = live.current;
-      const d = decideTap(a, uid && tag.current?.userId === uid ? tag.current.value : null, tap.data, rt);
+      const d = decideTap(a, uid && tag.current?.userId === uid ? tag.current.value : null, tap.data, rt, String(Date.now()));
       if (d.action === 'wait') {
         waiting.current = tap;
         return;

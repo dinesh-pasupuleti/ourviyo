@@ -11,9 +11,9 @@ const S = '22222222-2222-4222-8222-222222222222';
 
 test('payload: only the exact allow-list shape from this account is accepted', () => {
   const ok = parseNotificationData({ v: 1, k: 'highlight', s: S, t: TAG }, TAG);
-  assert.deepEqual(ok, { ok: true, kind: 'highlight', storyId: S, postId: null, commentId: null });
-  assert.deepEqual(parseNotificationData({ v: 1, k: 'capture', t: TAG }, TAG), { ok: true, kind: 'capture', storyId: null, postId: null, commentId: null });
-  assert.deepEqual(parseNotificationData({ v: 1, k: 'capture', s: S, t: TAG }, TAG), { ok: true, kind: 'capture', storyId: null, postId: null, commentId: null }, 'a capture never carries a story');
+  assert.deepEqual(ok, { ok: true, kind: 'highlight', storyId: S, postId: null, commentId: null, itemId: null });
+  assert.deepEqual(parseNotificationData({ v: 1, k: 'capture', t: TAG }, TAG), { ok: true, kind: 'capture', storyId: null, postId: null, commentId: null, itemId: null });
+  assert.deepEqual(parseNotificationData({ v: 1, k: 'capture', s: S, t: TAG }, TAG), { ok: true, kind: 'capture', storyId: null, postId: null, commentId: null, itemId: null }, 'a capture never carries a story');
   for (const bad of [null, 'x', [], {}, { v: 2, k: 'capture', t: TAG }, { v: 1, k: 'url', t: TAG }, { v: 1, k: 'capture' }, { v: 1, k: 'capture', t: 'zz' }, { v: 1, k: 'highlight', s: 'not-a-uuid', t: TAG }, { v: 1, k: 'highlight', s: 5, t: TAG }]) {
     assert.deepEqual(parseNotificationData(bad, TAG), { ok: false, reason: 'invalid' }, JSON.stringify(bad));
   }
@@ -26,9 +26,9 @@ test('payload: another account or an unverified tag is never acted on', () => {
 });
 
 test('routing: reminders open Home, a highlight opens its story, never an arbitrary URL', () => {
-  assert.equal(routeForNotification({ ok: true, kind: 'capture', storyId: null, postId: null, commentId: null }), '/');
-  assert.equal(routeForNotification({ ok: true, kind: 'highlight', storyId: null, postId: null, commentId: null }), '/');
-  assert.equal(routeForNotification({ ok: true, kind: 'highlight', storyId: S, postId: null, commentId: null }), `/story/${S}`);
+  assert.equal(routeForNotification({ ok: true, kind: 'capture', storyId: null, postId: null, commentId: null, itemId: null }), '/');
+  assert.equal(routeForNotification({ ok: true, kind: 'highlight', storyId: null, postId: null, commentId: null, itemId: null }), '/');
+  assert.equal(routeForNotification({ ok: true, kind: 'highlight', storyId: S, postId: null, commentId: null, itemId: null }), `/story/${S}`);
   const data = { v: 1, k: 'highlight', s: S, t: TAG, url: 'https://evil.example' };
   const p = parseNotificationData(data, TAG);
   assert.ok(p.ok && routeForNotification(p) === `/story/${S}`, 'an extra url field is ignored');
@@ -147,7 +147,7 @@ test('payload: case, length and newline tricks are rejected', () => {
     assert.deepEqual(parseNotificationData(bad, TAG), { ok: false, reason: 'invalid' }, JSON.stringify(bad).slice(0, 60));
   }
   assert.deepEqual(parseNotificationData({ v: 1, k: 'capture', t: TAG }, up), { ok: false, reason: 'unverified' }, 'an own tag in the wrong shape is never trusted');
-  assert.deepEqual(parseNotificationData({ v: 1, k: 'highlight', t: TAG }, TAG), { ok: true, kind: 'highlight', storyId: null, postId: null, commentId: null });
+  assert.deepEqual(parseNotificationData({ v: 1, k: 'highlight', t: TAG }, TAG), { ok: true, kind: 'highlight', storyId: null, postId: null, commentId: null, itemId: null });
 });
 
 test('registration: token shape boundaries', () => {
@@ -201,7 +201,7 @@ const CM = '44444444-4444-4444-8444-444444444444';
 test('comment and reply notifications: ids only, validated, routed to the photo and thread', () => {
   for (const k of ['comment', 'reply'] as const) {
     const p = parseNotificationData({ v: 1, k, s: S, p: PH, m: CM, t: TAG }, TAG);
-    assert.deepEqual(p, { ok: true, kind: k, storyId: S, postId: PH, commentId: CM });
+    assert.deepEqual(p, { ok: true, kind: k, storyId: S, postId: PH, commentId: CM, itemId: null });
     assert.ok(p.ok && routeForNotification(p) === `/story/${S}/photo/${PH}?comment=${CM}`);
     // several comments or replies (no ids): Home
     const many = parseNotificationData({ v: 1, k, t: TAG }, TAG);
@@ -216,4 +216,28 @@ test('comment and reply notifications: ids only, validated, routed to the photo 
   }
   const evil = parseNotificationData({ v: 1, k: 'reply', s: S, p: PH, m: CM, t: TAG, url: 'https://evil.example', path: '/admin' }, TAG);
   assert.ok(evil.ok && !routeForNotification(evil).includes('evil') && !routeForNotification(evil).includes('admin'), 'extra fields are ignored');
+});
+
+const IT = '55555555-5555-4555-8555-555555555555';
+
+test('the exact item travels with the thread; older notifications (no item) still open the thread', () => {
+  const p = parseNotificationData({ v: 1, k: 'reply', s: S, p: PH, m: CM, i: IT, t: TAG }, TAG);
+  assert.deepEqual(p, { ok: true, kind: 'reply', storyId: S, postId: PH, commentId: CM, itemId: IT });
+  assert.ok(p.ok && routeForNotification(p) === `/story/${S}/photo/${PH}?comment=${CM}&item=${IT}`);
+  const old = parseNotificationData({ v: 1, k: 'reply', s: S, p: PH, m: CM, t: TAG }, TAG);
+  assert.ok(old.ok && old.itemId === null && routeForNotification(old) === `/story/${S}/photo/${PH}?comment=${CM}`);
+  assert.deepEqual(parseNotificationData({ v: 1, k: 'reply', s: S, p: PH, m: CM, i: 'x', t: TAG }, TAG), { ok: false, reason: 'invalid' });
+  // an item without a full target never becomes a link
+  const lone = parseNotificationData({ v: 1, k: 'comment', i: IT, t: TAG }, TAG);
+  assert.ok(lone.ok && routeForNotification(lone) === '/' && lone.itemId === null);
+});
+
+test('a repeated tap is a new address only for comment and reply links', async () => {
+  const { decideTap } = await import('../src/features/notifications/tap.ts');
+  const d = decideTap('signedIn', TAG, { v: 1, k: 'reply', s: S, p: PH, m: CM, i: IT, t: TAG }, 'app', '7');
+  assert.ok(d.action === 'open' && d.target === `/story/${S}/photo/${PH}?comment=${CM}&item=${IT}&n=7`);
+  const h = decideTap('signedIn', TAG, { v: 1, k: 'highlight', s: S, t: TAG }, 'app', '7');
+  assert.ok(h.action === 'open' && h.target === `/story/${S}`);
+  const none = decideTap('signedIn', TAG, { v: 1, k: 'reply', s: S, p: PH, m: CM, t: TAG }, 'app');
+  assert.ok(none.action === 'open' && none.target === `/story/${S}/photo/${PH}?comment=${CM}`);
 });

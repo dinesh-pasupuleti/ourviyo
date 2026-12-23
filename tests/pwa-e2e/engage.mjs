@@ -140,6 +140,76 @@ await H.section('replies: view a thread, reply to a reply, delete, a neutral pla
   await e.ctx.close();
 });
 
+/** A photo with 45 comments (page size 30) and one thread of 30 replies (page size 20): the targets of notifications sit beyond the first pages. */
+function big() {
+  const base = social();
+  const roots = Array.from({ length: 45 }, (_, i) => ({ id: uuid(100 + i), user_id: L.FRIEND, display_name: 'Sam', body: `comment ${i}`, created_at: new Date(Date.now() - (i + 1) * 60e3).toISOString(), mine: false }));
+  const target = roots[38];
+  const reps = Array.from({ length: 30 }, (_, j) => ({ id: uuid(300 + j), user_id: L.FRIEND, display_name: 'Sam', body: `reply ${j}`, created_at: new Date(Date.parse(target.created_at) + (j + 1) * 10e3).toISOString(), mine: false, reply_to_name: null }));
+  const calls = [];
+  const hook = (path, body, route, json) => {
+    if (path === '/rest/v1/rpc/list_photo_threads') { calls.push(['threads', body.p_before ?? null]);
+      return json(roots.filter((r) => !body.p_before || Date.parse(r.created_at) < Date.parse(body.p_before)).slice(0, body.p_limit ?? 30).map((r) => ({ ...r, reply_count: r.id === target.id ? 30 : 0, unavailable: false }))), 1; }
+    if (path === '/rest/v1/rpc/list_comment_replies') { calls.push(['replies', body.p_root, body.p_after ?? null]);
+      return json(body.p_root === target.id ? reps.filter((r) => !body.p_after || Date.parse(r.created_at) > Date.parse(body.p_after)).slice(0, body.p_limit ?? 20) : []), 1; }
+    if (path === '/rest/v1/rpc/locate_comment') { calls.push(['locate', body.p_comment]);
+      const rep = reps.find((r) => r.id === body.p_comment); const root = rep ? target : roots.find((r) => r.id === body.p_comment);
+      if (!root) return json({ message: 'not_available', code: 'P0002' }, 400), 1;
+      return json({ post_id: pid(2), root_id: root.id, is_reply: !!rep, thread_before: new Date(Date.parse(root.created_at) + 1).toISOString(), ...(rep ? { replies_after: new Date(Date.parse(rep.created_at) - 1).toISOString() } : {}) }), 1; }
+    return base.hook(path, body, route, json);
+  };
+  return { calls, hook, roots, reps, target };
+}
+const flashOf = async (a, text) => a.page.getByTestId(/^(reply|comment)-item$/).filter({ hasText: text }).filter({ has: a.page.getByTestId('comment-highlight') }).count();
+const inView = async (a, text) => {
+  const r = await a.page.getByTestId(/^(reply|comment)-item$/).filter({ hasText: text }).first().evaluate((el) => { const x = el.getBoundingClientRect(); return { top: x.top, bottom: x.bottom }; });
+  const head = await a.page.getByText('Comments', { exact: true }).first().evaluate((el) => el.getBoundingClientRect().bottom);
+  const comp = await a.page.getByLabel(/Add a (comment|reply)/).first().evaluate((el) => el.getBoundingClientRect().top);
+  return r.top >= head - 2 && r.bottom <= comp + 2;
+};
+
+await H.section('notification focus: the exact comment or reply, found beyond the first pages, scrolled to and highlighted for 3 seconds', async () => {
+  const s = big(); const a = await open(s, `/story/${L.STORY}/photo/${pid(2)}?comment=${s.target.id}&item=${uuid(325)}&n=1`);
+  H.check(await sees(a, /reply 25\b/), 'a reply beyond the first page of replies is found');
+  await H.until(async () => (await flashOf(a, 'reply 25')) === 1, 5000);
+  H.check((await flashOf(a, 'reply 25')) === 1 && (await flashOf(a, 'reply 26')) === 0, 'only that reply is highlighted');
+  await H.until(() => inView(a, 'reply 25'), 3000);
+  H.check(await inView(a, 'reply 25'), 'and it is scrolled into view, between the header and the composer');
+  H.check(s.calls.filter((c) => c[0] === 'locate').length === 1 && s.calls.filter((c) => c[0] === 'threads').length === 2 && s.calls.filter((c) => c[0] === 'replies').length === 1, 'one lookup, the first page and one page from the comment, one page of replies: no page-by-page search ' + JSON.stringify(s.calls.map((c) => c[0])));
+  const op = () => a.page.getByTestId('comment-highlight').first().evaluate((el) => Number(getComputedStyle(el).opacity));
+  H.check((await op()) > 0.05, 'the highlight is visible at first');
+  await a.page.screenshot({ path: `${L.WORK}/shots/focus-reply.png` });
+  await L.wait(4300);
+  H.check((await op()) < 0.02, 'and has faded away after about 3 seconds');
+  H.check((await a.page.getByRole('button', { name: 'Show newest comments' }).count()) === 1 && (await a.page.getByRole('button', { name: 'Show earlier replies' }).count()) === 1, 'the list can go back to the newest comments and to the earlier replies');
+  await a.page.getByRole('button', { name: 'Show earlier replies' }).click();
+  H.check(await sees(a, /reply 0\b/), 'earlier replies load from the start');
+  await a.page.getByRole('button', { name: 'Show newest comments' }).click();
+  H.check(await sees(a, /comment 0\b/), 'and the newest comments come back');
+  await a.ctx.close();
+
+  const o = big(); const old = await open(o, `/story/${L.STORY}/photo/${pid(2)}?comment=${o.target.id}`);
+  H.check(await sees(old, /reply 0\b/) && (await flashOf(old, 'comment 38')) === 1, 'a notification sent before the exact id existed opens and highlights the thread, as before');
+  await old.ctx.close();
+
+  const c = big(); const near = await open(c, `/story/${L.STORY}/photo/${pid(2)}?comment=${c.roots[3].id}&item=${c.roots[3].id}&n=2`);
+  H.check(await sees(near, /comment 3\b/), 'a comment on the first page is found');
+  await H.until(async () => (await flashOf(near, 'comment 3')) === 1, 5000);
+  H.check((await flashOf(near, 'comment 3')) === 1 && c.calls.every((x) => x[0] !== 'locate'), 'and highlighted without any lookup');
+  await L.wait(1200);
+  const iv = await near.page.getByTestId('comment-item').filter({ hasText: 'comment 3' }).first().evaluate((el) => { const x = el.getBoundingClientRect(); const hd = document.evaluate("//*[text()='Comments']", document, null, 9, null).singleNodeValue; const cp = document.querySelector('textarea'); return [Math.round(x.top), Math.round(x.bottom), innerHeight, hd && Math.round(hd.getBoundingClientRect().bottom), cp && Math.round(cp.getBoundingClientRect().top), document.querySelectorAll('[data-testid=comment-item]').length]; });
+  H.check(await inView(near, 'comment 3') && iv[0] < iv[3] + 120, 'in view, near the top of the list ' + JSON.stringify(iv));
+  // already open: another tap on a different comment while the sheet is showing
+  await near.page.evaluate((to) => { history.pushState(null, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }, `/story/${L.STORY}/photo/${pid(2)}?comment=${c.roots[7].id}&item=${c.roots[7].id}&n=3`);
+  await H.until(async () => (await flashOf(near, 'comment 7')) === 1, 6000);
+  H.check((await flashOf(near, 'comment 7')) === 1, 'a second notification tapped while the sheet is open moves the highlight');
+  await near.ctx.close();
+
+  const g = big(); const gone = await open(g, `/story/${L.STORY}/photo/${pid(2)}?comment=${g.target.id}&item=${uuid(999)}&n=4`);
+  H.check(await sees(gone, /That comment isn't available any more\./), 'an item that is gone (or hidden) says so kindly');
+  await gone.ctx.close();
+});
+
 await H.section('circle screen: the streak card shows current and longest', async () => {
   const be = H.backend(); let streak = { current_streak: 7, longest_streak: 12, today_complete: true, last_complete_date: today };
   be.net.hook = (path, body, route, json) => { if (path === '/rest/v1/rpc/get_circle_streak') return json([streak]), 1; };

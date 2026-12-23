@@ -146,7 +146,7 @@ test('comment and reply notifications: neutral fixed text, ids only, their own c
     assert.equal(m.channelId, 'comments');
     assert.equal(m.priority, 'default');
     assert.deepEqual(m.data, { v: 1, k: kind, t: 'abcdef0123456789', s: S, p: P, m: M });
-    assert.ok(Object.keys(m.data).every((k) => ['v', 'k', 's', 'p', 'm', 't'].includes(k)));
+    assert.ok(Object.keys(m.data).every((k) => ['v', 'k', 's', 'p', 'm', 'i', 't'].includes(k)));
     assert.match(m.title, /^New (comment|reply)$/);
     assert.ok(!/\d/.test(m.title + m.body), 'no counts, names or text of the comment');
     const many = parseRecheckRows([row({ kind, story_id: null })])!.rows[0];
@@ -174,4 +174,19 @@ test('web payloads for comments and replies carry ids only and fit the padded si
     assert.ok(plain.length <= 1500, `declarative payload is ${plain.length} bytes`);
     assert.ok(!/comment text|name/i.test(new TextDecoder().decode(plain)));
   }
+});
+
+test('the exact item id travels beside the thread id, and an older database still works', () => {
+  const I = '99999999-9999-4999-8999-999999999999';
+  const one = parseRecheckRows([row({ kind: 'reply', story_id: S, tokens: [TOK(1)] })])!.rows[0];
+  one.post_id = P; one.comment_id = M; one.item_id = I;
+  assert.deepEqual(buildMessages(one)[0].data, { v: 1, k: 'reply', t: 'abcdef0123456789', s: S, p: P, m: M, i: I });
+  one.item_id = null;                                                      // database without item_id: the thread opens
+  assert.deepEqual(buildMessages(one)[0].data, { v: 1, k: 'reply', t: 'abcdef0123456789', s: S, p: P, m: M });
+  const t = parseClaimTargets([{ claim_id: C, story_id: S, post_id: P, comment_id: M, item_id: I }, { claim_id: '11111111-1111-4111-8111-111111111112', story_id: S, post_id: P, comment_id: M }]);
+  assert.equal(t.get(C)?.item_id, I);
+  assert.equal([...t.values()][1].item_id, null);
+  const msg = { kind: 'reply' as const, story_id: S, post_id: P, comment_id: M, item_id: I, tag: 'abcdef0123456789', claim_id: C };
+  assert.deepEqual(webData(msg), { v: 1, k: 'reply', t: 'abcdef0123456789', s: S, p: P, m: M, i: I, c: C });
+  assert.ok(webPayload(msg, 'https://app.example.test').length <= 1500);
 });

@@ -100,7 +100,7 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
       const targets = t.error ? new Map() : parseClaimTargets(t.data);
       for (const r of rows) {
         const hit = targets.get(r.claim_id);
-        if (hit) { r.story_id = hit.story_id; r.post_id = hit.post_id; r.comment_id = hit.comment_id; }
+        if (hit) { r.story_id = hit.story_id; r.post_id = hit.post_id; r.comment_id = hit.comment_id; r.item_id = hit.item_id; }
       }
     }
     skipped += group.length - rows.length - parsed.badClaimIds.length;               // the database already closed those at the recheck

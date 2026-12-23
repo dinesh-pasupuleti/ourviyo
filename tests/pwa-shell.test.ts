@@ -198,7 +198,7 @@ test('service worker: it keeps a receipt (received, then shown) with the claim i
   const kept: Kept[] = [];
   const w = worker([{ posted: [], focused: false }], { kept, visible: true });
   await w.push(JSON.stringify({ v: 1, k: 'capture', t: TAG, c: CLAIM }));
-  assert.deepEqual(kept.map((e) => [e.claim, e.stage, e.kind, e.vis, e.ver]), [[CLAIM, 'received', 'capture', true, 3], [CLAIM, 'shown', 'capture', true, 3]]);
+  assert.deepEqual(kept.map((e) => [e.claim, e.stage, e.kind, e.vis, e.ver]), [[CLAIM, 'received', 'capture', true, 4], [CLAIM, 'shown', 'capture', true, 4]]);
   assert.ok(kept.every((e) => Object.keys(e).sort().join() === 'at,claim,kind,stage,ver,vis'), 'claim, stage, kind, clock, visibility, version: no text, no endpoint');
   const none: Kept[] = [];
   await worker([], { kept: none }).push(JSON.stringify({ v: 1, k: 'capture', t: TAG }));

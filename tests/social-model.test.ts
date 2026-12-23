@@ -113,3 +113,23 @@ test('"View n replies" wording', () => {
   assert.equal(viewRepliesLabel(4, 0), 'View 4 replies');
   assert.equal(viewRepliesLabel(30, 20), 'View more replies');
 });
+
+test('a located comment is validated and keeps the server cursors as text', async () => {
+  const { parseLocation } = await import('../src/features/social/model.ts');
+  const ok = { post_id: U(1), root_id: U(2), is_reply: true, thread_before: '2026-12-23T10:00:00.123457+00:00', replies_after: '2026-12-23T10:05:00.000001+00:00' };
+  assert.deepEqual(parseLocation(ok), { postId: U(1), rootId: U(2), isReply: true, threadBefore: ok.thread_before, repliesAfter: ok.replies_after });
+  assert.deepEqual(parseLocation({ ...ok, is_reply: false, replies_after: undefined }), { postId: U(1), rootId: U(2), isReply: false, threadBefore: ok.thread_before, repliesAfter: null });
+  for (const bad of [null, {}, { ...ok, post_id: 'x' }, { ...ok, root_id: 3 }, { ...ok, thread_before: 'soon' }, { ...ok, replies_after: undefined }, { ...ok, is_reply: 'yes' }]) assert.equal(parseLocation(bad), null);
+});
+
+test('how a notification target is reached: no search when it is loaded, a lookup only when needed', async () => {
+  const { planFocus, HIGHLIGHT_HOLD_MS } = await import('../src/features/social/focus.ts');
+  const base = { replyPage: 20, threadId: 'T', loadedReplyIds: [] as string[] };
+  assert.equal(HIGHLIGHT_HOLD_MS, 3000);
+  assert.equal(planFocus({ ...base, threadLoaded: false, replyCount: 0, itemId: 'T' }), 'locate', 'a thread beyond the loaded pages is looked up');
+  assert.equal(planFocus({ ...base, threadLoaded: true, replyCount: 0, itemId: 'T' }), 'ready', 'a comment notification is just scrolled to');
+  assert.equal(planFocus({ ...base, threadLoaded: true, replyCount: 3, itemId: null }), 'ready', 'an older notification (no item) opens the thread as before');
+  assert.equal(planFocus({ ...base, threadLoaded: true, replyCount: 12, itemId: 'R' }), 'replies', 'a small thread: its first page holds the reply');
+  assert.equal(planFocus({ ...base, threadLoaded: true, replyCount: 21, itemId: 'R' }), 'locate', 'a big thread: the reply may be beyond the first page');
+  assert.equal(planFocus({ ...base, threadLoaded: true, replyCount: 21, itemId: 'R', loadedReplyIds: ['R'] }), 'ready', 'already loaded: nothing to fetch');
+});
