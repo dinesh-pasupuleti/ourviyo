@@ -15,6 +15,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { selectionFeedback } from '@/lib/haptics';
 
 import { useMyCircles } from '../../circles/hooks';
+import { MysteryStats } from '../../mystery/components/mystery-stats';
 import { RewindsSection } from '../../social/rewinds-section';
 import { RetryImage } from '../../photos/components/retry-image';
 import { useSignedUrls } from '../../photos/hooks';
@@ -52,6 +53,7 @@ export function MemoriesScreen() {
       <View style={styles.titleRow}>
         <ThemedText type="title">Memories</ThemedText>
       </View>
+      <MysteryStats />
       {circleList.length > 1 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
           {[{ id: null as string | null, name: 'All circles' }, ...circleList.map((c) => ({ id: c.id as string | null, name: c.name }))].map((c) => {

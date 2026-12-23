@@ -75,59 +75,96 @@ await H.section('themes: each of the six renders, the same day always gets the s
   }
 });
 
-await H.section('mystery photo: Home card, four choices with names, one answer, reveal, no card afterwards, skip stores nothing', async () => {
-  const st = { answered: null, calls: [] };
-  const game = () => ({ circle_id: L.C1, circle_name: 'Weekend crew', story_id: L.STORY, local_date: today, post_id: pid(2), state: st.answered ? 'answered' : 'open',
+const mkStory = (extra = {}) => ({ story_id: L.STORY, circle_id: L.C1, circle_name: 'Weekend crew', local_date: today, revision: 1, updating: false, reveal_at: new Date(Date.now() - 3600e3).toISOString(),
+  posts: [1, 2, 3].map((n) => ({ id: pid(n), user_id: n === 1 ? L.ME : L.FRIEND, width: 1080, height: 1440, caption: n === 2 ? 'By the lake' : null, chapter: 'morning', order: n - 1 })),
+  contributors: [{ user_id: L.ME, display_name: 'Tess' }, { user_id: L.FRIEND, display_name: 'Sam' }],
+  manifest: { manifest_version: 1, generator_version: '1', story_id: L.STORY, revision: 1, photo_count: 3, cover_post_id: pid(1), duration_ms: 9000, content_hash: 'a'.repeat(64), collage: { order: [pid(1), pid(2), pid(3)] },
+    chapters: [{ key: 'morning', title_ms: 1500, scenes: [{ layout: 'g1l0', variant: 0, ms: 2500, posts: [pid(1)] }, { layout: 'g2l1', variant: 0, ms: 2500, posts: [pid(2), pid(3)] }] }] }, ...extra });
+const mystery = (init = 'open') => {
+  const st = { state: init, fail: false, asked: 0, skips: [], answers: [] };
+  const game = () => ({ circle_id: L.C1, circle_name: 'Weekend crew', story_id: L.STORY, local_date: today, post_id: pid(2), state: st.state,
     choices: [{ user_id: L.FRIEND, display_name: 'Sam' }, { user_id: uid(5), display_name: 'Priya' }, { user_id: uid(6), display_name: 'Lena' }],
-    ...(st.answered ? { correct: st.answered.correct, chosen_user_id: st.answered.choice, correct_user_id: L.FRIEND, correct_name: 'Sam', caption: 'By the lake' } : {}) });
-  const stats = () => ({ guesses: st.answered ? 3 : 2, correct: st.answered?.correct ? 3 : 2, current_run: st.answered?.correct ? 3 : 0, best_run: 3 });
-  const mk = () => { const be = H.backend(); be.net.hook = (path, body, route, json) => {
-    if (path === '/rest/v1/rpc/get_mystery_photos') { json({ games: [game()], stats: stats() }); return 1; }
-    if (path === '/rest/v1/rpc/answer_mystery') { st.calls.push(body); st.answered = { choice: body.p_choice, correct: body.p_choice === L.FRIEND }; json({ correct: st.answered.correct, correct_user_id: L.FRIEND, correct_name: 'Sam', caption: 'By the lake' }); return 1; }
+    ...(st.state === 'answered' ? { correct: st.correct, chosen_user_id: st.choice, correct_user_id: L.FRIEND, correct_name: 'Sam', caption: 'By the lake' } : {}) });
+  const stats = () => ({ guesses: st.state === 'answered' ? 3 : 2, correct: st.correct ? 3 : 2, current_run: st.correct ? 3 : 0, best_run: 3 });
+  const be = () => { const be = H.backend(); be.net.hook = (path, body, route, json) => {
+    if (path === '/rest/v1/rpc/get_mystery_photos') { st.asked++; if (st.fail) { json({ message: 'boom' }, 500); return 1; } json({ games: st.state === 'none' ? [] : [game()], stats: stats() }); return 1; }
+    if (path === '/rest/v1/rpc/answer_mystery') { st.answers.push(body); st.state = 'answered'; st.choice = body.p_choice; st.correct = body.p_choice === L.FRIEND; json({ correct: st.correct, correct_user_id: L.FRIEND, correct_name: 'Sam', caption: 'By the lake' }); return 1; }
+    if (path === '/rest/v1/rpc/skip_mystery') { st.skips.push(body); st.state = 'skipped'; json(null); return 1; }
+    if (path === '/rest/v1/rpc/get_story' && st.rewind) { json(mkStory({ rewind: true })); return 1; }
   }; return be; };
-  let a = await H.app(b, { be: mk(), path: '/' });
-  H.check(await sees(a, /Mystery photo/), 'the Home card invites you to the mystery photo');
-  await shot(a, 'mystery-home');
-  await a.page.getByRole('button', { name: /Guess who captured/ }).click();
-  H.check(await sees(a, /Who captured this\?/), 'the game opens');
-  H.note('guess buttons: ' + (await a.page.getByRole('button', { name: /^Guess (Sam|Priya|Lena)$/ }).count()));
-  H.check((await a.page.getByRole('button', { name: /^Guess (Sam|Priya|Lena)$/ }).count()) === 3, 'three multiple-choice answers (names with avatars, no text field)');
+  return { st, be };
+};
+const names = /^Guess (Sam|Priya|Lena)$/;
+const playingNow = async (a) => (await a.page.getByRole('button', { name: /(Pause|Play) highlight/ }).count()) > 0;
+
+await H.section('mystery photo is a step before the playback: unwrap -> question -> reveal -> playback', async () => {
+  const m = mystery('open');
+  const a = await H.app(b, { be: m.be(), path: `/story/${L.STORY}`, unwrapped: false });
+  H.check(await sees(a, /Your memories are ready/), 'first the unwrap');
+  await a.page.getByRole('button', { name: /Unwrap your memories/ }).click();
+  H.check(await sees(a, /Who captured this\?/, 12000), 'then the mystery question, before any playback');
+  H.check(!(await playingNow(a)), 'the playback has not started yet');
+  H.check((await a.page.getByRole('button', { name: names }).count()) === 3, 'three multiple-choice answers with names (and avatars), no text field');
   H.check((await a.page.locator('input, textarea').count()) === 0, 'no text input');
   H.check(!(await H.has(a.page, /By the lake|took this one/)()), 'the author and the caption are hidden before the answer');
   await shot(a, 'mystery-question');
   await a.page.getByRole('button', { name: 'Guess Sam' }).click();
-  H.check(await sees(a, /You got it!/), 'a right answer says so');
+  H.check(await sees(a, /You got it!/), 'a right answer is celebrated');
   await H.wait(1100); await shot(a, 'mystery-correct');
   H.check((await H.has(a.page, /Sam/)()) && (await H.has(a.page, /By the lake/)()), 'the reveal shows the person and the original caption');
-  H.check(await sees(a, /3 of 3 right/), 'personal stats are shown');
-  H.check(st.calls.length === 1, 'exactly one answer was sent');
+  H.check(await sees(a, /3 of 3 right/, 6000), 'personal stats are shown');
+  H.check(await playing(a, 9000), 'after the answer animation the cinematic playback starts by itself');
+  H.check(m.st.answers.length === 1, 'exactly one answer was sent');
+  H.check(a.errors.length === 0, 'no page errors ' + a.errors.join('|'));
+  await a.page.reload();
+  H.check(await playing(a, 12000) && !(await H.has(a.page, /Who captured this/)()), 'a replay goes straight to the playback (answered once)');
+  await a.ctx.close();
+});
+
+await H.section('mystery photo: Skip starts the playback at once and counts for the day, also on another device', async () => {
+  const m = mystery('open');
+  let a = await H.app(b, { be: m.be(), path: `/story/${L.STORY}` });   // unwrap already seen on this device: the question still comes (it is per account)
+  H.check(await sees(a, /Who captured this\?/, 12000), 'the question shows even when the unwrap was seen (it is once per person and day, not per device)');
+  const t0 = Date.now();
+  await a.page.getByRole('button', { name: /Skip the question/ }).click();
+  H.check(await playing(a, 4000), 'Skip goes straight to the playback');
+  H.check(Date.now() - t0 < 4000, 'immediately');
+  H.check((await H.until(async () => m.st.skips.length === 1, 4000)) > 0 && m.st.answers.length === 0, 'the skip was recorded on the server, no answer');
+  await a.ctx.close();
+  a = await H.app(b, { be: m.be(), path: `/story/${L.STORY}` });   // another device: the server says skipped
+  H.check(await playing(a, 12000) && !(await H.has(a.page, /Who captured this/)()), 'on another device it is not offered again');
+  await a.ctx.close();
+});
+
+await H.section('mystery photo: nothing to ask, a failure, a rewind and Browse photos all go on without it', async () => {
+  let m = mystery('none');
+  let a = await H.app(b, { be: m.be(), path: `/story/${L.STORY}` });
+  H.check(await playing(a, 12000) && !(await H.has(a.page, /Who captured this/)()), 'no eligible question: straight to the playback');
+  await a.ctx.close();
+  m = mystery('open'); m.st.fail = true;
+  a = await H.app(b, { be: m.be(), path: `/story/${L.STORY}` });
+  H.check(await playing(a, 12000), 'loading fails: straight to the playback');
   H.check(a.errors.length === 0, 'no page errors ' + a.errors.join('|'));
   await a.ctx.close();
-
-  st.answered = null; st.calls = [];
-  a = await H.app(b, { be: mk(), path: '/' });
-  await sees(a, /Mystery photo/);
-  await a.page.getByRole('button', { name: /Guess who captured/ }).click();
-  await sees(a, /Who captured this\?/);
-  await a.page.getByRole('button', { name: 'Guess Priya' }).click();
-  H.check(await sees(a, /Not this time/), 'a wrong answer is gentle');
-  await H.wait(1100); await shot(a, 'mystery-wrong');
-  await a.page.getByRole('button', { name: 'Done' }).click();
-  H.check(await sees(a, /Weekend crew/) && (await H.until(async () => !(await H.has(a.page, /Mystery photo/)()), 8000)) > 0, 'back on Home the card is gone once answered');
+  m = mystery('open'); m.st.rewind = true;
+  a = await H.app(b, { be: m.be(), path: `/story/${L.STORY}` });
+  H.check(await playing(a, 12000) && m.st.asked === 0, 'a weekly rewind never asks (and never contacts the game)');
   await a.ctx.close();
-
-  st.answered = null; st.calls = [];
-  a = await H.app(b, { be: mk(), path: '/' });
-  await sees(a, /Mystery photo/);
-  await a.page.getByRole('button', { name: /Guess who captured/ }).click();
-  await sees(a, /Who captured this\?/);
-  await a.page.getByRole('button', { name: 'Skip for now' }).click();
-  H.check(await sees(a, /Weekend crew/) && st.calls.length === 0, 'Skip returns to Home and records nothing');
+  m = mystery('open');
+  a = await H.app(b, { be: m.be(), path: `/story/${L.STORY}/collage` });
+  H.check((await sees(a, /Browse|Weekend crew/, 10000)) && !(await H.has(a.page, /Who captured this/)()) && m.st.asked === 0, 'Browse photos is unrestricted');
   await a.ctx.close();
-
-  a = await H.app(b, { path: '/' });
+  m = mystery('open');
+  a = await H.app(b, { be: m.be(), path: '/' });
   await sees(a, /Weekend crew/); await H.wait(800);
-  H.check(!(await H.has(a.page, /Mystery photo/)()), 'no game, no card');
+  H.check(!(await H.has(a.page, /Mystery photo/)()), 'no mystery card on Home any more');
+  await a.ctx.close();
+});
+
+await H.section('mystery photo: personal stats on the Memories page', async () => {
+  const m = mystery('answered'); m.st.correct = true;
+  const a = await H.app(b, { be: m.be(), path: '/memories' });
+  H.check(await sees(a, /Mystery photo · 3 of 3 right/, 10000), 'your totals and run are shown on Memories');
   await a.ctx.close();
 });
 

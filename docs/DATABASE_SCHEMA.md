@@ -157,3 +157,5 @@ Follow-up `20261223150000`: `private.purge_comment_reports()` (90-day retention,
 
 ## Mystery photo (migration `20261224090000`)
 `mystery_guesses(circle_id, user_id, local_date, story_id, post_id, chosen_user_id, correct_user_id, correct, created_at)`, primary key `(circle_id, user_id, local_date)`; RLS enabled, all client privileges revoked (access only through `get_mystery_photos` / `answer_mystery`). Cascades with the circle and the guesser; foreign keys to the story, post and people are `on delete set null`. Posts are soft-deleted, so the post and author ids stay until the guesser's account is deleted (disclosed in the privacy policy).
+
+`mystery_skips(circle_id, user_id, local_date, created_at)` (migration `20261224150000`), primary key `(circle_id, user_id, local_date)`; RLS enabled, no client privileges; cascades with the circle and the user. Written only by `skip_mystery`.

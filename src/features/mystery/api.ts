@@ -33,3 +33,12 @@ export async function submitGuess(circleId: string, storyId: string, choiceUserI
     return { ok: false, failure: failure(e) };
   }
 }
+
+/** Records that the question was shown and skipped, so it is not offered again on any device that day. Best effort: the caller does not wait for it. */
+export async function skipMystery(circleId: string, storyId: string): Promise<void> {
+  try {
+    await getSupabase().rpc('skip_mystery', { p_circle: circleId, p_story: storyId });
+  } catch {
+    // the question may be offered once more; nothing else depends on it
+  }
+}

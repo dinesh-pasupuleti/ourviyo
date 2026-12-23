@@ -18,6 +18,7 @@ import { selectionFeedback } from '@/lib/haptics';
 import { usePhotos } from '../../photos/provider';
 import { SceneView, type ImageSource } from '../components/scene-view';
 import { ThemeBackdrop, fontFamily } from '../components/theme-layers';
+import { MysteryGate } from '../../mystery/components/mystery-gate';
 import { UnwrapGift } from '../components/unwrap-gift';
 import { THEMES, collageFrom, collageGrid, themeFor, type ThemeSpec } from '../themes.ts';
 import { markUnwrapped, wasUnwrapped } from '../unwrap-seen';
@@ -50,26 +51,28 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
     if (story && !story.manifest) toCollage();                     // updating, or an unsupported manifest: browse instead
   }, [story, toCollage]);
 
-  // first playback of a daily memory on this device opens with the unwrap (never for a weekly rewind; skippable; Browse photos is unaffected)
+  // a daily memory opens with: unwrap (first time on this device) -> the mystery question (once per person, circle and day, on any device) -> playback.
+  // Weekly rewinds and Browse photos skip all of it, and so does a replay (the question is gone for the day once answered or skipped)
   const needGate = !!story && !!story.manifest && !story.rewind;
   const gateId = story?.storyId ?? null;
-  const [gate, setGate] = useState<{ id: string; show: boolean } | null>(null);
+  const [gate, setGate] = useState<{ id: string; stage: 'unwrap' | 'mystery' | 'play' } | null>(null);
   useEffect(() => {
     if (!needGate || !gateId) return;
     let live = true;
     void wasUnwrapped(gateId).then((seen) => {
-      if (live) setGate({ id: gateId, show: !seen });
+      if (live) setGate({ id: gateId, stage: seen ? 'mystery' : 'unwrap' });
     });
     return () => {
       live = false;
     };
   }, [needGate, gateId]);
   const gateKnown = !needGate || gate?.id === gateId;
-  const unwrapping = needGate && gate?.id === gateId && gate.show;
+  const stage = needGate && gate?.id === gateId ? gate.stage : 'play';
   const endUnwrap = useCallback(() => {
     if (gateId) void markUnwrapped(gateId);
-    setGate(gateId ? { id: gateId, show: false } : null);
+    setGate(gateId ? { id: gateId, stage: 'mystery' } : null);
   }, [gateId]);
+  const endMystery = useCallback(() => setGate(gateId ? { id: gateId, stage: 'play' } : null), [gateId]);
 
   const close = useCallback(() => router.back(), [router]);
   const sideways = useRef<((direction: 1 | -1) => void) | null>(null);   // set by the player once there is something to step through
@@ -84,8 +87,10 @@ export function StoryPlayerScreen({ storyId }: { storyId: string }) {
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, swipe.backdropStyle]} />
       <GestureDetector gesture={swipe.gesture}>
       <Animated.View style={[styles.root, swipe.contentStyle]}>
-      {state.status === 'ready' && state.story.manifest && manualMode !== null && gateKnown && unwrapping ? (
+      {state.status === 'ready' && state.story.manifest && manualMode !== null && gateKnown && stage === 'unwrap' ? (
         <UnwrapGift circleName={state.story.circleName} dateLine={storyDateLabel(state.story.localDate)} photoCount={state.story.posts.length} reduced={reducedSync || manualMode} onDone={endUnwrap} />
+      ) : state.status === 'ready' && state.story.manifest && manualMode !== null && gateKnown && stage === 'mystery' ? (
+        <MysteryGate key={state.story.storyId} circleId={state.story.circleId} storyId={state.story.storyId} onDone={endMystery} />
       ) : state.status === 'ready' && state.story.manifest && manualMode !== null && gateKnown ? (
         <Player key={state.story.manifest.contentHash} story={state.story} manual={manualMode} resumePost={resumePost} onShow={setResumePost} covered={covered} onBrowse={toCollage} onClose={close} onRetry={() => void reload()} setStepper={setStepper} />
       ) : (

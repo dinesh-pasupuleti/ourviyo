@@ -36,6 +36,12 @@ test('an answered game needs the verdict; the name and caption are optional (a d
   assert.equal(h?.reveal?.caption, 'Hi');
 });
 
+test('a skipped game parses and is not offered', () => {
+  const m = parseMystery({ games: [game({ state: 'skipped' })], stats: {} });
+  assert.equal(m?.games[0]?.state, 'skipped');
+  assert.equal(openGames(m).length, 0);
+});
+
 test('stats are sanity-checked and fall back to zero', () => {
   assert.deepEqual(parseStats({ guesses: 5, correct: 3, current_run: 2, best_run: 3 }), { guesses: 5, correct: 3, currentRun: 2, bestRun: 3 });
   assert.deepEqual(parseStats({ guesses: 2, correct: 3, current_run: 0, best_run: 0 }), { guesses: 0, correct: 0, currentRun: 0, bestRun: 0 });

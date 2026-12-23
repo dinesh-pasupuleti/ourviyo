@@ -8,7 +8,7 @@ const text = (v: unknown, max: number): string | null => (typeof v === 'string' 
 
 export type Choice = { userId: string; name: string };
 export type Reveal = { correct: boolean; chosenUserId: string | null; correctUserId: string | null; correctName: string | null; caption: string | null };
-export type MysteryGame = { circleId: string; circleName: string; storyId: string; localDate: string; postId: string; state: 'open' | 'answered'; choices: Choice[]; reveal: Reveal | null };
+export type MysteryGame = { circleId: string; circleName: string; storyId: string; localDate: string; postId: string; state: 'open' | 'answered' | 'skipped'; choices: Choice[]; reveal: Reveal | null };
 export type MysteryStats = { guesses: number; correct: number; currentRun: number; bestRun: number };
 export type Mystery = { games: MysteryGame[]; stats: MysteryStats };
 
@@ -21,7 +21,7 @@ export function parseGame(raw: unknown): MysteryGame | null {
   if (!isRecord(raw)) return null;
   const { circle_id: circleId, circle_name: circleName, story_id: storyId, local_date: localDate, post_id: postId, state, choices } = raw;
   if (!isUuid(circleId) || !isUuid(storyId) || !isUuid(postId) || typeof localDate !== 'string' || !DATE.test(localDate) || typeof circleName !== 'string') return null;
-  if ((state !== 'open' && state !== 'answered') || !Array.isArray(choices)) return null;
+  if ((state !== 'open' && state !== 'answered' && state !== 'skipped') || !Array.isArray(choices)) return null;
   const parsed = choices.map(parseChoice);
   if (parsed.some((c) => c === null)) return null;
   const list = parsed as Choice[];
