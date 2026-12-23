@@ -6,8 +6,8 @@
 // Both refuse to run unless the tree is clean and HEAD is the pushed origin/main commit. Neither prints a project ref or key.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,7 +64,22 @@ if (target === 'pwa') {
   const projectId = appJson.extra?.eas?.projectId;
   const runtime = typeof appJson.runtimeVersion === 'string' ? appJson.runtimeVersion : appJson.runtimeVersion?.policy === 'appVersion' ? appJson.version : undefined;
   if (typeof projectId !== 'string' || typeof runtime !== 'string') fail('app.json has no EAS project id or a runtime version');
-  const pub = run('npx', ['--yes', 'eas-cli@latest', 'update', '--channel', 'production', '--platform', 'android', '--environment', 'production', '--message', `Release ${head.slice(0, 9)}`, '--json', '--non-interactive']);
+  // 1. Export the production bundle here, with the production environment and no local .env files, and check it BEFORE publishing.
+  const outDir = join(tmpdir(), `ourviyo-ota-${process.pid}`);
+  rmSync(outDir, { recursive: true, force: true });
+  const exp = run('npx', ['--yes', 'eas-cli@latest', 'env:exec', 'production', `npx expo export --platform android --output-dir ${outDir}`, '--non-interactive'], { env: { ...process.env, EXPO_NO_DOTENV: '1' } });
+  if (exp.status !== 0) fail('the production export failed; nothing was published');
+  const jsDir = join(outDir, '_expo', 'static', 'js', 'android');
+  const bundles = existsSync(jsDir) ? readdirSync(jsDir).filter((f) => f.endsWith('.hbc')) : [];
+  if (bundles.length !== 1) fail('expected exactly one Android bundle');
+  const bundle = readFileSync(join(jsDir, bundles[0]));
+  const text = bundle.toString('latin1');
+  if (!text.includes(`${prodRef}.supabase.co`)) fail('the bundle does not point at the production backend; nothing was published');
+  if (text.includes(devRef)) fail('the bundle contains the development backend; nothing was published');
+  const sha = createHash('sha256').update(bundle).digest('base64url');
+  // 2. Publish exactly that export.
+  const pub = run('npx', ['--yes', 'eas-cli@latest', 'update', '--skip-bundler', '--input-dir', outDir, '--channel', 'production', '--platform', 'android', '--message', `Release ${head.slice(0, 9)}`, '--json', '--non-interactive']);
+  rmSync(outDir, { recursive: true, force: true });
   if (pub.status !== 0) fail('eas update failed; nothing was published');
   let result;
   try {
@@ -75,17 +90,12 @@ if (target === 'pwa') {
   const android = result.find((u) => u.platform === 'android');
   if (!android || !android.id) fail('no Android update in the result');
   if (android.gitCommitHash && android.gitCommitHash !== head) fail(`the update records commit ${android.gitCommitHash.slice(0, 9)}, not ${head.slice(0, 9)}; roll it back with eas update:rollback`);
-  // What a phone on this channel would be served now.
+  // 3. What a phone on this channel is served now must be that update, with that bundle (the manifest carries the bundle's hash).
   const res = await fetch(`https://u.expo.dev/${projectId}`, {
     headers: { 'expo-runtime-version': runtime, 'expo-platform': 'android', 'expo-channel-name': 'production', 'expo-protocol-version': '1', accept: 'multipart/mixed, application/expo+json' },
   });
   const body = await res.text();
   if (!res.ok || !body.includes(android.id)) fail('the channel is not serving the published update; check it in the EAS dashboard');
-  const bundleUrl = /"launchAsset":\{[^}]*?"url":"([^"]+)"/.exec(body)?.[1];
-  if (!bundleUrl) fail('cannot find the bundle in the manifest');
-  const bundle = Buffer.from(await (await fetch(bundleUrl)).arrayBuffer());
-  const text = bundle.toString('latin1');
-  if (!text.includes(`${prodRef}.supabase.co`)) fail('the published bundle does not point at the production backend');
-  if (text.includes(devRef)) fail('the published bundle contains the development backend');
-  console.log(`release: Android update ${android.id} is served on the production channel (commit ${head.slice(0, 9)}, production backend only, ${createHash('sha256').update(bundle).digest('hex').slice(0, 12)})`);
+  if (!new RegExp(`"launchAsset":\\{"hash":"${sha}"`).test(body)) fail('the served bundle is not the bundle that was verified');
+console.log(`release: Android update ${android.id} is served on the production channel (commit ${head.slice(0, 9)}, production backend only, bundle hash matches the verified export)`);
 }
