@@ -101,6 +101,10 @@ insert into zz_allowed_execute values ('public.answer_mystery(uuid,uuid,uuid)'::
 insert into zz_allowed_execute values ('private.api_answer_mystery(uuid,uuid,uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.skip_mystery(uuid,uuid)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_skip_mystery(uuid,uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.mark_story_opened(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_mark_story_opened(uuid)'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('public.get_opened_stories(uuid[])'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_opened_stories(uuid[])'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_list_memories(uuid,date,uuid,integer)'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('public.list_memory_months(uuid)'::regprocedure, 'authenticated');

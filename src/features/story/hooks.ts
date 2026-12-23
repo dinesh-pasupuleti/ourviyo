@@ -8,7 +8,7 @@ import { subscribeRefresh } from '@/lib/refresh';
 
 import { usePhotos } from '../photos/provider';
 import { decideManual, MANUAL_WAIT_MS } from './manual-mode.ts';
-import { getHighlightStatus, getStory, listMemories, listMemoryMonths, type MemoriesCursor } from './api.ts';
+import { getHighlightStatus, getOpenedStories, getStory, listMemories, listMemoryMonths, type MemoriesCursor } from './api.ts';
 import { compareRevisions, type HighlightStatus, type MemoryRow, type MonthRow, type RevisionChange, type StoryView } from './manifest.ts';
 
 export type StoryState =
@@ -75,9 +75,14 @@ export function useStory(storyId: string | null) {
 
 export function useHighlightStatus() {
   const [rows, setRows] = useState<HighlightStatus[]>([]);
+  // the daily memories this person has already opened; when that cannot be read, none count as opened (the safe side: no spoiler)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const load = useCallback(async () => {
     const r = await getHighlightStatus();
-    if (r.ok) setRows(r.value);
+    if (!r.ok) return;
+    const o = await getOpenedStories(r.value.flatMap((x) => (x.state === 'ready' ? [x.storyId] : [])));
+    setOpened(o.ok ? o.value : new Set());
+    setRows(r.value);
   }, []);
   useFocusEffect(
     useCallback(() => {
@@ -97,7 +102,7 @@ export function useHighlightStatus() {
     const t = setTimeout(() => void load(), Math.max(15_000, due - Date.now() + 2000));   // never faster than every 15 s, even with a skewed device clock (review L5)
     return () => clearTimeout(t);
   }, [rows, load]);
-  return { rows, reload: load };
+  return { rows, opened, reload: load };
 }
 
 export type MemoriesState = { status: 'loading' | 'ready' | 'error'; rows: MemoryRow[]; months: MonthRow[]; next: MemoriesCursor | null; loadingMore: boolean; failure: AuthFailure | null };

@@ -75,3 +75,28 @@ export async function getHighlightStatus(): Promise<Result<HighlightStatus[]>> {
     return { ok: false, failure: failure(e) };
   }
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Which of these daily memories this person has already opened (entered the playback of), on any device. Own rows only; failure is the caller's to handle. */
+export async function getOpenedStories(storyIds: readonly string[]): Promise<Result<Set<string>>> {
+  if (storyIds.length === 0) return { ok: true, value: new Set() };
+  try {
+    const { data, error, status } = await getSupabase().rpc('get_opened_stories', { p_stories: [...storyIds].slice(0, 50) });
+    if (error) return { ok: false, failure: failure(error, status) };
+    const ids = Array.isArray(data) ? data.filter((x): x is string => typeof x === 'string' && UUID.test(x)) : [];
+    return { ok: true, value: new Set(ids) };
+  } catch (e) {
+    return { ok: false, failure: failure(e) };
+  }
+}
+
+/** Records that the person entered the playback of a daily memory. Resolves to whether the server took it. */
+export async function markStoryOpened(storyId: string): Promise<boolean> {
+  try {
+    const { error } = await getSupabase().rpc('mark_story_opened', { p_story: storyId });
+    return !error;
+  } catch {
+    return false;
+  }
+}

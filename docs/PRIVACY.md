@@ -16,7 +16,7 @@ Circle memberships, invitations (stored in scrambled form), people you block, an
 
 The reactions and comments you add to photos, with your name and the time.
 
-Your answers in the optional “Who captured this?” game: which circle and day, who you guessed, whether it was right, and whether you skipped the question. Only you can see them, as your own totals. They are deleted with your account.
+Your answers in the optional “Who captured this?” game: which circle and day, who you guessed, whether it was right, and whether you skipped the question. We also remember which daily memories you have opened. Only you can see them, as your own totals. They are deleted with your account.
 
 If you turn on notifications: a push token for your device (on iPhone, a web-push address from Apple’s push service), your notification settings, and short delivery records that hold no photo, name or message.
 

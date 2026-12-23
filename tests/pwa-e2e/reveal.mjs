@@ -168,4 +168,44 @@ await H.section('mystery photo: personal stats on the Memories page', async () =
   await a.ctx.close();
 });
 
+await H.section('Home card: sealed until the playback is entered, then the photo and Browse photos; opened state is on the server', async () => {
+  const opened = new Set(); const marks = [];
+  const mk = () => { const be = H.backend(); be.net.hook = (path, body, route, json) => {
+    if (path === '/rest/v1/rpc/get_opened_stories') { json([...opened]); return 1; }
+    if (path === '/rest/v1/rpc/mark_story_opened') { marks.push(body.p_story); opened.add(body.p_story); json(null); return 1; }
+    if (path === '/rest/v1/rpc/get_mystery_photos') { json({ games: [], stats: { guesses: 0, correct: 0, current_run: 0, best_run: 0 } }); return 1; }
+  }; return be; };
+  let a = await H.app(b, { be: mk(), path: '/', unwrapped: false });
+  H.check(await sees(a, /Play memories/, 15000), 'the new memory shows Play memories');
+  H.check((await a.page.getByTestId('sealed-envelope').count()) === 1, 'a sealed envelope replaces the thumbnail');
+  H.check((await a.page.getByRole('button', { name: /Browse photos/ }).count()) === 0, 'Browse photos is hidden');
+  H.check(await sees(a, /\bNew\b/), 'the New badge shows');
+  H.check((await a.page.locator('img').count()) === 0 || !(await a.page.locator('img[src*="/img/"]').count()), 'no photo of the day is requested or shown');
+  await shot(a, 'home-sealed');
+  await a.page.getByRole('button', { name: /Play memories$/ }).first().click();
+  H.check(await sees(a, /Your memories are ready/, 10000), 'the first opening starts with the unwrap');
+  H.check(marks.length === 0, 'not opened yet while only the unwrap is up');
+  await a.page.getByRole('button', { name: /Skip the unwrap/ }).click();
+  H.check(await playing(a, 12000), 'with no mystery question it goes on to the playback');
+  H.check((await H.until(async () => marks.length === 1, 5000)) > 0, 'entering the playback marks it opened (not finishing it)');
+  await a.page.getByRole('button', { name: /Close highlight/ }).click();
+  H.check(await sees(a, /Browse photos/, 10000), 'back on Home: Browse photos is there');
+  H.check((await a.page.getByTestId('sealed-envelope').count()) === 0, 'the envelope is gone and the photo is back');
+  H.check(!(await H.has(a.page, /\bNew\b/)()), 'the New badge is gone');
+  await shot(a, 'home-opened');
+  await a.ctx.close();
+  a = await H.app(b, { be: mk(), path: '/', unwrapped: false });   // another device or a restart: the server knows
+  H.check(await sees(a, /Browse photos/, 15000) && (await a.page.getByTestId('sealed-envelope').count()) === 0, 'on another device it is opened too');
+  await a.ctx.close();
+  opened.clear();
+  a = await H.app(b, { be: mk(), path: `/story/${L.STORY}`, unwrapped: false });   // interrupted: closed while the unwrap is showing
+  await sees(a, /Your memories are ready/);
+  await a.page.goto(L.APP + '/');
+  H.check(await sees(a, /Play memories/, 15000) && (await a.page.getByRole('button', { name: /Browse photos/ }).count()) === 0, 'leaving before the playback keeps it sealed');
+  await a.ctx.close();
+  const e = await H.app(b, { be: mk(), path: '/memories', unwrapped: false });
+  H.check(await sees(e, /Memories/, 10000), 'the Memories archive is unaffected');
+  await e.ctx.close();
+});
+
 srv.close(); await b.close(); process.exit(H.bad ? 1 : 0);

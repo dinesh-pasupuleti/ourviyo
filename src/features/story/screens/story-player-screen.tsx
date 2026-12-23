@@ -21,6 +21,7 @@ import { ThemeBackdrop, fontFamily } from '../components/theme-layers';
 import { MysteryGate } from '../../mystery/components/mystery-gate';
 import { UnwrapGift } from '../components/unwrap-gift';
 import { THEMES, collageFrom, collageGrid, themeFor, type ThemeSpec } from '../themes.ts';
+import { markStoryOpened } from '../api.ts';
 import { markUnwrapped, wasUnwrapped } from '../unwrap-seen';
 import { CHAPTER_LABEL, PrivacyCover, ProgressSegments, StoryText, TitleCard } from '../components/story-parts';
 import { weekLabel } from '../../social/model.ts';
@@ -118,6 +119,21 @@ type PlayerProps = { story: StoryView; manual: boolean; resumePost: string | nul
 
 function Player({ story, manual, resumePost, onShow, covered, onBrowse, onClose, onRetry, setStepper }: PlayerProps) {
   const manifest = story.manifest!;
+  // entering the playback is what opens a daily memory (not finishing it): the Home card then shows the photo and Browse photos, on every device.
+  // One retry after a short wait; if the server never takes it the card stays sealed, which is harmless.
+  const openedId = story.rewind ? null : story.storyId;
+  useEffect(() => {
+    if (!openedId) return;
+    let live = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    void markStoryOpened(openedId).then((ok) => {
+      if (!ok && live) retry = setTimeout(() => void markStoryOpened(openedId), 4000);
+    });
+    return () => {
+      live = false;
+      if (retry) clearTimeout(retry);
+    };
+  }, [openedId]);
   const reducedNow = useReanimatedReducedMotion();   // synchronous
   const reducedLive = useReducedMotion();             // follows live changes
   const reduced = reducedNow || reducedLive || manual;   // `manual` was decided before the first frame (P5-D6); Play still available

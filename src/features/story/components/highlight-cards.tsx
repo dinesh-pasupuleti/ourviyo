@@ -17,6 +17,7 @@ import { useSignedUrls, useViewerTimeZone } from '../../photos/hooks';
 import { arrivesLabel, highlightTitle } from '../format.ts';
 import { useHighlightStatus } from '../hooks.ts';
 import { RevealCountdown } from './reveal-countdown';
+import { SealedEnvelope } from './sealed-envelope';
 import type { HighlightStatus } from '../manifest.ts';
 
 type CircleInfo = { id: string; name: string };
@@ -27,10 +28,10 @@ type MemberNames = ReadonlyMap<string, string>;
  * thumbnail or count, D6) and "ready" (the cover, New for 24 hours). Nothing for empty days (P5-D11).
  */
 export function HighlightCards({ circles, names }: { circles: readonly CircleInfo[]; names: MemberNames }) {
-  const { rows, reload } = useHighlightStatus();
+  const { rows, opened, reload } = useHighlightStatus();
   const router = useRouter();
   const tz = useViewerTimeZone();
-  const covers = useSignedUrls(rows.flatMap((r) => (r.state === 'ready' && r.coverPostId ? [r.coverPostId] : [])), 'thumb');
+  const covers = useSignedUrls(rows.flatMap((r) => (r.state === 'ready' && r.coverPostId && opened.has(r.storyId) ? [r.coverPostId] : [])), 'thumb');
   const circleName = (id: string) => circles.find((c) => c.id === id)?.name ?? 'Your circle';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -41,7 +42,7 @@ export function HighlightCards({ circles, names }: { circles: readonly CircleInf
   return (
     <Animated.View entering={FadeIn.duration(Motion.base)} style={styles.list}>
       {rows.map((r) => (
-        <HighlightCard key={`${r.circleId}-${r.state}`} onDue={() => void reload()} now={now} row={r} circleName={circleName(r.circleId)} tz={tz} names={names} cover={r.state === 'ready' && r.coverPostId ? covers(r.coverPostId) : null}
+        <HighlightCard key={`${r.circleId}-${r.state}`} onDue={() => void reload()} now={now} row={r} circleName={circleName(r.circleId)} tz={tz} names={names} opened={r.state === 'ready' && opened.has(r.storyId)} cover={r.state === 'ready' && r.coverPostId ? covers(r.coverPostId) : null}
           onPlay={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]', params: { storyId: r.storyId } }) : undefined}
           onBrowse={r.state === 'ready' ? () => router.push({ pathname: '/story/[storyId]/collage', params: { storyId: r.storyId } }) : undefined} />
       ))}
@@ -50,7 +51,7 @@ export function HighlightCards({ circles, names }: { circles: readonly CircleInf
   );
 }
 
-function HighlightCard({ now, row, circleName, tz, names, cover, onPlay, onBrowse, onDue }: { onDue: () => void; now: number; row: HighlightStatus; circleName: string; tz: string; names: MemberNames; cover: string | null; onPlay?: () => void; onBrowse?: () => void }) {
+function HighlightCard({ now, row, circleName, tz, names, cover, opened, onPlay, onBrowse, onDue }: { opened: boolean; onDue: () => void; now: number; row: HighlightStatus; circleName: string; tz: string; names: MemberNames; cover: string | null; onPlay?: () => void; onBrowse?: () => void }) {
   const theme = useTheme();
   if (row.state === 'arriving') {
     const who = row.contributorIds.map((id) => names.get(id)).filter((n): n is string => !!n);
@@ -71,19 +72,20 @@ function HighlightCard({ now, row, circleName, tz, names, cover, onPlay, onBrows
   }
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
   const title = highlightTitle(row.localDate, circleName, today);
-  const isNew = row.revealAtMs !== null && now - row.revealAtMs < 86_400_000;
+  // a memory nobody has opened yet is sealed: an envelope instead of the photo, New, and only Play memories (the first opening is the unwrap)
+  const isNew = !opened;
   return (
     <Card style={styles.card}>
       <View style={styles.ready}>
         {/* the picture plays too; screen readers use the Play button beside it */}
         <PressableScale onPress={onPlay} accessible={false} importantForAccessibility="no" style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}>
-          {row.coverPostId ? <RetryImage postId={row.coverPostId} variant="thumb" uri={cover} transition={280} compact style={StyleSheet.absoluteFill} /> : null}
+          {!opened ? <SealedEnvelope size={96} /> : row.coverPostId ? <RetryImage postId={row.coverPostId} variant="thumb" uri={cover} transition={280} compact style={StyleSheet.absoluteFill} /> : null}
         </PressableScale>
         <View style={styles.readyText}>
-          <ThemedText type="heading">{title}</ThemedText>
+          <ThemedText type="heading" style={isNew ? styles.titleNew : undefined}>{title}</ThemedText>
           <View style={styles.buttons}>
             <Button label="Play memories" size="sm" onPress={onPlay} accessibilityLabel={`${title}${isNew ? ', new' : ''}. Play memories`} />
-            <Button label="Browse photos" size="sm" variant="secondary" onPress={onBrowse} accessibilityLabel={`${title}. Browse photos`} />
+            {opened ? <Button label="Browse photos" size="sm" variant="secondary" onPress={onBrowse} accessibilityLabel={`${title}. Browse photos`} /> : null}
           </View>
         </View>
         {isNew ? (
@@ -105,5 +107,6 @@ const styles = StyleSheet.create({
   cover: { width: 96, height: 96, borderRadius: Radius.md, overflow: 'hidden' },
   readyText: { flex: 1, gap: Spacing.two, alignItems: 'flex-start' },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
+  titleNew: { paddingRight: 48 },
   newPill: { position: 'absolute', top: 0, right: 0, borderRadius: Radius.pill, paddingVertical: 2, paddingHorizontal: 8 },
 });

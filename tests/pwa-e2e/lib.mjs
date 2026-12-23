@@ -93,6 +93,8 @@ export function makeBackend() {
       case 'rpc/list_my_contributions': return json([{ post_id: P[0], circle_id: C1, circle_name: 'Weekend crew', local_date: today, slot: 1, section: null, caption: 'Mine', captured_at: iso(Date.now()), committed_at: iso(Date.now()), width: 1440, height: 1080, can_remove: true, can_replace: true }]);
       case 'rpc/get_waiting_circles': return json([]);
       case 'rpc/get_photo_social': case 'rpc/list_week_rewinds': case 'rpc/list_photo_comments': case 'rpc/list_photo_reactions': return json([]);
+      case 'rpc/get_opened_stories': return json([STORY]);   // the default memory counts as opened: suites about Browse photos on the Home card; reveal.mjs covers the sealed state
+      case 'rpc/mark_story_opened': return json(null);
       case 'rpc/skip_mystery': return json(null);
       case 'rpc/get_mystery_photos': return json({ games: [], stats: { guesses: 0, correct: 0, current_run: 0, best_run: 0 } });
       case 'rpc/get_circle_streak': return json([{ current_streak: 0, longest_streak: 0, today_complete: false, last_complete_date: null }]);
