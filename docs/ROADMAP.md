@@ -1,5 +1,7 @@
 # Ourviyo: Roadmap
 
+> **Status update (2026-12-25):** all phases below have shipped. The Android app (v1.2.0) and the iPhone web app are live in production, followed by the engagement features, Daily Reveal (unwrap, six themes, Mystery Photo), Living Home, profile pictures and the branded loading experience. This table is the original plan; `README.md` lists what is deployed and `docs/PRD.md` holds the decisions.
+
 Development is **cloud-first** (see `docs/DEV_ENVIRONMENT.md`): a dedicated Supabase Free project `ourviyo-dev` with synthetic data only, and a separate production project before real beta users. **Phases 0, 1A, 1B, 1C, 2 and 3 are complete (with the recorded exceptions), and Phase 4 engineering is closed (2026-12-11); all remaining physical-device testing is deferred by owner decision to one pre-beta pass (`docs/PRE_BETA_MANUAL_TESTING.md`).** Each later phase needs its own approval. Every phase ends with `npm run lint`, `npm run typecheck` and relevant tests, plus owner sign-off. Dependencies are installed only with approval, at the phase that needs them (Expo packages with `npx expo install`). Product decisions are in `docs/PRD.md`.
 
 | Phase | Scope | Exit criteria |

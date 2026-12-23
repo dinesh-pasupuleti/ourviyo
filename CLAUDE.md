@@ -4,10 +4,10 @@
 
 Ourviyo is a private social memories app for close friends. Users create private circles, invite friends, and each member shares up to the circle's daily photo limit (1, 4 or 6; default 4), choosing which circles receive each photo. Photos stay hidden from other members until each member's next simultaneous 6 AM reveal (the first 6 AM, in each member’s own time zone, after the last member’s day has ended), when they get a shared animated highlight story. Members can revisit past memories, and dynamic daily reminders encourage participation.
 
-Status: Phase 0 (foundations). See `docs/ROADMAP.md`. Product decisions are in the `docs/PRD.md` Decisions Register: only **[Approved]** items are decided. **[Default]** and **[Unresolved]** items (D13, D14, D16 and the listed unresolved items) must not be implemented or assumed without owner approval.
+Status: released. The Android app (v1.2.0, with over-the-air updates) and the iPhone web app (PWA) are live in production on a shared backend; see `README.md` for the current feature list and `docs/ROADMAP.md` for history. Product decisions are in the `docs/PRD.md` Decisions Register: only **[Approved]** items are decided. **[Default]** and **[Unresolved]** items (D13, D14, D16 and the listed unresolved items) must not be implemented or assumed without owner approval.
 
 ## Stack
-React Native + Expo SDK 58 + TypeScript (strict), Expo Router, Supabase (Auth, Postgres, Storage, Edge Functions), Expo Notifications, Reanimated. Target: Android + iOS, low-cost MVP with an initial production limit of 25 confirmed accounts, configurable by the owner (circle cap 20, 5 circles per user). Web is out of scope. npm project (`package-lock.json`): use `npx`.
+React Native + Expo SDK 58 + TypeScript (strict), Expo Router, Supabase (Auth, Postgres, Storage, Edge Functions), Expo Notifications, Reanimated. Target: Android + iOS, low-cost MVP with an initial production limit of 25 confirmed accounts, configurable by the owner (circle cap 20, 5 circles per user). The iPhone version is a PWA built from the same code (`docs/PWA.md`); other web use is out of scope. npm project (`package-lock.json`): use `npx`.
 
 Follow AGENTS.md: check `https://docs.expo.dev/versions/v58.0.0/` before touching any Expo/RN API, and install packages only with `npx expo install`.
 

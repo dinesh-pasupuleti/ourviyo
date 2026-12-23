@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const work = join(here, '.build');
-const ALL = ['system-webkit', 'browse', 'engage', 'reveal', 'home', 'profile', 'loading', 'flows', 'photo', 'explicit', 'push', 'shell', 'onboarding', 'access', 'capture', 'focus', 'session', 'time', 'upload', 'typing'];
+const ALL = ['system-webkit', 'browse', 'engage', 'reveal', 'home', 'profile', 'loading', 'readme', 'flows', 'photo', 'explicit', 'push', 'shell', 'onboarding', 'access', 'capture', 'focus', 'session', 'time', 'upload', 'typing'];
 const picked = process.argv.slice(2);
 const unknown = picked.filter((name) => !ALL.includes(name));
 if (unknown.length > 0) {
@@ -33,7 +33,7 @@ const env = {
 if (!run(['scripts/pwa/build.mjs'], { cwd: root, env })) process.exit(1);
 if (!run([join(here, 'fixtures.mjs')])) process.exit(1);
 const failed = [];
-for (const name of picked.length > 0 ? picked : ALL) {
+for (const name of picked.length > 0 ? picked : ALL.filter((n) => n !== 'readme')) {   // 'readme' only makes screenshots: run it by name
   console.log(`\n=== ${name}`);
   if (!run([join(here, `${name}.mjs`)], { cwd: here, timeout: 15 * 60e3 })) failed.push(name);
 }
