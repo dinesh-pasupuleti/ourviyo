@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 do $lock$ begin perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ourviyo_scheduler_tick')); end $lock$;
-select plan(43);
+select plan(44);
 
 update public.app_config set active_day_start = '06:00', max_circle_members = 20, max_circles_per_user = 5;
 create function pg_temp.lu(n int) returns uuid language sql immutable as $$ select ('00000000-0000-4000-8000-00000430' || lpad(to_hex(n), 4, '0'))::uuid $$;

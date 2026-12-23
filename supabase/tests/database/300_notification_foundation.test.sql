@@ -40,7 +40,7 @@ insert into auth.sessions (id, user_id) select pg_temp.zn_s(g), pg_temp.zn_u(g) 
 update public.profiles set onboarded_at = now(), age_confirmed_at = now() where id <> pg_temp.zn_u(9) and id::text like '00000000-0000-4000-8000-00000300%';
 
 -- ===== configuration and secrets ====================================================================================================
-select is((select notifications_enabled::text || '/' || daily_notification_cap from public.app_config), 'false/10', '1 the kill switch is OFF by default and the cap is 10 logical notifications per user per local day');
+select is((select (select column_default from information_schema.columns where table_schema = 'public' and table_name = 'app_config' and column_name = 'notifications_enabled') || '/' || daily_notification_cap from public.app_config), 'false/10', '1 the kill switch is OFF by default (the column default, so the test does not depend on the environment''s current setting) and the cap is 10 logical notifications per user per local day');
 select throws_ok($$update public.app_config set daily_notification_cap = 0$$, '23514', null, '2 the cap must be at least 1');
 select is((select count(*) from public.notification_secrets), 1::bigint, '3 exactly one server-side tag salt exists');
 select is(pg_temp.zn_as(1, 'select count(*)::text from public.notification_secrets'), 'ERR 42501 permission denied for table notification_secrets', '4 a client cannot read the salt');

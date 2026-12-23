@@ -4,7 +4,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(123);
+select plan(127);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -325,6 +325,14 @@ select lives_ok($$insert into public.notification_claims (claim_id, user_id, loc
 select is((select (social_notification_daily_cap, social_notify_delay_seconds, social_notify_cooldown_seconds)::text from public.app_config), '(15,30,120)', '117 the configurable limits default to 15 a day, a 30 second delay and a 2 minute cooldown');
 select is((select count(*) from information_schema.table_privileges where table_schema = 'public' and table_name in ('social_notifications', 'social_notification_counts') and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')), 0::bigint, '118 the outbox and counters are not reachable by any client role');
 select is((select count(*) from pg_tables where schemaname = 'public' and tablename in ('social_notifications', 'social_notification_counts') and not rowsecurity), 0::bigint, '119 and have row level security enabled');
+-- deduplication
+select private.queue_social_notification('comment', pg_temp.zb_u(2), pg_temp.zb_u(1), (select a1 from zb_p), pg_temp.cid('n agg one'), pg_temp.cid('n agg one'), now());
+select private.queue_social_notification('comment', pg_temp.zb_u(2), pg_temp.zb_u(1), (select a1 from zb_p), pg_temp.cid('n agg one'), pg_temp.cid('n agg one'), now());
+select is((select count(*) from public.social_notifications where comment_id = pg_temp.cid('n agg one') and recipient_id = pg_temp.zb_u(1)), 1::bigint, '120 the same event can only be queued once for a recipient');
+create temp table zn_first as select * from private.notify_claim_work(now() + interval '9000 seconds', 100) where kind in ('comment', 'reply');
+select is((select count(*) from private.notify_claim_work(now() + interval '9000 seconds', 100) where kind in ('comment', 'reply')), 0::bigint, '121 running the dispatcher again claims nothing that is already claimed (no duplicate notification)');
+select is((select count(*) from private.notify_recheck_base(now() + interval '9000 seconds', array(select claim_id from zn_first))), 0::bigint, '122 and the reminder and reveal recheck never touches a comment or reply claim');
+select is((select count(*) from public.notification_claims a join public.notification_claims b on a.user_id = b.user_id and a.kind = b.kind and a.claim_id < b.claim_id and a.state in ('claimed', 'dispatching', 'sent') and b.state in ('claimed', 'dispatching', 'sent') and abs(extract(epoch from (a.created_at - b.created_at))) < 120 where a.kind in ('comment', 'reply')), 0::bigint, '123 no recipient gets two notifications of one kind less than 2 minutes apart');
 
 select * from finish();
 rollback;
