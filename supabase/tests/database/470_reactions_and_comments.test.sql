@@ -5,7 +5,7 @@ set local role postgres;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
 
-select plan(51);
+select plan(62);
 
 update public.app_config set max_circle_members = 20, max_circles_per_user = 5, active_day_start = '06:00';
 
@@ -132,9 +132,9 @@ select is(pg_temp.comment(3, (select b1 from zb_p), 'A classic assist at the shi
 select is(pg_temp.comments(2, (select b1 from zb_p)), 'Great shot!,' || repeat('x', 200) || ',A classic assist at the shiitake dinner', '26 comments list oldest first for the author, with no outsiders');
 select is(pg_temp.social(3, (select b1 from zb_p)), '{"laugh": 1}|laugh|3', '27 the comment count is on the social row');
 
--- rate limit: 6 per ten minutes (3 are already counted for user 1 and 1 for user 3)
+-- rate limit: 60 per ten minutes and 300 per day (20261225180000); the later tests at the end exercise the edges
 select pg_temp.comment(1, (select c1 from zb_p), 'one'); select pg_temp.comment(1, (select c1 from zb_p), 'two'); select pg_temp.comment(1, (select c1 from zb_p), 'three'); select pg_temp.comment(1, (select c1 from zb_p), 'four');
-select is(pg_temp.comment(1, (select c1 from zb_p), 'five'), 'ERR P0001 limit_reached', '28 the server rate limit stops a burst (6 per 10 minutes: this is the 7th)');
+select is((select sum(n)::int from public.interaction_counters where user_id = pg_temp.zb_u(1) and kind = 'comment_10min'), 6, '28 a burst of six comments is counted and none is refused (the old limit was 6 per 10 minutes)');
 
 -- blocks, both ways, including the counts
 select is(pg_temp.zb_as(1, format('select public.block_member(%L)::text', pg_temp.zb_u(2))), 'null', '29 user 1 blocks user 2');
@@ -174,6 +174,31 @@ select is((select count(*) from public.comment_reports where body_snapshot = 'ac
 select is((select (schedule, command, active, username)::text from cron.job where jobname = 'ourviyo_purge_comment_reports'), '("23 3 * * *","select private.purge_comment_reports()",t,postgres)', '49 the purge is scheduled daily');
 select ok(pg_get_functiondef('private.add_photo_comment_core(uuid,timestamptz,uuid,text)'::regprocedure) like '%for share%' and pg_get_functiondef('private.set_photo_reaction_core(uuid,timestamptz,uuid,text)'::regprocedure) like '%for share%'
           and not has_function_privilege('authenticated', 'private.purge_comment_reports()', 'execute'), '50 writes lock the photo row before the access check (no comment survives a concurrent delete); the purge is not client-callable');
+
+-- rate limit edges: 60 per ten minutes, 300 per day, 20 per photo; counters are set directly in the current window, then the real function is used
+insert into public.interaction_counters (user_id, kind, bucket, n)
+  values (pg_temp.zb_u(6), 'comment_10min', floor(extract(epoch from clock_timestamp()) / 600)::bigint, 58)
+  on conflict (user_id, kind, bucket) do update set n = excluded.n;
+select is(pg_temp.comment(6, (select a1 from zb_p), 'burst 59'), 'burst 59', '51 the 59th comment in ten minutes is accepted');
+select is(pg_temp.comment(6, (select a1 from zb_p), 'burst 60'), 'burst 60', '52 the 60th is accepted');
+select is(pg_temp.comment(6, (select a1 from zb_p), 'burst 61'), 'ERR P0001 limit_reached', '53 the 61st in ten minutes is refused');
+select is((select string_agg(kind || '=' || n, ',' order by kind) from public.interaction_counters where user_id = pg_temp.zb_u(6)), 'comment_10min=60,comment_day=2',
+          '54 a refused attempt uses no slot (the ten minute counter stays at 60 and the daily one counts only the two accepted)');
+insert into public.interaction_counters (user_id, kind, bucket, n)
+  values (pg_temp.zb_u(3), 'comment_day', floor(extract(epoch from clock_timestamp()) / 86400)::bigint, 298)
+  on conflict (user_id, kind, bucket) do update set n = excluded.n;
+select is(pg_temp.comment(3, (select b1 from zb_p), 'day 299'), 'day 299', '55 the 299th comment of the day is accepted');
+select is(pg_temp.comment(3, (select b1 from zb_p), 'day 300'), 'day 300', '56 the 300th is accepted');
+select is(pg_temp.comment(3, (select b1 from zb_p), 'day 301'), 'ERR P0001 limit_reached', '57 the 301st in a day is refused');
+delete from public.interaction_counters where user_id = pg_temp.zb_u(6);
+insert into public.photo_comments (post_id, user_id, body) select (select b1 from zb_p), pg_temp.zb_u(6), 'fill ' || g from generate_series(1, 20) g;
+select is(pg_temp.comment(6, (select b1 from zb_p), 'twenty-first'), 'ERR P0001 limit_reached', '58 the 20 comments per photo limit still holds, whatever the rate counters say');
+select is((select count(*) from public.interaction_counters where user_id = pg_temp.zb_u(6)), 0::bigint, '59 and it is checked before any rate slot is taken');
+select is(pg_temp.comment(6, (select b1 from zb_p), repeat('y', 201)), 'ERR 22023 invalid_request', '60 the 200 character limit and the moderation checks still apply');
+select ok(pg_get_functiondef('private.add_photo_comment_core(uuid,timestamptz,uuid,text)'::regprocedure) ~ 'lock_active_user.*take_interaction_slot\(p_uid, ''comment_10min'', 600, 60\).*take_interaction_slot\(p_uid, ''comment_day'', 86400, 300\)'
+          and (select string_agg(a.attname, ',' order by a.attnum) from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
+                where i.indrelid = 'public.interaction_counters'::regclass and i.indisprimary) = 'user_id,kind,bucket',
+          '61 concurrency: the caller''s profile row is locked first (one person''s requests run one at a time) and the counter is an atomic upsert on a primary key');
 
 select * from finish();
 rollback;

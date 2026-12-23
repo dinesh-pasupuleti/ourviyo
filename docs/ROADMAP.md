@@ -30,6 +30,7 @@ Commit `c5dc348` is pushed but **not deployed** to Android OTA or the web app:
 - **Licensing correction (compliance):** the live in-app licenses page and `THIRD_PARTY_NOTICES.txt` show an inferred copyright holder for `standard-navigation` ("Satyajit Sahoo"); the upstream license says "React Navigation Contributors". `c5dc348` replaces every inferred text with the verbatim upstream text. This is a licensing item and the first thing to ship at the next approved release.
 - Open source licenses page: search box, reflowed license paragraphs, compact rows (usability).
 - `plugins/android-licenses` (Expo config plugin and Gradle task) and its registration in `app.json`: no effect until the next APK build; a prebuild in a scratch copy resolved 245 native libraries, but no APK containing it has been built.
+- **Comment rate limits (beta usability fix, awaiting owner approval to deploy):** migration `20261225180000_comment_rate_limits.sql` raises the limits from 6 to 60 per 10 minutes and from 60 to 300 per day (per-photo cap of 20 and the 200 character limit unchanged). Applied to the development project only; **not applied to production**. Rollback: `supabase/rollback/20261225180000_comment_rate_limits.sql`. Server-only change: no app release is needed.
 - Removal of the unused `scripts/reset-project.js` and its npm script; license compliance checklist in `docs/RELEASE.md`.
 
 ### Remaining licensing obligations
