@@ -1,7 +1,6 @@
 # Production rollout: comment replies and comment / reply notifications
 
-Status: **prepared, not started.** Production is unchanged. Every stage needs the owner's explicit approval, and the social notification switch
-(`app_config.comment_notifications_enabled`) stays **off** until the last stage. Design: `docs/ARCHITECTURE.md` ("Comment replies and notifications").
+Status: **executed on 2026-12-23** (all stages, owner-approved; the switch is on). Kept as the rollback reference; the stages below are what was done. Design: `docs/ARCHITECTURE.md` ("Comment replies and notifications").
 
 Order matters: database first, then the Edge Function, then the apps, then (separately) the switch. Each stage is safe to stop at.
 

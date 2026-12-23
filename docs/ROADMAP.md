@@ -28,15 +28,23 @@ Nothing else is started, and **no new feature, deployment, APK build, infrastruc
 
 - **Comment rate limits (beta usability fix, owner-approved):** migration `20261225180000_comment_rate_limits.sql` raised the limits from 6 to 60 per 10 minutes and from 60 to 300 per day; the 20 comments per photo cap, the 200 character limit and all moderation, access, block and report checks are unchanged. pgTAP `470_reactions_and_comments` passed on development (63 of 63), then the migration was applied to production and checked with read-only queries: the function holds the new limits and caps, is owned by `postgres` as a `security definer` function with an empty `search_path`, only `postgres` can execute the core function, and only `authenticated` (and `postgres`) can execute the public wrapper. Server-only; no app release. Rollback: `supabase/rollback/20261225180000_comment_rate_limits.sql`.
 
-### Approved exception: comment replies and comment notifications (development only)
+### Deployed during the freeze: comment replies and comment notifications (2026-12-23, owner-approved exception)
 
-Owner-approved on 2026-12-23 as a single exception to the freeze, to be implemented on the **development** project only. Migrations `20261226090000` and `20261226100000`, the `send-notifications` change and the app changes are on `main` and applied/deployed to development only. **Nothing is deployed to production, and the production notification switch stays off, until the owner approves each step** (migrations, Edge Function, OTA and web deployment, then enabling). Design: `docs/ARCHITECTURE.md` ("Comment replies and notifications") and `docs/PRD.md`. Rollout, per-stage verification and rollback: `docs/ROLLOUT_REPLIES_NOTIFICATIONS.md` (prepared; production unchanged). The privacy policy wording for the new categories is written and held back (committed locally, not pushed, because pushing `website/` publishes it).
+Released to production on 2026-12-23 after the owner's independent pass of pgTAP `550` (127 assertions):
 
-### Undeployed maintenance changes (on `main`, not live)
+- Migrations `20261226090000` and `20261226100000` applied (the dry run listed only these two); permissions, owners, `search_path`, RLS and the switch default checked afterwards; the 23 existing comments were unchanged.
+- Edge Function `send-notifications` deployed; the one-minute scheduler tick kept succeeding.
+- Android OTA update `01a2a3ea-6704-7058-b4a0-b9f66c702299` (commit `694ed73`) on the production channel, bundle hash verified; iPhone web app deployed from the same commit (service worker version 3). Both also carry the licensing corrections of `c5dc348` (previously undeployed). No APK build.
+- Privacy policy published with the real date, 23 December 2026.
+- `app_config.comment_notifications_enabled` switched **on** the same day. Nobody receives anything until they choose a category: the Home card and Settings switches are off by default, and nine accounts with push on are asked once.
+- Rollback: `docs/ROLLOUT_REPLIES_NOTIFICATIONS.md` (the switch off is the instant rollback). A pre-deployment backup could not be taken by the assistant (the backup script needs the owner's passwords); the last backup is dated 2026-12-21. The migrations are additive.
+- The beta freeze remains in force for everything else.
 
-Commit `c5dc348` is pushed but **not deployed** to Android OTA or the web app:
+### Licensing and maintenance changes: JavaScript parts deployed 2026-12-23; native parts waiting for the next APK build
 
-- **Licensing correction (compliance):** the live in-app licenses page and `THIRD_PARTY_NOTICES.txt` show an inferred copyright holder for `standard-navigation` ("Satyajit Sahoo"); the upstream license says "React Navigation Contributors". `c5dc348` replaces every inferred text with the verbatim upstream text. This is a licensing item and the first thing to ship at the next approved release.
+Commit `c5dc348` went out with the 2026-12-23 OTA and web release (the licensing correction and the licenses page are live). Still **not live**: the items that need a native build.
+
+- **Licensing correction (compliance):** the live in-app licenses page and `THIRD_PARTY_NOTICES.txt` show an inferred copyright holder for `standard-navigation` ("Satyajit Sahoo"); the upstream license says "React Navigation Contributors". `c5dc348` replaces every inferred text with the verbatim upstream text. Live since 2026-12-23.
 - Open source licenses page: search box, reflowed license paragraphs, compact rows (usability).
 - `plugins/android-licenses` (Expo config plugin and Gradle task) and its registration in `app.json`: no effect until the next APK build; a prebuild in a scratch copy resolved 245 native libraries, but no APK containing it has been built.
 - Removal of the unused `scripts/reset-project.js` and its npm script; license compliance checklist in `docs/RELEASE.md`.
