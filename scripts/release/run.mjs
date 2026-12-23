@@ -78,7 +78,7 @@ if (target === 'pwa') {
   if (text.includes(devRef)) fail('the bundle contains the development backend; nothing was published');
   const sha = createHash('sha256').update(bundle).digest('base64url');
   // 2. Publish exactly that export.
-  const pub = run('npx', ['--yes', 'eas-cli@latest', 'update', '--skip-bundler', '--input-dir', outDir, '--channel', 'production', '--platform', 'android', '--message', `Release ${head.slice(0, 9)}`, '--json', '--non-interactive']);
+  const pub = run('npx', ['--yes', 'eas-cli@latest', 'update', '--skip-bundler', '--input-dir', outDir, '--channel', 'production', '--platform', 'android', '--environment', 'production', '--message', `Release ${head.slice(0, 9)}`, '--json', '--non-interactive']);
   rmSync(outDir, { recursive: true, force: true });
   if (pub.status !== 0) fail('eas update failed; nothing was published');
   let result;
