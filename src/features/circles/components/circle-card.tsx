@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { PressableScale } from '@/components/ui/pressable-scale';
 import { Layout, Radius, Spacing } from '@/constants/theme';
+import { useSceneShadow } from '@/hooks/theme-patch';
 import { useTheme } from '@/hooks/use-theme';
 
 import { describeLimits } from '../limit-text.ts';
@@ -12,6 +13,7 @@ import { Chip } from './chip';
 
 export function CircleCard({ circle, isOwner, onPress }: { circle: CircleSummary; isOwner: boolean; onPress: () => void }) {
   const theme = useTheme();
+  const shadow = useSceneShadow();
   const limits = describeLimits(circle.currentPhotoLimit, circle.pendingLimit);
   return (
     <PressableScale
@@ -19,7 +21,7 @@ export function CircleCard({ circle, isOwner, onPress }: { circle: CircleSummary
       accessibilityRole="button"
       accessibilityLabel={`${circle.name}, ${isOwner ? 'you are the owner' : 'you are a member'}, ${memberCountLabel(circle.memberCount, MEMBER_CAP)}, ${limits}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.card, { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement, borderColor: theme.border }]}>
+      style={({ pressed }) => [styles.card, { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement, borderColor: theme.border }, shadow]}>
       <View style={styles.head}>
         <ThemedText type="heading" style={styles.name} numberOfLines={2}>
           {circle.name}

@@ -1,7 +1,8 @@
 /**
  * First Light palette (D16 direction approved 2026-12-01): warm cream paper, soft ink, ember accent.
  * Pure data with no React Native imports so `tests/contrast.test.ts` can validate it under Node.
- * Rules: `accent` is decorative only (never text); `border` is decorative, `borderStrong` is for inputs.
+ * Rules: `accent` is decorative only (never text); `border` is decorative, `borderStrong` is for inputs. `link` is the colour of text and spinners
+ * in the primary hue (the Home environment may lighten it on a dark scene; filled primary buttons always keep `primary`); `shadow` is the card shadow.
  */
 export const Palette = {
   light: {
@@ -13,6 +14,8 @@ export const Palette = {
     border: '#E3D8CA',
     borderStrong: '#8C7B6C',
     primary: '#B4492B',
+    link: '#B4492B',
+    shadow: 'rgba(42, 33, 28, 0.14)',
     primaryPressed: '#8F3820',
     onPrimary: '#FFFFFF',
     accent: '#E8A33D',
@@ -34,6 +37,8 @@ export const Palette = {
     border: '#3A2F28',
     borderStrong: '#7D6B5D',
     primary: '#F08A61',
+    link: '#F08A61',
+    shadow: 'rgba(0, 0, 0, 0.35)',
     primaryPressed: '#D9704A',
     onPrimary: '#2A1208',
     accent: '#F2B95C',

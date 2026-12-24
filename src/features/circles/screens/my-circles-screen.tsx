@@ -14,7 +14,9 @@ import { useOnline } from '@/features/loading/foreground.ts';
 import { HomeSkeleton } from '@/features/loading/skeleton';
 import { useTheme } from '@/hooks/use-theme';
 import { Colors, Radius, Spacing } from '@/constants/theme';
-import { HomeAtmosphere, skyTextColor } from '@/features/home/atmosphere';
+import { baseColorFor, environmentFor, patchFor } from '@/features/home/environment.ts';
+import { HomeEnvironment } from '@/features/home/home-environment';
+import { ThemePatchContext } from '@/hooks/theme-patch';
 import { CelebrationCard } from '@/features/home/celebration-card';
 import { CircleFocus } from '@/features/home/circle-focus';
 import { MemoryVault } from '@/features/home/memory-vault';
@@ -55,7 +57,9 @@ export function MyCirclesScreen() {
   }, [tz]);
   const period = periodFor(hourNow);
   const dark = theme.background === Colors.dark.background;
-  const ink = skyTextColor(period, dark);
+  const env = environmentFor(period, dark);
+  const patch = patchFor(env);
+  const ink = { text: env.text, secondary: env.textSecondary };
   const { state } = useAuth();
   const profile = state.status === 'signedIn' && state.profile.kind === 'ready' ? state.profile.profile : null;
   const circles = useMyCircles();
@@ -76,7 +80,8 @@ export function MyCirclesScreen() {
   const keep = service ? retentionNotice(service, (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })) : null;
 
   return (
-    <Screen refreshable backdrop={<HomeAtmosphere period={period} />}>
+    <ThemePatchContext.Provider value={patch}>
+    <Screen refreshable surface={baseColorFor(env)} backdrop={<HomeEnvironment env={env} />}>
       <View style={styles.top}>
         <View style={styles.greet} accessibilityRole="header">
           <ThemedText type="title" style={{ color: ink.text }} testID="greeting">{greetingFor(period, profile?.display_name ?? null)}</ThemedText>
@@ -124,7 +129,7 @@ export function MyCirclesScreen() {
           </EmptyState>
           <View style={styles.steps}>
             {STEPS.map(([title, body], i) => (
-              <View key={title} style={[styles.step, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+              <View key={title} style={[styles.step, { backgroundColor: env.card, borderColor: env.border }]}>
                 <ThemedText type="bodyStrong">{`${i + 1}. ${title}`}</ThemedText>
                 <ThemedText type="caption" themeColor="textSecondary">
                   {body}
@@ -156,6 +161,7 @@ export function MyCirclesScreen() {
       ) : null}
       <Button label="Settings" variant="ghost" onPress={() => router.push('/settings')} />
     </Screen>
+    </ThemePatchContext.Provider>
   );
 }
 

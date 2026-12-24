@@ -26,6 +26,8 @@ Nothing else is started, and **no new feature, deployment, APK build, infrastruc
 
 ### Deployed during the freeze
 
+- **Home environments (owner-approved visual exception, committed, NOT yet deployed, 2026-12-24):** the Home screen's time-of-day sky now runs from the status bar to the bottom navigation behind all scrolling content (morning, afternoon, evening, night, in light and dark appearance), with theme-matched translucent cards, scenery drawn with plain views and one gradient (no images, no blur, no new packages, no native change, no backend change), subtle motion that stops under reduced motion, and the terracotta primary buttons unchanged. It ships only on the owner's approval after the previews. The freeze resumes after it.
+
 - **Comment rate limits (beta usability fix, owner-approved):** migration `20261225180000_comment_rate_limits.sql` raised the limits from 6 to 60 per 10 minutes and from 60 to 300 per day; the 20 comments per photo cap, the 200 character limit and all moderation, access, block and report checks are unchanged. pgTAP `470_reactions_and_comments` passed on development (63 of 63), then the migration was applied to production and checked with read-only queries: the function holds the new limits and caps, is owned by `postgres` as a `security definer` function with an empty `search_path`, only `postgres` can execute the core function, and only `authenticated` (and `postgres`) can execute the public wrapper. Server-only; no app release. Rollback: `supabase/rollback/20261225180000_comment_rate_limits.sql`.
 
 ### Deployed during the freeze: comment replies and comment notifications (2026-12-23, owner-approved exception)

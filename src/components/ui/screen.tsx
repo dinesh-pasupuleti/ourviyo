@@ -9,7 +9,7 @@ import { PullSun } from '@/features/loading/pull-sun';
 import { pullProgress, shouldRefresh } from '@/features/loading/pull.ts';
 import { refreshVisible } from '@/lib/refresh';
 
-export type ScreenProps = { children: ReactNode; backdrop?: ReactNode; scroll?: boolean; centered?: boolean; refreshable?: boolean };
+export type ScreenProps = { children: ReactNode; backdrop?: ReactNode; scroll?: boolean; centered?: boolean; refreshable?: boolean; /** the colour behind everything when a scene is drawn (overscroll, safe-area edges) */ surface?: string };
 
 /**
  * Dragging the list closes the keyboard on a phone. On the web build react-native-web cannot tell a drag from ANY scroll: Safari scrolls the
@@ -19,7 +19,7 @@ export type ScreenProps = { children: ReactNode; backdrop?: ReactNode; scroll?: 
 const KEYBOARD_DISMISS = Platform.OS === 'web' ? 'none' : 'on-drag';
 
 /** Safe-area-aware screen: keyboard avoidance, scrolling that keeps taps working, centered max width. */
-export function Screen({ children, backdrop, scroll = true, centered = false, refreshable = false }: ScreenProps) {
+export function Screen({ children, backdrop, scroll = true, centered = false, refreshable = false, surface }: ScreenProps) {
   const theme = useTheme();
   const [refreshing, setRefreshing] = useState(false);
   const pull = useSharedValue(0);
@@ -39,7 +39,7 @@ export function Screen({ children, backdrop, scroll = true, centered = false, re
   const onEnd = refreshable && Platform.OS === 'web' ? (e: NativeSyntheticEvent<NativeScrollEvent>) => { if (shouldRefresh(e.nativeEvent.contentOffset.y)) refresh(); } : undefined;
   const body = <View style={[styles.body, centered && styles.centered]}>{children}</View>;
   return (
-    <SafeAreaView style={[styles.fill, { backgroundColor: theme.background }]}>
+    <SafeAreaView style={[styles.fill, { backgroundColor: surface ?? theme.background }]}>
       {backdrop}
       {refreshable ? <PullSun progress={pull} refreshing={refreshing} /> : null}
       <KeyboardAvoidingView style={styles.fill} behavior="padding">

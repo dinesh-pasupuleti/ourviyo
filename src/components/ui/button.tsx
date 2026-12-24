@@ -50,9 +50,9 @@ export function Button({ label, variant = 'primary', size = 'md', loading = fals
       {...rest}>
       <View style={styles.row}>
         {loading ? (
-          <ActivityIndicator color={variant === 'primary' || variant === 'danger' ? theme.onPrimary : variant === 'dangerQuiet' ? theme.danger : theme.primary} />
+          <ActivityIndicator color={variant === 'primary' || variant === 'danger' ? theme.onPrimary : variant === 'dangerQuiet' ? theme.danger : theme.link} />
         ) : (
-          <ThemedText type="bodyStrong" themeColor={variant === 'primary' || variant === 'danger' ? 'onPrimary' : variant === 'ghost' ? 'primary' : variant === 'dangerQuiet' ? 'danger' : 'text'}>
+          <ThemedText type="bodyStrong" themeColor={variant === 'primary' || variant === 'danger' ? 'onPrimary' : variant === 'ghost' ? 'link' : variant === 'dangerQuiet' ? 'danger' : 'text'}>
             {label}
           </ThemedText>
         )}

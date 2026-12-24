@@ -6,6 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
 import { Radius, Spacing } from '@/constants/theme';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { useSceneShadow } from '@/hooks/theme-patch';
 import { useTheme } from '@/hooks/use-theme';
 import { successFeedback } from '@/lib/haptics';
 
@@ -34,6 +35,7 @@ function Piece({ i, p }: { i: number; p: { value: number } }) {
  */
 export function CelebrationCard({ circles, tz }: { circles: readonly { id: string; name: string }[]; tz: string }) {
   const theme = useTheme();
+  const shadow = useSceneShadow();
   const reduced = useReducedMotion();
   const [c, setC] = useState<Celebration | null>(null);
   const key = circles.map((x) => x.id).join(',');
@@ -82,9 +84,9 @@ export function CelebrationCard({ circles, tz }: { circles: readonly { id: strin
   const title = useAnimatedStyle(() => ({ opacity: pop.value, transform: [{ scale: 0.86 + 0.14 * pop.value }] }));
   if (!c) return null;
   return (
-    <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.accent }]} accessibilityLiveRegion="polite" testID="celebration-card">
+    <View style={[styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.accent }, shadow]} accessibilityLiveRegion="polite" testID="celebration-card">
       {!reduced ? <View pointerEvents="none" style={styles.confetti}>{Array.from({ length: 14 }, (_, i) => <Piece key={i} i={i} p={p} />)}</View> : null}
-      <ThemedText type="micro" themeColor="primary" style={styles.kicker}>{c.kind === 'photos' ? '✦ A MILESTONE' : c.kind === 'anniversary' ? '✦ A BIRTHDAY' : '✦ A STREAK'}</ThemedText>
+      <ThemedText type="micro" themeColor="link" style={styles.kicker}>{c.kind === 'photos' ? '✦ A MILESTONE' : c.kind === 'anniversary' ? '✦ A BIRTHDAY' : '✦ A STREAK'}</ThemedText>
       <Animated.View style={title}><ThemedText type="title" style={styles.center}>{c.title}</ThemedText></Animated.View>
       <ThemedText themeColor="textSecondary" style={styles.center}>{c.message}</ThemedText>
       <Button label="Thanks!" variant="secondary" size="sm" onPress={() => setC(null)} />

@@ -1,13 +1,15 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui/button';
 import { PressableScale } from '@/components/ui/pressable-scale';
 import { Radius, Spacing } from '@/constants/theme';
+import { useSceneShadow } from '@/hooks/theme-patch';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { useTheme } from '@/hooks/use-theme';
 
 import { RetryImage } from '../photos/components/retry-image';
 import { useSignedUrls, useViewerTimeZone } from '../photos/hooks';
@@ -17,9 +19,6 @@ import type { HighlightStatus } from '../story/manifest.ts';
 import { RevealCountdown } from '../story/components/reveal-countdown';
 import { SealedEnvelope } from '../story/components/sealed-envelope';
 
-const CARD = '#241A15';
-const INK = '#FFF3E6';
-const INK2 = 'rgba(255,243,230,0.78)';
 const MAX_SMALL = 3;
 
 type Item = { row: HighlightStatus; opened: boolean };
@@ -33,6 +32,11 @@ const rank = (i: Item): number => (i.row.state === 'ready' ? (i.opened ? 2 : 0) 
  */
 export function MemoryVault({ circles }: { circles: readonly { id: string; name: string }[] }) {
   const router = useRouter();
+  const theme = useTheme();
+  const narrow = useWindowDimensions().width < 360;        // on a very small screen the cover goes above the buttons so their labels stay on one line
+  const shadow = useSceneShadow();
+  const INK = theme.text;
+  const INK2 = theme.textSecondary;
   const tz = useViewerTimeZone();
   const reduced = useReducedMotion();
   const { rows, opened, reload } = useHighlightStatus();
@@ -54,22 +58,22 @@ export function MemoryVault({ circles }: { circles: readonly { id: string; name:
   const r = hero.row;
   const title = highlightTitle(r.localDate, name(r.circleId), today);
   return (
-    <Animated.View entering={enter(0)} style={styles.wrap} testID="memory-vault">
+    <Animated.View entering={enter(0)} style={[styles.wrap, { backgroundColor: theme.backgroundElement, borderColor: theme.border }, shadow]} testID="memory-vault">
       <View style={styles.hero}>
         {r.state === 'arriving' ? (
           <>
             <SealedEnvelope size={104} dim framed={false} />
             <ThemedText type="heading" style={[styles.center, { color: INK }]}>{title}</ThemedText>
             <ThemedText type="caption" style={[styles.center, { color: INK2 }]}>Memories unlock in</ThemedText>
-            <RevealCountdown revealAtMs={r.revealAtMs} onDue={() => void reload()} tiles onDark />
+            <RevealCountdown revealAtMs={r.revealAtMs} onDue={() => void reload()} tiles />
             <ThemedText type="caption" style={[styles.center, { color: INK2 }]}>{`Everyone in ${name(r.circleId)} gets them at the same moment. ${arrivesLabel(r.revealAtMs, now, tz)}.`}</ThemedText>
           </>
         ) : hero.opened ? (
-          <View style={styles.openedRow}>
+          <View style={[styles.openedRow, narrow ? styles.openedColumn : null]}>
             <PressableScale onPress={() => play(r.storyId)} accessible={false} importantForAccessibility="no" style={styles.cover}>
               {r.coverPostId ? <RetryImage postId={r.coverPostId} variant="thumb" uri={covers(r.coverPostId)} transition={280} compact style={StyleSheet.absoluteFill} /> : null}
             </PressableScale>
-            <View style={styles.openedText}>
+            <View style={[styles.openedText, narrow ? styles.openedTextNarrow : null]}>
               <ThemedText type="heading" style={{ color: INK }}>{title}</ThemedText>
               <Button label="Play memories" size="sm" onPress={() => play(r.storyId)} accessibilityLabel={`${title}. Play memories`} />
               <Button label="Browse photos" size="sm" variant="secondary" onPress={() => browse(r.storyId)} accessibilityLabel={`${title}. Browse photos`} />
@@ -91,7 +95,7 @@ export function MemoryVault({ circles }: { circles: readonly { id: string; name:
         const row = i.row;
         const t = highlightTitle(row.localDate, name(row.circleId), today);
         return (
-          <Animated.View key={`${row.circleId}-${row.state}`} entering={enter(k + 1)} style={styles.small}>
+          <Animated.View key={`${row.circleId}-${row.state}`} entering={enter(k + 1)} style={[styles.small, { backgroundColor: theme.backgroundSelected }]}>
             <View style={styles.smallText}>
               <ThemedText type="bodyStrong" numberOfLines={1} style={{ color: INK }}>{t}</ThemedText>
               <ThemedText type="micro" style={{ color: INK2 }}>
@@ -111,7 +115,7 @@ export function MemoryVault({ circles }: { circles: readonly { id: string; name:
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: Spacing.two, backgroundColor: CARD, borderRadius: Radius.lg, padding: Spacing.three, borderWidth: 1, borderColor: 'rgba(240,138,97,0.28)', boxShadow: '0 10px 30px rgba(0,0,0,0.25)' },
+  wrap: { gap: Spacing.two, borderRadius: Radius.lg, padding: Spacing.three, borderWidth: 1 },
   hero: { alignItems: 'center', gap: Spacing.two, paddingVertical: Spacing.two },
   center: { textAlign: 'center' },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.two, flexWrap: 'wrap' },
@@ -119,8 +123,10 @@ const styles = StyleSheet.create({
   newText: { color: '#2A1208', fontWeight: '700' },
   openedRow: { flexDirection: 'row', gap: Spacing.three, alignItems: 'center', alignSelf: 'stretch' },
   cover: { width: 104, height: 128, borderRadius: Radius.md, overflow: 'hidden', backgroundColor: '#3A2F28' },
+  openedColumn: { flexDirection: 'column', alignItems: 'center' },
+  openedTextNarrow: { flex: 0, alignSelf: 'stretch', alignItems: 'center' },
   openedText: { flex: 1, gap: Spacing.two, alignItems: 'flex-start' },
-  small: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingVertical: Spacing.two, paddingHorizontal: Spacing.two, borderRadius: Radius.md, backgroundColor: 'rgba(255,243,230,0.06)' },
+  small: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingVertical: Spacing.two, paddingHorizontal: Spacing.two, borderRadius: Radius.md },
   all: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   smallText: { flex: 1, gap: 1 },
 });

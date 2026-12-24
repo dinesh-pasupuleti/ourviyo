@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const work = join(here, '.build');
-const ALL = ['system-webkit', 'browse', 'engage', 'reveal', 'home', 'profile', 'loading', 'readme', 'flows', 'photo', 'explicit', 'push', 'shell', 'onboarding', 'access', 'capture', 'focus', 'session', 'time', 'upload', 'typing'];
+const ALL = ['system-webkit', 'browse', 'engage', 'environments', 'reveal', 'home', 'profile', 'loading', 'readme', 'flows', 'photo', 'explicit', 'push', 'shell', 'onboarding', 'access', 'capture', 'focus', 'session', 'time', 'upload', 'typing'];
 const picked = process.argv.slice(2);
 const unknown = picked.filter((name) => !ALL.includes(name));
 if (unknown.length > 0) {

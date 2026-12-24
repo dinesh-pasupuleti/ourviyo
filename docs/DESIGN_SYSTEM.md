@@ -34,6 +34,12 @@ Browse all photos in a finalized highlight, open one full-screen with contributo
 - A layout registry keyed by `layout_id`; layouts are added over time, never removed. A missing or unknown layout falls back to the collage.
 - A deleted photo triggers regeneration of only its chapter. The player must tolerate the manifest changing between sessions. While regeneration is pending the server returns **no manifest** (fail closed); the player shows the interactive collage of the remaining photos with an "updating" note instead of replaying a stale story.
 
+## Home environments (2026-12-24, owner-approved exception)
+The Home screen draws one scene per part of the day (`src/features/home/environment.ts`: morning peach and golden sunrise, afternoon sky blue with clouds, evening lavender with an orange sunset and distant mountains, night navy with stars, moon and dark mountains), each in a light and a dark variant, behind the whole screen (`home-environment.tsx`). The period comes from the existing `periodFor`; nothing is fetched. The scene is plain views and one `backgroundImage` gradient, no images and no blur; motion is a slow twinkle and glow, only while the screen is active and never under reduced motion.
+- A scene re-skins the screen through `ThemePatchContext` (`src/hooks/theme-patch.ts`): `useTheme()` returns the palette with text, secondary text, `link`, card fill (translucent), selected fill, borders and `shadow` replaced. `background`, `primary`, `primaryPressed` and `onPrimary` are never replaced, so primary buttons stay terracotta. Components just keep using theme tokens; `Card`, the vault and the Home cards add the scene shadow through `useSceneShadow()`.
+- Two tokens were added to the palette: `link` (terracotta-hued text and spinners, AA on both sceneries) and `shadow`.
+- Contrast is enforced by `tests/home-environment.test.ts`: 4.5:1 for text, secondary text and links on the sky and on the translucent card over the sky, 3:1 for strong borders.
+
 ## Motion
 Reanimated, UI-thread animations, transform and opacity only. One shared progress clock per story. No blur or glass effects inside the story. Keep it cheap on low-end Android: mount only the current and next scene, cap visible images (about 4-6), and test the Android `decodeFormat: 'rgb'` fallback. Motion token values to be added.
 

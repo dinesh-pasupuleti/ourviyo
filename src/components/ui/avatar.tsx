@@ -7,7 +7,7 @@ import { Colors, Fonts, Type } from '@/constants/theme';
 import { builtinById } from '@/features/avatars/builtin.ts';
 import { isUserId } from '@/features/avatars/model.ts';
 import { useAvatar } from '@/features/avatars/store.ts';
-import { useTheme } from '@/hooks/use-theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 
 const TINTS_LIGHT = ['#F6D9C4', '#EBD9A8', '#D9E3C5', '#CFE0DC', '#E4D2E3', '#F2CFCB'];
 const TINTS_DARK = ['#5A3A2A', '#5A4A24', '#3C4A2E', '#2F4A45', '#4B3A4A', '#5A302D'];
@@ -26,8 +26,8 @@ export function Avatar({ name, seed, size = 40, scheme }: { name: string; seed: 
   const view = useAvatar(isUserId(seed) ? seed : null);
   const [broken, setBroken] = useState<string | null>(null);
   const built = view.kind === 'builtin' ? builtinById(view.id) : undefined;
-  const themed = useTheme();
-  const theme = scheme ? Colors[scheme] : themed;
+  const system = useColorScheme();
+  const theme = Colors[scheme ?? (system === 'dark' ? 'dark' : 'light')];       // the palette itself, never a scene's colours: the tints are fixed pastels
   const dark = theme.background === Colors.dark.background;
   const tint = (dark ? TINTS_DARK : TINTS_LIGHT)[hash(seed) % TINTS_LIGHT.length]!;
   const initials = name.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() ?? '').join('') || '?';
