@@ -59,6 +59,7 @@ export function MyCirclesScreen() {
   const dark = theme.background === Colors.dark.background;
   const env = environmentFor(period, dark);
   const patch = patchFor(env);
+  const [headerEnd, setHeaderEnd] = useState(144);      // where the greeting row ends, so the sun and clouds sit just below it however the greeting wraps
   const ink = { text: env.text, secondary: env.textSecondary };
   const { state } = useAuth();
   const profile = state.status === 'signedIn' && state.profile.kind === 'ready' ? state.profile.profile : null;
@@ -81,8 +82,8 @@ export function MyCirclesScreen() {
 
   return (
     <ThemePatchContext.Provider value={patch}>
-    <Screen refreshable surface={baseColorFor(env)} backdrop={<HomeEnvironment env={env} />}>
-      <View style={styles.top}>
+    <Screen refreshable surface={baseColorFor(env)} backdrop={<HomeEnvironment env={env} headerEnd={headerEnd} />}>
+      <View style={styles.top} onLayout={(e) => { const end = Math.round(e.nativeEvent.layout.y + e.nativeEvent.layout.height); setHeaderEnd((was) => (was === end ? was : end)); }}>
         <View style={styles.greet} accessibilityRole="header">
           <ThemedText type="title" style={{ color: ink.text }} testID="greeting">{greetingFor(period, profile?.display_name ?? null)}</ThemedText>
           <ThemedText type="caption" style={{ color: ink.secondary }} testID="tagline">{list && list.length === 0 ? 'Start a circle with the people you love.' : TAGLINE[period]}</ThemedText>

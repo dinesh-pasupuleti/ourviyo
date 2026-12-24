@@ -6,7 +6,7 @@ export { L };
 export const APP = L.APP, BACKEND = L.BACKEND;
 export const deploy = { dead: new Set(), version: null };
 export function serve() {
-  const types = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', json: 'application/json', webp: 'image/webp', png: 'image/png', webmanifest: 'application/manifest+json' };
+  const types = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', json: 'application/json', webp: 'image/webp', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
   const csp = readFileSync(L.DIST + '/_headers', 'utf8').match(/Content-Security-Policy: (.*)/)[1];
   return http.createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, APP).pathname);

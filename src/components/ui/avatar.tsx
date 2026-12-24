@@ -2,7 +2,6 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { ThemedText } from '@/components/themed-text';
 import { Colors, Fonts, Type } from '@/constants/theme';
 import { builtinById } from '@/features/avatars/builtin.ts';
 import { isUserId } from '@/features/avatars/model.ts';
@@ -41,10 +40,8 @@ export function Avatar({ name, seed, size = 40, scheme }: { name: string; seed: 
   const showImage = view.kind === 'image' && broken !== view.url;
   return (
     <View accessibilityElementsHidden importantForAccessibility="no" style={[styles.box, { width: size, height: size, borderRadius: size / 2, backgroundColor: tint, overflow: 'hidden' }]}>
-      {showImage ? <Image source={{ uri: view.url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={160} onError={() => setBroken(view.url)} /> : scheme ? (
-        <Text maxFontSizeMultiplier={1.3} style={{ color: theme.text, fontSize: Type.caption.fontSize * (size < 28 ? 0.8 : 1), fontWeight: Type.caption.fontWeight, fontFamily: Fonts?.sans }}>{initials}</Text>
-      ) : (
-        <ThemedText type={size >= 56 ? 'heading' : 'caption'}>{initials}</ThemedText>
+      {showImage ? <Image source={{ uri: view.url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={160} onError={() => setBroken(view.url)} /> : (
+        <Text maxFontSizeMultiplier={size >= 56 ? 1.6 : 1.3} style={{ color: theme.text, fontSize: size >= 56 ? Type.heading.fontSize : Type.caption.fontSize * (size < 28 ? 0.8 : 1), fontWeight: size >= 56 ? Type.heading.fontWeight : Type.caption.fontWeight, fontFamily: Fonts?.sans }}>{initials}</Text>
       )}
     </View>
   );
