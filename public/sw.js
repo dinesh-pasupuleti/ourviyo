@@ -13,13 +13,28 @@ const TEXT_MANY = {
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TAG = /^[0-9a-f]{16}$/;
-const VERSION = 4;
+const VERSION = 5;
+
+// Descriptive text of a comment or reply notification (who, where, how many), as the server sent it: two short plain-text strings, nothing else.
+// It is shown as text only. Control, direction and zero-width characters, empty strings and anything long are refused, and then the fixed text is used.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\u061c\ufeff]/;
+function readText(title, body) {
+  if (typeof title !== 'string' || typeof body !== 'string') return null;
+  if (title.length < 1 || title.length > 120 || body.length < 1 || body.length > 160 || UNSAFE.test(title) || UNSAFE.test(body)) return null;
+  return { title, body };
+}
 
 // Only the known fields, only in their known shapes. Anything else becomes null. Two shapes are accepted: the classic {v, k, s?, p?, m?, t, c?} and
 // Apple's Declarative Web Push message ({web_push: 8030, notification: {..., data: {v, k, s?, p?, m?, t, c?}}}), whose fixed text this worker
 // replaces with its own, identical text.
 function readPayload(value) {
-  if (typeof value === 'object' && value !== null && value.web_push === 8030 && typeof value.notification === 'object' && value.notification !== null) value = value.notification.data;
+  let text = null;
+  if (typeof value === 'object' && value !== null && value.web_push === 8030 && typeof value.notification === 'object' && value.notification !== null) {
+    text = readText(value.notification.title, value.notification.body);
+    value = value.notification.data;
+  } else if (typeof value === 'object' && value !== null && Array.isArray(value.x) && value.x.length === 2) {
+    text = readText(value.x[0], value.x[1]);
+  }
   if (typeof value !== 'object' || value === null || value.v !== 1) return null;
   if (value.k !== 'capture' && value.k !== 'highlight' && value.k !== 'comment' && value.k !== 'reply') return null;
   if (typeof value.t !== 'string' || !TAG.test(value.t)) return null;
@@ -31,7 +46,8 @@ function readPayload(value) {
   if (value.p !== undefined) out.p = value.p;
   if (value.m !== undefined) out.m = value.m;
   if (typeof value.i === 'string' && UUID.test(value.i)) out.i = value.i;   // the exact comment or reply (older notifications have none: the thread opens instead)
-  if (typeof value.c === 'string' && UUID.test(value.c)) out.c = value.c;   // the claim id: only used to report what this phone did with this push
+  if (typeof value.c === 'string' && UUID.test(value.c)) out.c = value.c;
+  if (text && (value.k === 'comment' || value.k === 'reply')) out.x = text;                    // only these two kinds are ever described   // the claim id: only used to report what this phone did with this push
   return out;
 }
 
@@ -70,8 +86,9 @@ self.addEventListener('push', (event) => {
   } catch {
     data = null;
   }
-  // iOS requires every push to show a notification. The text is fixed here; the server sends none that this worker reads.
-  const text = data ? ((data.k === 'comment' || data.k === 'reply') && data.p === undefined ? TEXT_MANY[data.k] : TEXT[data.k]) : { title: 'Ourviyo', body: 'Open Ourviyo to see what is new.' };
+  // iOS requires every push to show a notification. Capture and highlight text is fixed here. A comment or reply shows the server's short description
+  // (readText) when it has one, and the fixed text otherwise.
+  const text = data ? (data.x ? data.x : (data.k === 'comment' || data.k === 'reply') && data.p === undefined ? TEXT_MANY[data.k] : TEXT[data.k]) : { title: 'Ourviyo', body: 'Open Ourviyo to see what is new.' };
   event.waitUntil(
     (async () => {
       // the notification is requested first, before anything else is awaited
@@ -101,6 +118,7 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (open) => {
       const client = open[0];
+      if (read && read.c) await record({ claim: read.c, stage: 'clicked', kind: read.k, at: Date.now(), vis: open.some((c) => c.visibilityState === 'visible'), ver: VERSION });   // the tap itself, reported later by the app
       if (!client) return self.clients.openWindow(url);
       if (data) client.postMessage({ type: 'ourviyo-push-click', data });
       return client.focus();

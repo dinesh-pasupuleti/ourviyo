@@ -13,10 +13,10 @@ import { RetryImage } from '../components/retry-image';
 import { SectionTimeline } from '../components/section-timeline';
 import { nextOptionBoundary, overdueBoundary, summarizeToday } from '../destinations.ts';
 import { deadlineText, timeLeftText } from '../eligibility.ts';
-import { useMyCircles, useMyContributions, useSectionClock, useSignedUrls, useSubmissionOptions, useTodaySections, useViewerTimeZone, useWaitingCircles } from '../hooks.ts';
+import { useMyCircles, useMyContributions, useScheduleNotices, useSectionClock, useSignedUrls, useSubmissionOptions, useTodaySections, useViewerTimeZone, useWaitingCircles } from '../hooks.ts';
 import { boundaryAnnouncement, buildDays, nextRefreshAt } from '../sections.ts';
 import { serverNow } from '../server-clock.ts';
-import { waitingText } from '../waiting.ts';
+import { scheduleNoticeText, waitingText } from '../waiting.ts';
 
 /**
  * Today on the home screen: one section timeline per circle (strict time sections) and a short summary for any circle still
@@ -31,24 +31,28 @@ export function TodayCard({ focusCircleId = null }: { focusCircleId?: string | n
   const sections = useTodaySections();
   const mine = useMyContributions();
   const waitingRes = useWaitingCircles();
+  const noticeRes = useScheduleNotices();
 
   const rows = sections.resource.status === 'ready' ? sections.resource.data : [];
   const opts = options.resource.status === 'ready' ? options.resource.data : [];
   const list = circles.resource.status === 'ready' ? circles.resource.data : [];
   const fetchedAt = Math.max(sections.resource.status === 'ready' ? sections.resource.at : 0, options.resource.status === 'ready' ? options.resource.at : 0);
   const waiting = waitingRes.resource.status === 'ready' ? waitingRes.resource.data : [];
+  const notices = noticeRes.resource.status === 'ready' ? noticeRes.resource.data : [];
   const order = list.map((c) => c.id);
-  const boundaries = [nextRefreshAt(buildDays(rows, order, fetchedAt, tz)), nextOptionBoundary(opts, fetchedAt), ...waiting.map((w) => w.opensAtMs)].filter((t): t is number => t !== null);
+  const boundaries = [nextRefreshAt(buildDays(rows, order, fetchedAt, tz)), nextOptionBoundary(opts, fetchedAt), ...waiting.map((w) => w.opensAtMs), ...notices.map((n) => n.closesAtMs)].filter((t): t is number => t !== null);
   const { refetch: refetchSections } = sections;
   const { refetch: refetchOptions } = options;
   const { refetch: refetchWaiting } = waitingRes;
+  const { refetch: refetchNotices } = noticeRes;
   const { reload } = mine;
   const refresh = useCallback(() => {
     void refetchSections();
     void refetchOptions();
     void refetchWaiting();
+    void refetchNotices();
     void reload();
-  }, [refetchSections, refetchOptions, refetchWaiting, reload]);
+  }, [refetchSections, refetchOptions, refetchWaiting, refetchNotices, reload]);
   const clockNow = useSectionClock({ refreshAtMs: boundaries.length ? Math.min(...boundaries) : null, overdueBoundary: overdueBoundary(opts, fetchedAt) }, fetchedAt, refresh);
   const now = Math.max(clockNow, fetchedAt);
   const days = buildDays(rows, order, now, tz);
@@ -106,6 +110,16 @@ export function TodayCard({ focusCircleId = null }: { focusCircleId?: string | n
         return (
           <Card key={w.circleId}>
             <ThemedText type="heading">{list.find((c) => c.id === w.circleId)?.name ?? 'Circle'}</ThemedText>
+            <ThemedText type="bodyStrong" accessibilityLiveRegion="polite">{text.headline}</ThemedText>
+            <ThemedText themeColor="textSecondary">{text.detail}</ThemedText>
+          </Card>
+        );
+      })}
+      {notices.map((n) => {
+        const text = scheduleNoticeText(n, tz);
+        return (
+          <Card key={`schedule-${n.circleId}`}>
+            <ThemedText type="bodyStrong">{list.find((c) => c.id === n.circleId)?.name ?? 'Circle'}</ThemedText>
             <ThemedText type="bodyStrong" accessibilityLiveRegion="polite">{text.headline}</ThemedText>
             <ThemedText themeColor="textSecondary">{text.detail}</ThemedText>
           </Card>

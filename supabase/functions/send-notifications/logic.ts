@@ -1,6 +1,9 @@
 // Pure logic of the notification dispatcher (no Deno or network APIs, so node:test covers it). docs/PHASE6_PLAN.md sections 5, 8, 9.
-// Guarantees kept here: content is neutral and from a fixed allow-list (no names, counts, captions or circle names); the data payload is
-// {v, k, s?, p?, m?, t} only (never a URL; p and m are the photo and comment a single comment or reply opens); a claim is released ONLY when Expo provably accepted nothing; an ambiguous outcome is never retried.
+// Guarantees kept here: capture and highlight text is fixed and neutral. A comment or reply notification may name the one person who wrote it and the one
+// circle it happened in (both come from `notify_claim_content`, which re-checks access, blocks and membership at the moment of use) and say how many there are;
+// it never carries comment text, a caption or a photo. Any doubt falls back to the fixed generic text. The data payload is {v, k, s?, p?, m?, i?, t} only
+// (never a URL; p, m and i are the photo, the thread and the exact item a notification opens); a claim is released ONLY when Expo provably accepted nothing;
+// an ambiguous outcome is never retried.
 
 import type { WebOutcome, WebTarget } from './webpush.ts';
 
@@ -21,6 +24,7 @@ export type Recheck = {
   ttl_seconds: number;
   web: WebTarget[];                    // Web Push subscriptions (docs/PWA.md); always empty from `notify_recheck`
   user_id: string | null;              // only read from `notify_recheck_targets`, to count how many accounts a refusal affects; never logged
+  text?: { title: string; body: string };   // comment and reply only: the descriptive text from `notify_claim_content` (absent: the fixed text)
 };
 
 export type ExpoMessage = {
@@ -59,6 +63,45 @@ const TEXT_MANY: Record<'comment' | 'reply', { title: string; body: string }> = 
 /** The fixed text of a notification. `single` is true when it opens one photo (comments and replies only). */
 export function notificationText(kind: Kind, single: boolean): { title: string; body: string } {
   return (kind === 'comment' || kind === 'reply') && !single ? TEXT_MANY[kind] : TEXT[kind];
+}
+
+export type SocialContent = { item_count: number; post_count: number; actor_name: string | null; circle_name: string | null };
+
+// Control, surrogate, private-use and unassigned characters, and everything that can reorder or hide text (bidi marks, embeddings, isolates, zero-width
+// spaces, the word joiner, the byte order mark). The zero-width joiner and variation selectors stay: emoji need them.
+const UNSAFE_TEXT = /[\p{Cc}\p{Cs}\p{Co}\p{Cn}\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\u061C\uFEFF]/gu;
+
+/** A display name or circle name as notification text: no control or direction characters, one line, at most `max` characters (whole code points). Empty gives null. */
+export function safeLabel(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const clean = value.replace(UNSAFE_TEXT, ' ').replace(/\s+/g, ' ').trim();
+  if (clean === '') return null;
+  const points = Array.from(clean);
+  return points.length <= max ? clean : `${points.slice(0, max - 1).join('').trimEnd()}\u2026`;
+}
+
+/**
+ * The text of a comment or reply notification: who and where when exactly one item (its author's name, its circle), otherwise how many. Names and circle
+ * names are sanitised here whatever the database returned. null when there is nothing safe to say beyond the fixed text.
+ */
+export function socialText(kind: 'comment' | 'reply', c: SocialContent): { title: string; body: string } | null {
+  if (!Number.isInteger(c.item_count) || c.item_count < 1 || !Number.isInteger(c.post_count) || c.post_count < 1) return null;
+  const circle = safeLabel(c.circle_name, 40);
+  const where = (cta: string) => (circle ? `In ${circle} \u00B7 ${cta}` : cta);
+  if (c.item_count === 1) {
+    const name = safeLabel(c.actor_name, 30);
+    if (!name) return null;
+    return kind === 'comment'
+      ? { title: `${name} commented on your photo`, body: where('Tap to join the conversation.') }
+      : { title: `${name} replied to your comment`, body: where('Tap to see the reply.') };
+  }
+  const n = c.item_count > 99 ? '99+' : String(c.item_count);
+  if (kind === 'comment') {
+    return c.post_count === 1
+      ? { title: `${n} new comments on your photo`, body: where('Tap to join the conversation.') }
+      : { title: `${n} new comments on your photos`, body: where('Tap to see them.') };
+  }
+  return { title: `${n} new replies to your comments`, body: where('Tap to see the replies.') };
 }
 
 /** The app's deep-link fields for a notification (ids only, never text). */
@@ -137,7 +180,7 @@ export function parseRecheckRows(data: unknown, withWeb = false): { rows: Rechec
 
 export function buildMessages(r: Recheck): ExpoMessage[] {
   const target = targetFields(r);
-  const text = notificationText(r.kind, target.p !== undefined);
+  const text = r.text ?? notificationText(r.kind, target.p !== undefined);
   const data: ExpoMessage['data'] = { v: 1, k: r.kind, t: r.tag, ...target };
   return r.tokens.map((to) => ({
     to,
@@ -166,6 +209,31 @@ export function parseClaimTargets(data: unknown): Map<string, { story_id: string
     if ([claim_id, story_id, post_id, comment_id].every((v) => typeof v === 'string' && UUID.test(v))) {
       out.set(claim_id as string, { story_id: story_id as string, post_id: post_id as string, comment_id: comment_id as string, item_id: typeof item_id === 'string' && UUID.test(item_id) ? item_id : null });
     }
+  }
+  return out;
+}
+
+export type ClaimContent = { target: { story_id: string; post_id: string; comment_id: string; item_id: string | null } | null; text: { title: string; body: string } | null };
+
+/**
+ * `notify_claim_content`: for each claim the target (when every item is on one photo) and the descriptive text. A row that does not validate is ignored, and
+ * that notification then carries the fixed text and opens Home, which is always safe.
+ */
+export function parseClaimContent(data: unknown, kinds: ReadonlyMap<string, Kind>): Map<string, ClaimContent> {
+  const out = new Map<string, ClaimContent>();
+  if (!Array.isArray(data)) return out;
+  for (const r of data) {
+    if (!isRecord(r) || typeof r.claim_id !== 'string' || !UUID.test(r.claim_id)) continue;
+    const kind = kinds.get(r.claim_id);
+    if (kind !== 'comment' && kind !== 'reply') continue;
+    const ids = [r.story_id, r.post_id, r.comment_id];
+    const target = ids.every((v) => typeof v === 'string' && UUID.test(v))
+      ? { story_id: r.story_id as string, post_id: r.post_id as string, comment_id: r.comment_id as string, item_id: typeof r.item_id === 'string' && UUID.test(r.item_id) ? r.item_id : null }
+      : null;
+    const text = typeof r.item_count === 'number' && typeof r.post_count === 'number'
+      ? socialText(kind, { item_count: r.item_count, post_count: r.post_count, actor_name: typeof r.actor_name === 'string' ? r.actor_name : null, circle_name: typeof r.circle_name === 'string' ? r.circle_name : null })
+      : null;
+    out.set(r.claim_id, { target, text });
   }
   return out;
 }

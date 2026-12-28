@@ -9,7 +9,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 import {
-  addOutcome, addWebOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaims, parseClaimTargets, parseReceipts, parseRecheckRows, SOCIAL_KINDS,
+  addOutcome, addWebOutcome, chunk, classifySend, decide, isRecord, MAX_PER_REQUEST, MAX_RECEIPTS_PER_REQUEST, newTotals, buildMessages, CREDENTIAL_ERRORS, parseClaimContent, parseClaims, parseClaimTargets, parseReceipts, parseRecheckRows, SOCIAL_KINDS,
   type SendOutcome,
 } from './logic.ts';
 import { loadVapid, sendWebPush, type WebOutcome } from './webpush.ts';
@@ -93,14 +93,29 @@ Deno.serve(async (req: globalThis.Request): Promise<Response> => {
       await admin.rpc('notify_release', { p_claim: id });
     }
     const rows = parsed.rows;
-    // a single comment or reply opens its photo: the database names the target (ids only); several, or no answer, open Home
-    const socialIds = rows.filter((r) => SOCIAL_KINDS.includes(r.kind)).map((r) => r.claim_id);
-    if (socialIds.length > 0) {
-      const t = await admin.rpc('notify_claim_targets', { p_claims: socialIds });
-      const targets = t.error ? new Map() : parseClaimTargets(t.data);
-      for (const r of rows) {
-        const hit = targets.get(r.claim_id);
-        if (hit) { r.story_id = hit.story_id; r.post_id = hit.post_id; r.comment_id = hit.comment_id; r.item_id = hit.item_id; }
+    // A comment or reply notification says who and where (when one item) or how many, and opens its photo (one photo), the database names all of it, from
+    // facts it re-checks now; several photos, or no answer, give the fixed plural text and open Home. A database without `notify_claim_content` still gets targets.
+    const socialRows = rows.filter((r) => SOCIAL_KINDS.includes(r.kind));
+    if (socialRows.length > 0) {
+      const ids = socialRows.map((r) => r.claim_id);
+      const kinds = new Map(socialRows.map((r) => [r.claim_id, r.kind] as const));
+      const c = await admin.rpc('notify_claim_content', { p_claims: ids });
+      if (!c.error) {
+        const content = parseClaimContent(c.data, kinds);
+        for (const r of socialRows) {
+          const hit = content.get(r.claim_id);
+          if (!hit) continue;
+          if (hit.target) { r.story_id = hit.target.story_id; r.post_id = hit.target.post_id; r.comment_id = hit.target.comment_id; r.item_id = hit.target.item_id; }
+          if (hit.text) r.text = hit.text;
+        }
+      } else {
+        console.error('send-notifications: error_class=content_failed');
+        const t = await admin.rpc('notify_claim_targets', { p_claims: ids });
+        const targets = t.error ? new Map() : parseClaimTargets(t.data);
+        for (const r of socialRows) {
+          const hit = targets.get(r.claim_id);
+          if (hit) { r.story_id = hit.story_id; r.post_id = hit.post_id; r.comment_id = hit.comment_id; r.item_id = hit.item_id; }
+        }
       }
     }
     skipped += group.length - rows.length - parsed.badClaimIds.length;               // the database already closed those at the recheck

@@ -1581,6 +1581,18 @@ export type Database = {
           state: string
         }[]
       }
+      get_schedule_notice: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          circle_id: string
+          local_date: string
+          next_starts_at: string
+          profile_tz: string
+          server_now: string
+          window_closes_at: string
+          window_tz: string
+        }[]
+      }
       get_waiting_circles: {
         Args: Record<PropertyKey, never>
         Returns: {

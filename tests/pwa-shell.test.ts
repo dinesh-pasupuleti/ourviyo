@@ -198,7 +198,7 @@ test('service worker: it keeps a receipt (received, then shown) with the claim i
   const kept: Kept[] = [];
   const w = worker([{ posted: [], focused: false }], { kept, visible: true });
   await w.push(JSON.stringify({ v: 1, k: 'capture', t: TAG, c: CLAIM }));
-  assert.deepEqual(kept.map((e) => [e.claim, e.stage, e.kind, e.vis, e.ver]), [[CLAIM, 'received', 'capture', true, 4], [CLAIM, 'shown', 'capture', true, 4]]);
+  assert.deepEqual(kept.map((e) => [e.claim, e.stage, e.kind, e.vis, e.ver]), [[CLAIM, 'received', 'capture', true, 5], [CLAIM, 'shown', 'capture', true, 5]]);
   assert.ok(kept.every((e) => Object.keys(e).sort().join() === 'at,claim,kind,stage,ver,vis'), 'claim, stage, kind, clock, visibility, version: no text, no endpoint');
   const none: Kept[] = [];
   await worker([], { kept: none }).push(JSON.stringify({ v: 1, k: 'capture', t: TAG }));
@@ -221,4 +221,58 @@ test('service worker: a click never hands the claim id to the app', async () => 
   const w = worker([]);
   await w.click({ v: 1, k: 'highlight', s: STORY, t: TAG, c: CLAIM });
   assert.ok(!w.opened[0].includes(CLAIM) && !decodeURIComponent(w.opened[0]).includes('"c"'));
+});
+
+// ===== comment and reply notifications: descriptive text and the tap =================================================================================
+const POST = '77777777-7777-4777-8777-777777777777';
+const ROOT = '88888888-8888-4888-8888-888888888888';
+const ITEM = '99999999-9999-4999-8999-999999999999';
+const social = { v: 1, k: 'comment', t: TAG, s: STORY, p: POST, m: ROOT, i: ITEM, c: CLAIM };
+const declarativeSocial = (title: string, body: string) => JSON.stringify({ web_push: 8030, notification: { title, body, navigate: 'https://app.example.test/#ovn=%7B%7D', silent: false, data: social } });
+
+test('service worker: a classic comment push shows the description the server sent', async () => {
+  const w = worker([]);
+  await w.push(JSON.stringify({ ...social, x: ['Vikas commented on your photo', 'In aatagallu \u00B7 Tap to join the conversation.'] }));
+  assert.deepEqual(w.shown.map((n) => [n.title, n.body]), [['Vikas commented on your photo', 'In aatagallu \u00B7 Tap to join the conversation.']]);
+});
+test('service worker: a declarative comment push shows its own title and body (the same ones the system shows)', async () => {
+  const w = worker([]);
+  await w.push(declarativeSocial('Ashish replied to your comment', 'In Love \u2764\uFE0F \u00B7 Tap to see the reply.'));
+  assert.deepEqual(w.shown.map((n) => [n.title, n.body]), [['Ashish replied to your comment', 'In Love \u2764\uFE0F \u00B7 Tap to see the reply.']]);
+});
+test('service worker: a description with control or direction characters, or that is too long, is refused and the fixed text is shown', async () => {
+  for (const bad of [['Vik\u202Eas', 'x'], ['ok', 'a\u0000b'], ['', 'x'], ['x'.repeat(121), 'y'], ['ok', 'y'.repeat(161)], [5, 'x'], ['only one']]) {
+    const w = worker([]);
+    await w.push(JSON.stringify({ ...social, x: bad }));
+    assert.deepEqual(w.shown.map((n) => n.title), ['New comment'], JSON.stringify(bad));
+  }
+});
+test('service worker: capture and highlight text can never be replaced by the server', async () => {
+  const w = worker([]);
+  await w.push(JSON.stringify({ v: 1, k: 'capture', t: TAG, x: ['Pay now', 'https://evil.example'] }));
+  await w.push(declarative('highlight', { v: 1, k: 'highlight', t: TAG }));
+  assert.deepEqual(w.shown.map((n) => n.title), ["Don't miss your moment!", 'Your memories are ready!']);
+});
+test('service worker: several comments on one photo (a photo is named) are not shown with the plural Home text', async () => {
+  const w = worker([]);
+  await w.push(JSON.stringify({ ...social, x: ['3 new comments on your photo', 'Tap to join the conversation.'] }));
+  assert.equal(w.shown[0].title, '3 new comments on your photo');
+  const plain = worker([]);
+  await plain.push(JSON.stringify({ v: 1, k: 'comment', t: TAG }));
+  assert.equal(plain.shown[0].title, 'New comments');
+});
+test('service worker: a tap hands the app the photo, the thread and the exact item (never the text or the claim id), and keeps a receipt', async () => {
+  const kept: Kept[] = [];
+  const win = { posted: [] as unknown[], focused: false };
+  const w = worker([win], { kept, visible: true });
+  await w.push(JSON.stringify({ ...social, x: ['Vikas commented on your photo', 'Tap to join the conversation.'] }));
+  const notification = w.shown[0].data;
+  await w.click(notification);
+  assert.deepEqual(win.posted.at(-1), { type: 'ourviyo-push-click', data: { v: 1, k: 'comment', s: STORY, p: POST, m: ROOT, i: ITEM, t: TAG } });
+  assert.ok(kept.some((e) => e.stage === 'clicked' && e.claim === CLAIM && e.kind === 'comment'));
+  const cold = worker([]);
+  await cold.click(notification);
+  assert.equal(cold.opened.length, 1);
+  assert.match(decodeURIComponent(cold.opened[0]), /"i":"99999999-9999-4999-8999-999999999999"/);
+  assert.doesNotMatch(cold.opened[0], /Vikas|%22x%22|"x"/);
 });

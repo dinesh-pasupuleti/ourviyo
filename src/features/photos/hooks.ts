@@ -8,7 +8,7 @@ import type { AuthFailure } from '../auth/errors.ts';
 import { useMyCircles } from '../circles/hooks.ts';
 import { useResource } from '../circles/use-resource.ts';
 import { createRecheckBudget, startBoundaryTimers, type BoundaryPlan, type Timers } from './boundary-refresh.ts';
-import { getSubmissionOptions, getTodaySections, getWaitingCircles, listMyContributions } from './api.ts';
+import { getScheduleNotices, getSubmissionOptions, getTodaySections, getWaitingCircles, listMyContributions } from './api.ts';
 import { subscribeRefresh } from '@/lib/refresh';
 import { usePhotos } from './provider.tsx';
 import { rememberServerClock, type ClockAnchor } from './server-clock.ts';
@@ -47,6 +47,17 @@ export function useSubmissionOptions() {
 export function useWaitingCircles() {
   const { changeToken } = usePhotos();
   const r = useResource(getWaitingCircles);
+  const { refetch } = r;
+  useEffect(() => {
+    if (changeToken > 0) void refetch();
+  }, [changeToken, refetch]);
+  return r;
+}
+
+/** Open days that still follow the zone the member had before changing it. Asked again with the sections. */
+export function useScheduleNotices() {
+  const { changeToken } = usePhotos();
+  const r = useResource(getScheduleNotices);
   const { refetch } = r;
   useEffect(() => {
     if (changeToken > 0) void refetch();

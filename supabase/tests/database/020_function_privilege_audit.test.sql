@@ -207,6 +207,9 @@ insert into zz_allowed_execute values ('private.api_get_today_sections()'::regpr
 -- Migration 20261222110000 (late joiner notice): the caller's own circles that have not opened yet
 insert into zz_allowed_execute values ('public.get_waiting_circles()'::regprocedure, 'authenticated');
 insert into zz_allowed_execute values ('private.api_get_waiting_circles()'::regprocedure, 'authenticated');
+-- travel re-frame (28 December 2026): the caller's own schedule notice
+insert into zz_allowed_execute values ('public.get_schedule_notice()'::regprocedure, 'authenticated');
+insert into zz_allowed_execute values ('private.api_get_schedule_notice()'::regprocedure, 'authenticated');
 
 -- Migration 20 (section expectation): begin signatures replaced above (two optional parameters); the read RPCs keep their names and arguments
 
@@ -264,6 +267,9 @@ insert into zz_allowed_execute values ('public.notify_recheck_targets(uuid[],tex
 insert into zz_allowed_execute values ('private.api_notify_recheck_targets(uuid[],text[])'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('public.notify_claim_targets(uuid[])'::regprocedure, 'service_role');
 insert into zz_allowed_execute values ('private.api_notify_claim_targets(uuid[])'::regprocedure, 'service_role');
+-- notification content (28 December 2026)
+insert into zz_allowed_execute values ('public.notify_claim_content(uuid[])'::regprocedure, 'service_role');
+insert into zz_allowed_execute values ('private.api_notify_claim_content(uuid[])'::regprocedure, 'service_role');
 
 select plan(4);
 

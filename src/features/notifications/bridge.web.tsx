@@ -84,6 +84,26 @@ export function NotificationsBridge() {
   }, []);
 
   useEffect(() => {
+    // A notification tapped while the app is already running: iOS Declarative Web Push navigates this window to origin/#ovn=..., which changes the fragment
+    // of the document that is already loaded (no reload, so the module-level read above never sees it). The same for a page restored from the back-forward cache.
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const onHash = () => {
+      const hash = readClickHash(window.location.hash);
+      if (!hash.found) return;
+      dropClickHash();
+      handle.current({ data: hash.data });
+      timers.push(setTimeout(dropClickHash, 300), setTimeout(dropClickHash, 1200));   // the router may write its own copy of the address back
+    };
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('pageshow', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('pageshow', onHash);
+      timers.forEach(clearTimeout);
+    };
+  }, []);
+
+  useEffect(() => {
     // the router may have written its own copy of the launch address back
     dropClickHash();
     const t = setTimeout(dropClickHash, 500);

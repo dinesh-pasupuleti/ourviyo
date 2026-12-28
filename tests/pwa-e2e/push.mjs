@@ -116,12 +116,20 @@ console.log('Ask card on Home');
 }
 
 console.log('tapped notification: tag check');
+const POST = '77777777-7777-4777-8777-777777777777';
+const ROOT = '88888888-8888-4888-8888-888888888888';
+const ITEM = '99999999-9999-4999-8999-999999999999';
 const enc = (o) => '#ovn=' + encodeURIComponent(JSON.stringify(o));
 for (const [name, data, want] of [
   ['own tag, highlight', { v: 1, k: 'highlight', s: L.STORY, t: L.TAG }, '/story/' + L.STORY],
   ['own tag, capture', { v: 1, k: 'capture', t: L.TAG }, '/'],
   ['another account\'s tag', { v: 1, k: 'highlight', s: L.STORY, t: 'ffffffffffffffff' }, '/'],
   ['malformed story id', { v: 1, k: 'highlight', s: '../../settings', t: L.TAG }, '/'],
+  ['own tag, one comment: the exact photo', { v: 1, k: 'comment', s: L.STORY, p: POST, m: ROOT, i: ITEM, t: L.TAG }, '/story/' + L.STORY + '/photo/' + POST],
+  ['own tag, grouped comments on one photo: that photo, not Home', { v: 1, k: 'comment', s: L.STORY, p: POST, m: ROOT, i: ITEM, t: L.TAG }, '/story/' + L.STORY + '/photo/' + POST],
+  ['own tag, an older reply payload without the item id', { v: 1, k: 'reply', s: L.STORY, p: POST, m: ROOT, t: L.TAG }, '/story/' + L.STORY + '/photo/' + POST],
+  ['own tag, several photos (no target)', { v: 1, k: 'comment', t: L.TAG }, '/'],
+  ['another account\'s tag, one comment', { v: 1, k: 'comment', s: L.STORY, p: POST, m: ROOT, i: ITEM, t: 'ffffffffffffffff' }, '/'],
 ]) {
   const a = await L.newApp(wk, { signedIn: true });
   await a.page.goto(L.APP + '/' + enc(data));
@@ -136,6 +144,20 @@ for (const [name, t, want] of [['another account', 'ffffffffffffffff', '/'], ['o
   await a.page.evaluate((d) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'ourviyo-push-click', data: d } })), { v: 1, k: 'highlight', s: L.STORY, t });
   await L.wait(2500);
   check(path(a.page) === want, `app already open: ${name} -> ${path(a.page)}`);
+  await a.ctx.close();
+}
+// A notification tapped while the app is ALREADY running. iOS Declarative Web Push navigates the open window to origin/#ovn=..., which only changes the fragment.
+for (const [name, data, want] of [
+  ['comment, exact photo', { v: 1, k: 'comment', s: L.STORY, p: POST, m: ROOT, i: ITEM, t: L.TAG }, '/story/' + L.STORY + '/photo/' + POST],
+  ['highlight', { v: 1, k: 'highlight', s: L.STORY, t: L.TAG }, '/story/' + L.STORY],
+  ['comment of another account', { v: 1, k: 'comment', s: L.STORY, p: POST, m: ROOT, i: ITEM, t: 'ffffffffffffffff' }, '/'],
+]) {
+  const a = await L.newApp(wk, { signedIn: true, init: stub });
+  await a.page.goto(L.APP + '/');
+  await L.wait(4500);
+  await a.page.evaluate((h) => { window.location.hash = h; }, enc(data));
+  await L.wait(3000);
+  check(path(a.page) === want && !a.page.url().includes('ovn='), `app already open, fragment changed: ${name} -> ${path(a.page)}`);
   await a.ctx.close();
 }
 await wk.close();
@@ -165,6 +187,17 @@ console.log('the real sw.js in Chromium, push delivered through the DevTools pro
     check(n[0] && !('title' in (n[0].data ?? {})), 'only v, k, s, t are kept');
     n = await push(JSON.stringify({ v: 1, k: 'capture', t: L.TAG }));
     check(n.length === 1 && n[0].title === "Don't miss your moment!", 'capture: fixed text');
+    // comment and reply: the description the server sent is shown (classic and declarative shapes), and it cannot be abused
+    const SOC = { v: 1, k: 'comment', s: L.STORY, p: POST, m: ROOT, i: ITEM, t: L.TAG };
+    n = await push(JSON.stringify({ ...SOC, x: ['Vikas commented on your photo', 'In aatagallu \u00B7 Tap to join the conversation.'] }));
+    check(n.length === 1 && n[0].title === 'Vikas commented on your photo' && n[0].body === 'In aatagallu \u00B7 Tap to join the conversation.', 'comment, classic payload: the description is shown ' + JSON.stringify(n));
+    check(n[0] && n[0].data && n[0].data.i === ITEM && n[0].data.p === POST, 'and the notification keeps the photo and the item');
+    n = await push(JSON.stringify({ web_push: 8030, notification: { title: 'Ashish replied to your comment', body: 'In Love \u00B7 Tap to see the reply.', navigate: L.APP + '/#ovn=%7B%7D', silent: false, data: { ...SOC, k: 'reply' } } }));
+    check(n.length === 1 && n[0].title === 'Ashish replied to your comment', 'reply, declarative payload: its own title is shown ' + JSON.stringify(n));
+    n = await push(JSON.stringify({ ...SOC, x: ['Vik\u202Eas', 'x'] }));
+    check(n.length === 1 && n[0].title === 'New comment', 'a direction character in the text: the fixed text is shown instead');
+    n = await push(JSON.stringify({ v: 1, k: 'capture', t: L.TAG, x: ['Pay now', 'https://evil.example'] }));
+    check(n.length === 1 && n[0].title === "Don't miss your moment!", 'capture text can never be replaced');
     n = await push('not json');
     check(n.length === 1 && n[0].title === 'Ourviyo', 'garbage still shows a (neutral) notification');
     check((await page.evaluate(async () => (await caches.keys()).length)) === 0, 'the worker created no caches');

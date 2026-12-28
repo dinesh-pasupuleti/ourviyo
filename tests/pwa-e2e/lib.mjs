@@ -94,6 +94,7 @@ export function makeBackend() {
       case 'rpc/get_submission_state': return json([]);
       case 'rpc/list_my_contributions': return json([{ post_id: P[0], circle_id: C1, circle_name: 'Weekend crew', local_date: today, slot: 1, section: null, caption: 'Mine', captured_at: iso(Date.now()), committed_at: iso(Date.now()), width: 1440, height: 1080, can_remove: true, can_replace: true }]);
       case 'rpc/get_waiting_circles': return json([]);
+      case 'rpc/get_schedule_notice': return json([]);
       case 'rpc/get_photo_social': case 'rpc/list_week_rewinds': case 'rpc/list_photo_comments': case 'rpc/list_photo_threads': case 'rpc/list_comment_replies': case 'rpc/list_photo_reactions': return json([]);
       case 'rpc/social_notifications_available': return json(!!state.socialAvailable);
       case 'rpc/set_social_notification_prefs': if (body.p_comments !== undefined) state.comments = body.p_comments; if (body.p_replies !== undefined) state.replies = body.p_replies; state.socialAsked = true; return json(null);

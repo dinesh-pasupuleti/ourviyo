@@ -129,7 +129,7 @@ export async function vapidAuthorization(v: VapidConfig, origin: string, nowMs: 
   return `vapid t=${input}.${b64urlEncode(sig)}, k=${v.publicKey}`;
 }
 
-export type WebMessage = { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null; item_id?: string | null; tag: string; claim_id?: string };
+export type WebMessage = { kind: Kind; story_id: string | null; post_id?: string | null; comment_id?: string | null; item_id?: string | null; tag: string; claim_id?: string; text?: { title: string; body: string } };
 
 /**
  * The app's own data: {v, k, s?, p?, m?, t, c?} and nothing else. `c` is the claim id, so the phone can report what it did with this very push;
@@ -145,12 +145,14 @@ export function webData(r: WebMessage): { v: 1; k: Kind; s?: string; p?: string;
  * The plaintext (docs/PWA.md). With a known origin it is an Apple Declarative Web Push message (RFC 8030 magic number 8030, iOS 18.4 and
  * later): the operating system shows it by itself even if the service worker cannot run, and a service worker still receives the same
  * JSON, so older iOS versions and the worker's own display path keep working. Without an origin it is the classic {v, k, s?, t, c?}.
- * Fixed text only; never a name, a count, a caption or a photo.
+ * Capture and highlight text is fixed. A comment or reply may carry `text` (its author's name or a count, and the circle, already sanitised by
+ * logic.ts): the Declarative message shows it as its title and body, and the classic one carries it as `x: [title, body]` for the worker to show.
+ * Never comment text, a caption or a photo.
  */
 export function webPayload(r: WebMessage, origin: string | null = null): Bytes {
   const data = webData(r);
-  if (origin === null) return utf8(JSON.stringify(data));
-  const { title, body } = notificationText(r.kind, targetFields(r).p !== undefined);
+  if (origin === null) return utf8(JSON.stringify(r.text ? { ...data, x: [r.text.title, r.text.body] } : data));
+  const { title, body } = r.text ?? notificationText(r.kind, targetFields(r).p !== undefined);
   return utf8(JSON.stringify({
     web_push: 8030,
     notification: { title, body, navigate: `${origin}/#ovn=${encodeURIComponent(JSON.stringify(webData({ ...r, claim_id: undefined })))}`, silent: false, data },
